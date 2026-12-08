@@ -18,14 +18,14 @@
   <script type="module" src="/sheets-loader.mjs"></script>
   <script type="module" src="/cloud/cloud-app.mjs"></script>
 </head>
-<body data-cloud-view="documents">
+<body data-view="documents" data-cloud-view="documents">
   <header class="top cloud-top">
     <a class="brand" href="/">
       <img src="/icon.svg" alt="" width="28" height="28">
       <span>{{app.name}}</span>
     </a>
 
-    <nav class="view-tabs" id="cloudNavTabs" hidden aria-label="Разделы">
+    <nav class="cloud-nav-tabs" id="cloudNavTabs" hidden aria-label="Разделы">
       <button type="button" data-cloud-view="documents" aria-pressed="true">Библиотека</button>
       <button type="button" data-cloud-view="trainer" aria-pressed="false">Тренажёр</button>
       <button type="button" data-cloud-view="read" id="readTabBtn" hidden aria-pressed="false">Чтение</button>

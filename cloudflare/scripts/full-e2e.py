@@ -161,6 +161,7 @@ def delete_account(client):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default=os.environ.get("BOOKBRIDGE_CF_URL", "http://127.0.0.1:8787"))
+    parser.add_argument("--local-d1-admin", action="store_true", help="also test admin RBAC & ban flows via local D1")
     args = parser.parse_args()
 
     stamp = int(time.time())
@@ -180,6 +181,37 @@ def main():
         check(f"signup {label}", st in (200, 201), f"{st}")
 
     try:
+        # 2b. Security: anti-enumeration, Cache/Vary headers, default user role & RBAC deny
+        ghost_email = f"nonexistent-{stamp}@example.com"
+        probe_client = Client(args.base)
+        st_no_user, body_no_user = probe_client.call("POST", "/api/auth/sign-in/email", {"email": ghost_email, "password": pw})
+        st_bad_pw, body_bad_pw = probe_client.call("POST", "/api/auth/sign-in/email", {"email": f"full-a-{stamp}@example.com", "password": "wrong-password-12345"})
+        check(
+            "anti-enumeration login identical error",
+            st_no_user == 401 and st_bad_pw == 401 and body_no_user.get("code") == "INVALID_EMAIL_OR_PASSWORD" and body_bad_pw.get("code") == "INVALID_EMAIL_OR_PASSWORD",
+            f"no_user=({st_no_user},{body_no_user}) bad_pw=({st_bad_pw},{body_bad_pw})",
+        )
+        st_rst, body_rst = probe_client.call("POST", "/api/auth/email-otp/request-password-reset", {"email": ghost_email})
+        check("anti-enumeration reset returns 200", st_rst == 200 and (body_rst.get("status") is True or body_rst.get("success") is True), f"{st_rst} {body_rst}")
+
+        req_me = urllib.request.Request(args.base.rstrip("/") + "/api/me")
+        with user_a.opener.open(req_me, timeout=15) as r_me:
+            hdrs_me = {k.lower(): v for k, v in r_me.headers.items()}
+            me_data = json.loads(r_me.read().decode())
+        check(
+            "cache-control & vary headers on /api/me",
+            "no-store" in hdrs_me.get("cache-control", "") and "cookie" in hdrs_me.get("vary", "").lower(),
+            f"{hdrs_me}",
+        )
+        check("new user default role is user", me_data.get("user", {}).get("role") == "user", f"{me_data}")
+
+        # Self-escalation via update-user must NOT grant admin
+        user_a.call("POST", "/api/auth/update-user", {"name": "User A", "role": "admin"})
+        st_adm_deny, _ = user_a.call("GET", "/api/admin/overview")
+        check("regular user denied /api/admin/overview 403", st_adm_deny == 403, f"{st_adm_deny}")
+        st_adm_users_deny, _ = user_a.call("GET", "/api/admin/users")
+        check("regular user denied /api/admin/users 403", st_adm_users_deny == 403, f"{st_adm_users_deny}")
+
         # 3. Upload EPUB + verify SHA-256 mismatch 409
         epub_bytes = make_epub()
         epub_sha = hashlib.sha256(epub_bytes).hexdigest()
@@ -353,6 +385,38 @@ def main():
         check("permanent delete book", st == 200, f"{st}")
         st, _ = user_a.call("GET", f"/api/source?id={txt_book['id']}")
         check("deleted book source gone 404", st == 404, f"{st}")
+
+        # 12. Admin RBAC flow when --local-d1-admin is passed
+        if args.local_d1_admin:
+            import subprocess
+            email_a = f"full-a-{stamp}@example.com"
+            subprocess.run(
+                [
+                    "npx", "wrangler", "d1", "execute", "bookbridge-db", "--local", "--command",
+                    f"UPDATE user SET role = 'admin' WHERE email = '{email_a}';",
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            st, ov_adm = user_a.call("GET", "/api/admin/overview")
+            check("admin overview 200", st == 200 and ov_adm.get("counts", {}).get("admins", 0) >= 1, f"{st} {ov_adm}")
+            st, users_adm = user_a.call("GET", "/api/admin/users")
+            check("admin users list", st == 200 and len(users_adm.get("users", [])) >= 2, f"{st}")
+            b_user = next((u for u in users_adm["users"] if u["email"] == f"full-b-{stamp}@example.com"), None)
+            check("user B found in admin users", b_user is not None, f"{users_adm}")
+            st, pat_b = user_b.call("POST", "/api/tokens", {"name": "ban-check"})
+            check("user B PAT created", st == 201 and pat_b.get("token"), f"{st}")
+            st, _ = user_a.call("POST", f"/api/admin/users/{b_user['id']}/ban", {"banned": True, "reason": "e2e test"})
+            check("admin bans user B", st == 200, f"{st}")
+            st_pat_ban, _ = Client(args.base).call("GET", "/api/me", headers={"Authorization": f"Bearer {pat_b['token']}"})
+            check("banned user B PAT revoked/rejected 401/403", st_pat_ban in (401, 403), f"{st_pat_ban}")
+            st, _ = user_a.call("POST", f"/api/admin/users/{b_user['id']}/ban", {"banned": False})
+            check("admin unbans user B", st == 200, f"{st}")
+            st, _ = user_b.call("POST", "/api/auth/sign-in/email", {"email": f"full-b-{stamp}@example.com", "password": pw})
+            check("unbanned user B signs back in", st == 200, f"{st}")
+            st, audit_res = user_a.call("GET", "/api/admin/audit")
+            check("admin audit logged ban/unban", st == 200 and len(audit_res.get("audit", [])) >= 2, f"{st} {audit_res}")
 
         print("ALL FULL-E2E CHECKS PASSED!")
     finally:

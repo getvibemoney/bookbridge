@@ -3,7 +3,7 @@ import { BOOKBRIDGE_CONFIG } from "../generated/config";
 import { encryptSecret, generatePatToken } from "../core/crypto";
 import { recordSyncEvent } from "../core/sync-log";
 import { translateText } from "../adapters/translate";
-import { getUserStorageUsed, storageQuotaBytes } from "../adapters/storage-r2";
+import { getEffectiveQuotaBytes, getUserStorageUsed } from "../adapters/storage-r2";
 import {
   asObject,
   fail,
@@ -125,8 +125,10 @@ export async function handleSyncAndCloudRoutes(
 
   // -- Storage quota & AI/translation config ------------------------------
   if (path === "/api/cloud/status" && method === "GET") {
-    const used = await getUserStorageUsed(env, userId);
-    const quota = storageQuotaBytes(env);
+    const [used, quota] = await Promise.all([
+      getUserStorageUsed(env, userId),
+      getEffectiveQuotaBytes(env, userId),
+    ]);
     const cursorRow = await db
       .prepare("SELECT last_seq AS lastSeq FROM user_sync_cursor WHERE user_id = ?")
       .bind(userId)

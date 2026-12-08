@@ -12,7 +12,7 @@ import {
   str,
 } from "../core/http";
 import { recordSyncEvent } from "../core/sync-log";
-import { MAX_FONT_BYTES, getUserStorageUsed, storageQuotaBytes, streamR2Object } from "../adapters/storage-r2";
+import { MAX_FONT_BYTES, getEffectiveQuotaBytes, getUserStorageUsed, streamR2Object } from "../adapters/storage-r2";
 import { toPublicBook } from "./books";
 
 const LOCATION_PROTOCOL = 1;
@@ -649,7 +649,7 @@ export async function handleReaderRoutes(
       return fail("Font must be between 1 byte and 20 MiB.", 400);
     }
     const used = await getUserStorageUsed(env, userId);
-    if (used + len > storageQuotaBytes(env)) return fail("Storage quota exceeded.", 413);
+    if (used + len > (await getEffectiveQuotaBytes(env, userId))) return fail("Storage quota exceeded.", 413);
     const id = newId();
     const rawName = safeDecode(request.headers.get("x-filename") ?? `font-${id.slice(0, 6)}.woff2`) ?? "font.woff2";
     const ext = (rawName.split(".").pop() || "woff2").toLowerCase();

@@ -116,9 +116,44 @@ export function getAuth(env: AppEnv): Auth {
   return auth;
 }
 
+export type UserRole = "user" | "admin";
+
 export interface AuthContext {
   userId: string;
+  role: UserRole;
+  banned: boolean;
+  storageQuotaBytes: number | null;
   usedBearer: boolean;
+}
+
+async function enrichAuthContext(env: AppEnv, userId: string, usedBearer: boolean): Promise<AuthContext | null> {
+  const row = await env.DB.prepare(
+    "SELECT email, role, banned, storage_quota_bytes AS storageQuotaBytes FROM user WHERE id = ?",
+  )
+    .bind(userId)
+    .first<{ email: string; role: string; banned: number; storageQuotaBytes: number | null }>();
+  if (!row) return null;
+
+  let role: UserRole = row.role === "admin" ? "admin" : "user";
+  const adminEmails = (env.ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (role !== "admin" && adminEmails.includes(row.email.toLowerCase())) {
+    role = "admin";
+    await env.DB.prepare("UPDATE user SET role = 'admin' WHERE id = ?")
+      .bind(userId)
+      .run()
+      .catch(() => {});
+  }
+
+  return {
+    userId,
+    role,
+    banned: row.banned === 1,
+    storageQuotaBytes: row.storageQuotaBytes ?? null,
+    usedBearer,
+  };
 }
 
 export async function resolveAuthUser(
@@ -144,7 +179,7 @@ export async function resolveAuthUser(
           .run()
           .catch(() => {});
         if (ctx) ctx.waitUntil(touch);
-        return { userId: row.userId, usedBearer: true };
+        return enrichAuthContext(env, row.userId, true);
       }
       return null;
     }
@@ -152,5 +187,5 @@ export async function resolveAuthUser(
 
   const session = await getAuth(env).api.getSession({ headers: request.headers });
   if (!session?.user?.id) return null;
-  return { userId: session.user.id, usedBearer: false };
+  return enrichAuthContext(env, session.user.id, false);
 }

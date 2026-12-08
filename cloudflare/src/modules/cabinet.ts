@@ -252,6 +252,16 @@ footer{max-width:760px;margin:0 auto;color:var(--color-muted);font-size:13px;pad
       <button class="secondary" type="button" id="revokeOthers" style="margin-top:12px">Завершить все другие сессии</button>
     </div>
 
+    <div class="card hidden" id="adminCard">
+      <h2>Панель администратора</h2>
+      <p class="hint" id="adminSummary"></p>
+      <div class="inline-form" style="margin-top:12px">
+        <input id="adminSearch" type="search" placeholder="Поиск пользователя по почте или имени…">
+        <button class="secondary" type="button" id="adminRefresh">Обновить</button>
+      </div>
+      <div id="adminUsersList" style="margin-top:12px"><p class="hint">Загрузка…</p></div>
+    </div>
+
     <div class="card">
       <h2>Выход и удаление</h2>
       <div class="inline-form" style="margin-top:12px">

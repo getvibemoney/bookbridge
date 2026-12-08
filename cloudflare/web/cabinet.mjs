@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id);
 let user = null;
+let currentSessionId = null;
 let googleEnabled = false;
 let turnstileSitekey = "";
 let turnstileReady = null;
@@ -36,8 +37,9 @@ async function api(path, body, method, extraHeaders = {}) {
   }
   if (!response.ok) {
     let message = (data && (data.message || data.error)) || "";
-    if (data?.code === "INVALID_PASSWORD") message = "Неверный пароль.";
-    else if (data?.code === "SESSION_EXPIRED") message = "Сессия устарела: войдите снова.";
+    if (data?.code === "INVALID_PASSWORD" || data?.code === "USER_NOT_FOUND" || data?.code === "INVALID_EMAIL_OR_PASSWORD") {
+      message = "Неверная почта или пароль.";
+    } else if (data?.code === "SESSION_EXPIRED") message = "Сессия устарела: войдите снова.";
     else if (data?.code === "TOO_MANY_ATTEMPTS") message = "Слишком много попыток. Запросите новый код.";
     else if (data?.code === "OTP_EXPIRED") message = "Код истёк. Запросите новый.";
     else if (data?.code === "INVALID_OTP") message = "Неверный код.";
@@ -269,6 +271,49 @@ async function loadAccounts() {
   $("noPasswordHint").classList.toggle("hidden", hasCredential);
 }
 
+function formatDeviceLabel(ua) {
+  const s = String(ua || "");
+  if (!s) return "Браузер (устройство не определено)";
+  const os = /iPhone/.test(s)
+    ? "iPhone"
+    : /iPad/.test(s)
+      ? "iPad"
+      : /Android/.test(s)
+        ? "Android"
+        : /Macintosh|Mac OS X/.test(s)
+          ? "macOS"
+          : /Windows/.test(s)
+            ? "Windows"
+            : /Linux/.test(s)
+              ? "Linux"
+              : "Устройство";
+  const browser = /Edg\//.test(s)
+    ? "Edge"
+    : /OPR\//.test(s)
+      ? "Opera"
+      : /Firefox\//.test(s)
+        ? "Firefox"
+        : /Chrome\//.test(s) && !/Chromium/.test(s)
+          ? "Chrome"
+          : /Safari\//.test(s)
+            ? "Safari"
+            : "Браузер";
+  return `${browser} · ${os}`;
+}
+
+function maskIp(ip) {
+  const s = String(ip || "").trim();
+  if (!s) return "";
+  if (s.includes(".")) {
+    const parts = s.split(".");
+    if (parts.length === 4) return `${parts[0]}.${parts[1]}.•••.•••`;
+  }
+  if (s.includes(":")) {
+    return `${s.split(":").slice(0, 2).join(":")}::•••`;
+  }
+  return "•••";
+}
+
 async function loadSessions() {
   const list = $("sessionsList");
   try {
@@ -281,12 +326,18 @@ async function loadSessions() {
     for (const session of sessions) {
       const row = el("div", null, "row");
       const grow = el("span", null, "grow");
-      const agent = session.userAgent || "Неизвестное устройство";
-      grow.append(el("span", agent), document.createElement("br"));
-      const meta = `Начало: ${dateText(session.createdAt)}${session.ipAddress ? ` · IP: ${session.ipAddress}` : ""}`;
+      const isCurrent = Boolean(currentSessionId && session.id === currentSessionId);
+      const titleLine = el("span", formatDeviceLabel(session.userAgent));
+      grow.append(titleLine);
+      if (isCurrent) {
+        grow.append(document.createTextNode(" "), el("span", "Текущее устройство", "badge"));
+      }
+      grow.append(document.createElement("br"));
+      const ipMasked = maskIp(session.ipAddress);
+      const meta = `Вход: ${dateText(session.createdAt)}${ipMasked ? ` · IP: ${ipMasked}` : ""}`;
       grow.append(el("span", meta, "value"));
       row.append(grow);
-      if (session.token) {
+      if (!isCurrent && session.token) {
         const revoke = el("button", "Завершить", "quiet");
         revoke.type = "button";
         revoke.onclick = async () => {
@@ -304,6 +355,83 @@ async function loadSessions() {
     }
   } catch (e) {
     list.replaceChildren(el("p", e.message || "Не удалось загрузить сессии.", "hint"));
+  }
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!n) return "0 МБ";
+  const mb = n / (1024 * 1024);
+  return mb < 1024 ? `${mb.toFixed(1)} МБ` : `${(mb / 1024).toFixed(2)} ГБ`;
+}
+
+async function loadAdmin() {
+  const card = $("adminCard");
+  if (!card || user?.role !== "admin") {
+    card?.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+  const q = $("adminSearch")?.value?.trim() || "";
+  try {
+    const [overview, list] = await Promise.all([
+      api("/api/admin/overview"),
+      api(`/api/admin/users?limit=50${q ? `&q=${encodeURIComponent(q)}` : ""}`),
+    ]);
+    const c = overview?.counts || {};
+    $("adminSummary").textContent =
+      `Пользователей: ${c.users ?? 0} (админов: ${c.admins ?? 0}) · Активных сессий: ${c.activeSessions ?? 0} · Книг: ${c.books ?? 0} · R2: ${formatBytes(c.storageBytes)}`;
+    const box = $("adminUsersList");
+    box.replaceChildren();
+    const users = list?.users || [];
+    if (!users.length) {
+      box.append(el("p", "Пользователи не найдены.", "hint"));
+      return;
+    }
+    for (const u of users) {
+      const row = el("div", null, "row");
+      const grow = el("span", null, "grow");
+      grow.append(el("span", `${u.name || "Без имени"} (${u.email}) `));
+      grow.append(el("span", u.role === "admin" ? "admin" : "user", u.role === "admin" ? "badge" : "badge"));
+      if (u.banned) {
+        grow.append(document.createTextNode(" "), el("span", "заблокирован", "badge warn"));
+      }
+      grow.append(document.createElement("br"));
+      grow.append(
+        el("span", `Книг: ${u.bookCount ?? 0} · Занято: ${formatBytes(u.storageUsedBytes)} · Создан: ${dateText(u.createdAt)}`, "value"),
+      );
+      row.append(grow);
+      if (u.id !== user.id) {
+        const roleBtn = el("button", u.role === "admin" ? "Снять admin" : "Сделать admin", "quiet");
+        roleBtn.type = "button";
+        roleBtn.onclick = async () => {
+          try {
+            await api(`/api/admin/users/${encodeURIComponent(u.id)}/role`, {
+              role: u.role === "admin" ? "user" : "admin",
+            });
+            notice("Роль обновлена.", true);
+            await loadAdmin();
+          } catch (err) {
+            notice(err.message);
+          }
+        };
+        const banBtn = el("button", u.banned ? "Разблокировать" : "Заблокировать", "quiet");
+        banBtn.type = "button";
+        banBtn.onclick = async () => {
+          try {
+            await api(`/api/admin/users/${encodeURIComponent(u.id)}/ban`, { banned: !u.banned });
+            notice(u.banned ? "Пользователь разблокирован." : "Пользователь заблокирован.", true);
+            await loadAdmin();
+          } catch (err) {
+            notice(err.message);
+          }
+        };
+        row.append(roleBtn, banBtn);
+      }
+      box.append(row);
+    }
+  } catch (e) {
+    $("adminUsersList").replaceChildren(el("p", e.message || "Ошибка загрузки админ-панели.", "hint"));
   }
 }
 
@@ -351,12 +479,22 @@ async function loadSession() {
   } catch {
     data = null;
   }
+  currentSessionId = data?.session?.id || null;
   user = data?.user || null;
+  if (user) {
+    try {
+      const me = await api("/api/me");
+      if (me?.user) user = { ...user, ...me.user };
+    } catch {
+      // Keep session user fallback.
+    }
+  }
   render();
   if (user) {
     loadAccounts();
     loadSessions();
     loadTokens();
+    loadAdmin();
   }
 }
 
@@ -491,7 +629,7 @@ $("resetSend").onclick = async () => {
     $("resetPassWrap").classList.remove("hidden");
     $("resetSubmit").classList.remove("hidden");
     $("resetCode").focus();
-    notice(`Код сброса отправлен на ${email}.`, true);
+    notice(`Если аккаунт ${email} зарегистрирован, код сброса отправлен.`, true);
   } catch (e) {
     notice(e.message);
   } finally {
@@ -646,6 +784,9 @@ bind("deleteForm", async () => {
     render();
   }
 });
+
+if ($("adminRefresh")) $("adminRefresh").onclick = () => loadAdmin();
+if ($("adminSearch")) $("adminSearch").oninput = () => loadAdmin();
 
 async function init() {
   const params = new URLSearchParams(window.location.search);

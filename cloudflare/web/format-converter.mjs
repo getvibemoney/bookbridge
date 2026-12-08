@@ -8,7 +8,7 @@ export async function getJSZip() {
   if (!jszipPromise) {
     jszipPromise = new Promise((resolve, reject) => {
       const s = document.createElement("script");
-      s.src = "/reader/jszip/jszip.min.js";
+      s.src = "/reader/jszip/dist/jszip.min.js";
       s.onload = () => (window.JSZip ? resolve(window.JSZip) : reject(new Error("JSZip unavailable")));
       s.onerror = () => reject(new Error("Failed to load JSZip"));
       document.head.append(s);

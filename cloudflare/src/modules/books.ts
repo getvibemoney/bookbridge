@@ -20,7 +20,7 @@ import {
   getUserStorageUsed,
   putBookStreamWithExpectedHash,
   putUploadStream,
-  storageQuotaBytes,
+  getEffectiveQuotaBytes,
   streamR2Object,
 } from "../adapters/storage-r2";
 
@@ -300,8 +300,11 @@ export async function handleBooksRoutes(
         .run();
 
       // Re-check quota post-commit to close parallel-upload races.
-      const used = await getUserStorageUsed(env, userId);
-      if (used > storageQuotaBytes(env)) {
+      const [used, quota] = await Promise.all([
+        getUserStorageUsed(env, userId),
+        getEffectiveQuotaBytes(env, userId),
+      ]);
+      if (used > quota) {
         await db
           .prepare("UPDATE books SET uploaded = 0, size_bytes = 0 WHERE user_id = ? AND id = ?")
           .bind(userId, book.id)
@@ -494,8 +497,11 @@ export async function handleBooksRoutes(
       .bind(tempId, userId, putRes.sha256, title, name, ext, tempKey, putRes.size, `${title} ${name}`.toLowerCase(), ts, ts)
       .run();
 
-    const used = await getUserStorageUsed(env, userId);
-    if (used > storageQuotaBytes(env)) {
+    const [used, quota] = await Promise.all([
+      getUserStorageUsed(env, userId),
+      getEffectiveQuotaBytes(env, userId),
+    ]);
+    if (used > quota) {
       await db.prepare("DELETE FROM books WHERE user_id = ? AND id = ?").bind(userId, tempId).run();
       await env.BOOKS.delete(tempKey).catch(() => {});
       return fail("Storage quota exceeded.", 413);

@@ -5,9 +5,19 @@ export const MAX_BOOK_BYTES = 100 * 1024 * 1024;
 export const MAX_FONT_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_MAX_USER_STORAGE_BYTES = 2 * 1024 * 1024 * 1024;
 
-export function storageQuotaBytes(env: AppEnv): number {
+export function storageQuotaBytes(env: AppEnv, userOverride?: number | null): number {
+  if (typeof userOverride === "number" && Number.isFinite(userOverride) && userOverride > 0) {
+    return userOverride;
+  }
   const raw = Number(env.MAX_USER_STORAGE_BYTES ?? "");
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MAX_USER_STORAGE_BYTES;
+}
+
+export async function getEffectiveQuotaBytes(env: AppEnv, userId: string): Promise<number> {
+  const row = await env.DB.prepare("SELECT storage_quota_bytes AS quota FROM user WHERE id = ?")
+    .bind(userId)
+    .first<{ quota: number | null }>();
+  return storageQuotaBytes(env, row?.quota ?? null);
 }
 
 export async function getUserStorageUsed(

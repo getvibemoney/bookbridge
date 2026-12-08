@@ -34,4 +34,5 @@ export interface AppEnv
   TURNSTILE_SECRET?: string;
   TURNSTILE_HOSTNAMES?: string;
   MAX_USER_STORAGE_BYTES?: string;
+  ADMIN_EMAILS?: string;
 }

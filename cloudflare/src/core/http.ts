@@ -14,6 +14,7 @@ export const json = (data: unknown, status = 200, extraHeaders: Record<string, s
     status,
     headers: {
       "cache-control": "private, no-store",
+      "vary": "Cookie, Authorization",
       "x-content-type-options": "nosniff",
       "strict-transport-security": "max-age=31536000; includeSubDomains",
       ...extraHeaders,
@@ -26,6 +27,7 @@ export function htmlResponse(html: string, csp: string, frameAncestorsDeny = tru
   const headers: Record<string, string> = {
     "content-type": "text/html; charset=utf-8",
     "cache-control": "private, no-store",
+    "vary": "Cookie, Authorization",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
     "strict-transport-security": "max-age=31536000; includeSubDomains",

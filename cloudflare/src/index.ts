@@ -2,6 +2,7 @@ import type { AppEnv } from "./env";
 import { csrfGuard, fail, json } from "./core/http";
 import { verifyTurnstile } from "./core/turnstile";
 import { getAuth, resolveAuthUser } from "./modules/auth";
+import { handleAdminRoutes } from "./modules/admin";
 import { CABINET_CSP, cabinetConfig, cabinetPage } from "./modules/cabinet";
 import { handleWorkspaceAssets } from "./modules/workspace";
 import { handleBooksRoutes } from "./modules/books";
@@ -46,6 +47,7 @@ async function handle(request: Request, env: AppEnv, ctx: ExecutionContext | nul
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "private, no-store",
+        "vary": "Cookie, Authorization",
         "x-content-type-options": "nosniff",
         "x-frame-options": "DENY",
         "referrer-policy": "no-referrer",
@@ -69,7 +71,26 @@ async function handle(request: Request, env: AppEnv, ctx: ExecutionContext | nul
         return fail("Проверка защиты от ботов не пройдена. Обновите страницу и повторите.", 403);
       }
     }
-    return getAuth(env).handler(request);
+    const resp = await getAuth(env).handler(request);
+    // Strict anti-enumeration: normalize sign-in and password reset errors so unknown emails cannot be probed.
+    if (method === "POST" && path === "/api/auth/sign-in/email" && (resp.status === 400 || resp.status === 401)) {
+      try {
+        const body = (await resp.clone().json()) as { code?: string };
+        if (body?.code === "USER_NOT_FOUND" || body?.code === "INVALID_PASSWORD" || body?.code === "INVALID_EMAIL_OR_PASSWORD") {
+          return json({ code: "INVALID_EMAIL_OR_PASSWORD", message: "Invalid email or password" }, 401);
+        }
+      } catch {
+        // Return original response if non-JSON.
+      }
+    }
+    if (
+      method === "POST" &&
+      (path === "/api/auth/email-otp/request-password-reset" || path === "/api/auth/request-password-reset") &&
+      (resp.status === 400 || resp.status === 404)
+    ) {
+      return json({ status: true }, 200);
+    }
+    return resp;
   }
 
   const assetResp = await handleWorkspaceAssets(request, env, url);
@@ -77,15 +98,19 @@ async function handle(request: Request, env: AppEnv, ctx: ExecutionContext | nul
 
   const authCtx = await resolveAuthUser(env, ctx, request);
   if (!authCtx) return fail("Authentication required.", 401);
+  if (authCtx.banned) return fail("Аккаунт заблокирован.", 403);
 
   const csrf = csrfGuard(request, env, authCtx.usedBearer);
   if (csrf) return csrf;
+
+  const adminResp = await handleAdminRoutes(request, env, ctx, authCtx, url);
+  if (adminResp) return adminResp;
 
   const { userId } = authCtx;
 
   if (path === "/api/me" && method === "GET") {
     const row = await env.DB.prepare(
-      "SELECT id, name, email, email_verified AS emailVerified, image, created_at AS createdAt, updated_at AS updatedAt FROM user WHERE id = ?",
+      "SELECT id, name, email, email_verified AS emailVerified, image, role, storage_quota_bytes AS storageQuotaBytes, created_at AS createdAt, updated_at AS updatedAt FROM user WHERE id = ?",
     )
       .bind(userId)
       .first();

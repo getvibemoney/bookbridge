@@ -1,7 +1,7 @@
 // BookBridge Cloud Service Worker — caches static shell assets; never caches authenticated user files or /api/.
 
-const CACHE_NAME = "bookbridge-cloud-v1";
-const PRECACHE = ["/theme.css", "/style.css", "/sheets.css", "/cloud/cloud.css", "/ui-data.js", "/app.js", "/icon.svg"];
+const CACHE_NAME = "bookbridge-cloud-v2";
+const PRECACHE = ["/theme.css", "/components.css", "/style.css", "/cloud/cloud.css", "/ui-data.js", "/app.js", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

@@ -69,7 +69,7 @@ const state = {
   storage: { usedBytes: 0, quotaBytes: 512 * 1024 * 1024 },
   ai: null,
   prefs: null,
-  libraryPrefs: { view: "all", sort: "recent" },
+  libraryPrefs: { view: null, sort: null },
   currentBook: null,
   view: "documents",
 };
@@ -148,6 +148,7 @@ function pluginContext() {
 
 async function switchView(view) {
   state.view = view;
+  document.body.dataset.view = view;
   document.body.dataset.cloudView = view;
   for (const btn of document.querySelectorAll("[data-cloud-view]")) {
     btn.setAttribute("aria-pressed", String(btn.dataset.cloudView === view));
@@ -313,8 +314,8 @@ async function openLibraryBook(book) {
 function getLibraryConfig() {
   return {
     ...(state.config?.ui?.library || {}),
-    view: state.libraryPrefs.view,
-    sort: state.libraryPrefs.sort,
+    ...(state.libraryPrefs.view ? { view: state.libraryPrefs.view } : {}),
+    ...(state.libraryPrefs.sort ? { sort: state.libraryPrefs.sort } : {}),
     result_labels: state.config?.ui?.reader?.labels || {},
     configured_model_label: copy("label_configured_model"),
     result_import_label: copy("status_result_import"),
