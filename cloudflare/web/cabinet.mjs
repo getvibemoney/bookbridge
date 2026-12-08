@@ -81,16 +81,32 @@ function loadTurnstileScript() {
   return turnstileReady;
 }
 
+function clearOtherTurnstiles(activeContainerId) {
+  for (const [cid, wid] of [...turnstileWidgets.entries()]) {
+    if (cid === activeContainerId) continue;
+    try {
+      window.turnstile?.remove(wid);
+    } catch {
+      // Ignore cleanup errors.
+    }
+    turnstileWidgets.delete(cid);
+    const node = $(cid);
+    if (node) node.replaceChildren();
+  }
+}
+
 async function ensureTurnstileWidget(containerId, action) {
   if (!turnstileSitekey) return;
+  clearOtherTurnstiles(containerId);
   const host = $(containerId);
   if (!host || turnstileWidgets.has(containerId)) return;
   const ok = await loadTurnstileScript();
   if (!ok || !window.turnstile) return;
+  if (host.closest(".hidden")) return;
   const wid = window.turnstile.render(host, {
     sitekey: turnstileSitekey,
     action,
-    theme: "auto",
+    theme: "light",
   });
   turnstileWidgets.set(containerId, wid);
 }

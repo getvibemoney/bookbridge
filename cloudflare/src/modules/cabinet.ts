@@ -53,7 +53,7 @@ input{min-height:48px;border:1px solid var(--color-border);border-radius:var(--r
 .inline-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .inline-form input{flex:1 1 200px}
 .token-box{padding:12px;border-radius:var(--radius-md);background:var(--color-background);border:1px solid var(--color-border);font-family:ui-monospace,monospace;font-size:13px;word-break:break-all}
-.turnstile-slot{min-height:0;margin-top:4px}
+.turnstile-slot{min-height:0;max-width:100%;overflow:hidden;contain:layout paint;margin-top:4px}
 .hidden{display:none!important}
 footer{max-width:680px;margin:0 auto;color:var(--color-muted);font-size:13px;padding-bottom:8px}
 </style>

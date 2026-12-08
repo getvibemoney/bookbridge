@@ -10,6 +10,11 @@ body {
   padding-bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
 }
 
+[hidden],
+.hidden {
+  display: none !important;
+}
+
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
@@ -20,13 +25,24 @@ body {
   position: sticky;
   top: 0;
   z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 0.75rem;
+  padding-inline: clamp(0.75rem, 2.5vw, 1.5rem);
   padding-top: max(0.55rem, env(safe-area-inset-top, 0px));
   padding-bottom: 0.55rem;
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   background: color-mix(in srgb, var(--color-surface) 84%, transparent);
   border-bottom: 1px solid var(--color-border);
+}
+
+.cloud-top .top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
 }
 
 .cloud-top .brand {
@@ -44,6 +60,8 @@ body {
 .cloud-top .view-tabs {
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
+  white-space: nowrap;
   gap: 0.25rem;
   padding: 0.2rem;
   border-radius: 999px;
@@ -181,12 +199,43 @@ body[data-cloud-view="read"] .cloud-main {
   margin-bottom: 1.85rem;
 }
 
-.cloud-hero-actions .button {
+.cloud-hero-actions .button,
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 46px;
   padding: 0.65rem 1.35rem;
   border-radius: 999px;
   font-weight: 600;
   letter-spacing: -0.01em;
+  text-decoration: none;
+  border: 1px solid var(--color-border);
+  cursor: pointer;
+  transition: transform 0.14s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.button.primary {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-paper);
+}
+
+.button.primary:hover {
+  background: var(--color-primary-hover);
+  color: var(--color-on-primary-hover);
+}
+
+.button.secondary {
+  background: var(--color-surface);
+  color: var(--color-ink);
+  border-color: var(--color-border);
+}
+
+.button.secondary:hover {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-paper);
 }
 
 .cloud-feature-grid {
