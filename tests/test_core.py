@@ -93,4 +93,25 @@ class CoreTests(unittest.TestCase):
    with self.assertRaises(subprocess.CalledProcessError):export(model,{},'full','djvu',self.root/'failed.djvu',self.c)
   self.assertEqual(list(self.root.iterdir()),[])
 
+ def test_docx_bold_italic_and_multichild_inline_html(self):
+  p=self.root/'bi.docx';d=Document();para=d.add_paragraph()
+  r=para.add_run('Hello');r.bold=True;r.italic=True;r.add_break();r.add_text('World')
+  d.save(p)
+  model=extract(p,self.root/'bi')
+  html_val=model['blocks'][0]['html']
+  self.assertEqual(html_val,'<strong><em>Hello<br/>World</em></strong>')
+
+ def test_fb2_footnotes_use_notes_body_and_malformed_html_falls_back(self):
+  doc={'format':'txt','title':'Notes','blocks':[
+   {'id':0,'text':'Body text'},
+   {'id':1,'text':'Note text','footnote':'fn1','html':'<em>broken'},
+  ]}
+  out=self.root/'notes.fb2'
+  export(doc,{},'full','fb2',out,self.c)
+  tree=E.fromstring(out.read_bytes())
+  ns={'fb':'http://www.gribuser.ru/xml/fictionbook/2.0'}
+  notes=tree.xpath('//fb:body[@name="notes"]/fb:section[@id="fn1"]/fb:p',namespaces=ns)
+  self.assertEqual(len(notes),1)
+  self.assertEqual(notes[0].text,'Note text')
+
 if __name__=='__main__':unittest.main()

@@ -9,7 +9,7 @@ export async function install({ addon, kind, id }) {
   for (const k of ['title', 'toggle', 'error']) {
     if (typeof L[k] !== 'string' || !L[k]) throw Error(`Missing label: ${k}`);
   }
-  if (!/^[a-f0-9]{32}$/.test(id || '')) throw Error('Invalid book id');
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(id || '')) throw Error('Invalid book id');
   if (installed) return;
   installed = true;
 
@@ -20,16 +20,16 @@ export async function install({ addon, kind, id }) {
 
   const { dialog, content } = bridge.dialog({ title: L.title, className: 'reader-dialog reader-footnote', id: 'readerFootnote' });
   document.body.append(dialog);
-  let indexPromise = null;
-  const index = () => indexPromise ??= fetch(`/api/reader/footnotes?id=${encodeURIComponent(id)}&kind=${kind}`)
+  let knownMap = new Map();
+  const indexReady = fetch(`/api/reader/footnotes?id=${encodeURIComponent(id)}&kind=${kind}`, { credentials: 'same-origin' })
     .then(r => r.ok ? r.json() : { footnotes: [] })
-    .then(d => new Map((d.footnotes || []).map(n => [n.id, n.text])))
-    .catch(() => new Map());
+    .then(d => { knownMap = new Map((d.footnotes || []).map(n => [n.id, n.text])); return knownMap; })
+    .catch(() => knownMap);
 
   window.addEventListener(bridge.events.contentReady, e => {
     const doc = e.detail?.root?.ownerDocument;
     if (!doc) return;
-    doc.addEventListener('click', async ev => {
+    doc.addEventListener('click', ev => {
       if (!popover) return;
       const a = ev.target.closest?.('a[href^="#"]');
       if (!a) return;
@@ -39,12 +39,23 @@ export async function install({ addon, kind, id }) {
       const target = doc.getElementById(frag);
       const types = (target?.getAttribute('epub:type') || '').split(/\s+/);
       const refTypes = (a.getAttribute('epub:type') || '').split(/\s+/);
-      const known = (await index()).get(frag);
-      if (!types.includes('footnote') && !types.includes('endnote') && !refTypes.includes('noteref') && !known) return;
+      const known = knownMap.get(frag);
+      const isFootnote = types.includes('footnote') || types.includes('endnote') || refTypes.includes('noteref') || Boolean(known);
+      if (!isFootnote) return;
       ev.preventDefault();
       ev.stopPropagation();
-      content.textContent = (target?.textContent || known || '').trim();
-      if (!dialog.open) dialog.showModal();
+      const text = (target?.textContent || known || '').trim();
+      if (text) {
+        content.textContent = text;
+        if (!dialog.open) dialog.showModal();
+      } else {
+        indexReady.then(map => {
+          const resolved = (doc.getElementById(frag)?.textContent || map.get(frag) || '').trim();
+          if (!resolved) return;
+          content.textContent = resolved;
+          if (!dialog.open) dialog.showModal();
+        });
+      }
     }, true);
   });
 

@@ -512,22 +512,26 @@ def export(document,translations,mode,fmt,output,c):
                 parts.append(('text',val,style,b.get('heading') if split else None,b.get('chapter') if split else None))
         for image in document.get('extra_images',[]):images.append(image);parts.append(('image',len(images)-1))
         if fmt=='fb2':
-            ns=FB;tree=E.Element('{'+ns+'}FictionBook',nsmap={None:ns,'l':'http://www.w3.org/1999/xlink'});desc=E.SubElement(tree,'{'+ns+'}description');info=E.SubElement(desc,'{'+ns+'}title-info');E.SubElement(info,'{'+ns+'}genre').text='other';E.SubElement(info,'{'+ns+'}book-title').text=document['title'];E.SubElement(info,'{'+ns+'}lang').text=language;body=E.SubElement(tree,'{'+ns+'}body');section=E.SubElement(body,'{'+ns+'}section')
+            ns=FB;safe_xml=E.XMLParser(resolve_entities=False,no_network=True,recover=False,huge_tree=False)
+            tree=E.Element('{'+ns+'}FictionBook',nsmap={None:ns,'l':'http://www.w3.org/1999/xlink'});desc=E.SubElement(tree,'{'+ns+'}description');info=E.SubElement(desc,'{'+ns+'}title-info');E.SubElement(info,'{'+ns+'}genre').text='other';E.SubElement(info,'{'+ns+'}book-title').text=document['title'];E.SubElement(info,'{'+ns+'}lang').text=language;body=E.SubElement(tree,'{'+ns+'}body');section=E.SubElement(body,'{'+ns+'}section');notes_body=None
+            def fill_fb2_p(p,raw_html,plain):
+                if raw_html:
+                    try:
+                        fragment=E.fromstring(('<root xmlns="'+ns+'" xmlns:l="http://www.w3.org/1999/xlink">'+_fb2_fragment(raw_html)+'</root>').encode('utf-8'),parser=safe_xml)
+                        p.text=fragment.text
+                        for child in fragment:p.append(child)
+                        return
+                    except Exception:pass
+                p.text=plain
             for part in parts:
                 if part[0]=='image':E.SubElement(section,'{'+ns+'}image',{'{http://www.w3.org/1999/xlink}href':'#im'+str(part[1])})
                 elif part[0]=='footnote':
-                    fn=E.SubElement(section,'{'+ns+'}footnote',{'id':part[6]});p=E.SubElement(fn,'{'+ns+'}p')
-                    if len(part)>5 and part[5]:
-                        fragment=E.fromstring('<root xmlns="'+ns+'" xmlns:l="http://www.w3.org/1999/xlink">'+_fb2_fragment(part[5])+'</root>')
-                        p.text=fragment.text
-                        for child in fragment:p.append(child)
-                    else:p.text=part[1]
+                    if notes_body is None:notes_body=E.SubElement(tree,'{'+ns+'}body',{'name':'notes'})
+                    fn=E.SubElement(notes_body,'{'+ns+'}section',{'id':part[6]});p=E.SubElement(fn,'{'+ns+'}p')
+                    fill_fb2_p(p,part[5] if len(part)>5 else None,part[1])
                 else:
                     p=E.SubElement(section,'{'+ns+'}p');style=part[2]
-                    if len(part)>5 and part[5]:
-                        fragment=E.fromstring('<root xmlns="'+ns+'" xmlns:l="http://www.w3.org/1999/xlink">'+_fb2_fragment(part[5])+'</root>')
-                        p.text=fragment.text
-                        for child in fragment:p.append(child)
+                    if len(part)>5 and part[5]:fill_fb2_p(p,part[5],part[1])
                     elif style.get('bold'):strong=E.SubElement(p,'{'+ns+'}strong');strong.text=part[1]
                     elif style.get('italic'):em=E.SubElement(p,'{'+ns+'}emphasis');em.text=part[1]
                     else:p.text=part[1]

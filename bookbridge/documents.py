@@ -71,14 +71,18 @@ def _inline_html(node,kind,state=None):
             if tag=='br':parts.append('<br/>');return
             if tag=='t':parts.append(escape(n.text or ''));return
             if tag=='r':
-                marks=''
+                bold=italic=False
                 rpr=n.find('{'+W+'}rPr')
                 if rpr is not None:
-                    if rpr.find('{'+W+'}b') is not None and rpr.find('{'+W+'}b').get('{'+W+'}val') not in ('0','false','off'):marks+='strong'
-                    if rpr.find('{'+W+'}i') is not None and rpr.find('{'+W+'}i').get('{'+W+'}val') not in ('0','false','off'):marks=marks.replace('strong','em') if 'strong' in marks else 'em'
-                inner(n)
-                if marks=='strong':parts[-1:]=['<strong>'+parts[-1]+'</strong>'] if parts else parts
-                elif marks=='em':parts[-1:]=['<em>'+parts[-1]+'</em>'] if parts else parts
+                    b=rpr.find('{'+W+'}b');i=rpr.find('{'+W+'}i')
+                    bold=b is not None and b.get('{'+W+'}val') not in ('0','false','off')
+                    italic=i is not None and i.get('{'+W+'}val') not in ('0','false','off')
+                start=len(parts);inner(n)
+                if len(parts)>start and (bold or italic):
+                    chunk=''.join(parts[start:])
+                    if italic:chunk='<em>'+chunk+'</em>'
+                    if bold:chunk='<strong>'+chunk+'</strong>'
+                    parts[start:]=[chunk]
                 return
             inner(n);return
         if tag in ('script','style','binary','image','img'):return

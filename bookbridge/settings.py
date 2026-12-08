@@ -133,7 +133,7 @@ def _bookbridge_account(c):
     # The full BookBridge account lives on the cloud sync server (Better Auth cabinet); the local cabinet only links to it via ui.cabinet.auth_url, which must match the Worker's BETTER_AUTH_URL + /cabinet.
     cabinet=c.get('ui',{}).get('cabinet')
     if not isinstance(cabinet,dict):return
-    cabinet.setdefault('auth_url','https://bookbridge.example.com/cabinet')
+    cabinet.setdefault('auth_url','https://book.33startups.com/cabinet')
     rows=cabinet.get('rows')
     if isinstance(rows,list) and not any(isinstance(r,dict) and r.get('id')=='bookbridge' for r in rows):
         rows.insert(0,{'id':'bookbridge','label':'Аккаунт BookBridge'})
