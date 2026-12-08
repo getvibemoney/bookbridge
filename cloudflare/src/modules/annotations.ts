@@ -1,0 +1,281 @@
+import type { AppEnv } from "../env";
+import { BOOKBRIDGE_CONFIG } from "../generated/config";
+import {
+  asObject,
+  fail,
+  json,
+  LIST_LIMIT,
+  newId,
+  nowMs,
+  optStr,
+  safeDecode,
+  str,
+} from "../core/http";
+import { recordSyncEvent } from "../core/sync-log";
+
+interface AnnRow {
+  id: string;
+  book_id: string;
+  anchor_json: string;
+  color: string;
+  note: string;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+  book_title?: string | null;
+}
+
+async function listNativeAnnotations(db: D1Database, userId: string, bookId: string | null) {
+  const rows = bookId
+    ? await db
+        .prepare(
+          `SELECT a.id, a.book_id, a.anchor_json, a.color, a.note, a.created_at, b.title AS book_title
+           FROM annotations a
+           JOIN books b ON b.user_id = a.user_id AND b.id = a.book_id AND b.deleted_at IS NULL
+           WHERE a.user_id = ? AND a.book_id = ? AND a.deleted_at IS NULL
+           ORDER BY a.created_at ASC, a.id ASC LIMIT 1000`,
+        )
+        .bind(userId, bookId)
+        .all<AnnRow>()
+    : await db
+        .prepare(
+          `SELECT a.id, a.book_id, a.anchor_json, a.color, a.note, a.created_at, b.title AS book_title
+           FROM annotations a
+           JOIN books b ON b.user_id = a.user_id AND b.id = a.book_id AND b.deleted_at IS NULL
+           WHERE a.user_id = ? AND a.deleted_at IS NULL
+           ORDER BY a.created_at ASC, a.id ASC LIMIT 1000`,
+        )
+        .bind(userId)
+        .all<AnnRow>();
+
+  const marks = [];
+  for (const r of rows.results ?? []) {
+    try {
+      marks.push({
+        id: r.id,
+        book_id: r.book_id,
+        anchor: JSON.parse(r.anchor_json),
+        color: r.color,
+        note: r.note,
+        created: Math.floor(r.created_at / 1000),
+        book_title: r.book_title ?? "",
+      });
+    } catch {
+      // Skip corrupted anchor rows.
+    }
+  }
+  return { book_id: bookId, marks };
+}
+
+export async function handleAnnotationsRoutes(
+  request: Request,
+  env: AppEnv,
+  ctx: ExecutionContext | null,
+  userId: string,
+  url: URL,
+): Promise<Response | null> {
+  const path = url.pathname;
+  const method = request.method;
+  const db = env.DB;
+  const ts = nowMs();
+
+  // -- REST sync: GET /api/annotations ------------------------------------
+  if (path === "/api/annotations" && method === "GET") {
+    const bookId = url.searchParams.get("bookId");
+    const sinceRaw = Number(url.searchParams.get("since") ?? "");
+    const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? Math.trunc(sinceRaw) : null;
+    const cursorUpdated = Number(url.searchParams.get("cursorUpdated") ?? "");
+    const cursorId = url.searchParams.get("cursorId") ?? "";
+    const limitRaw = Number(url.searchParams.get("limit") ?? "200");
+    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(1, Math.trunc(limitRaw)), LIST_LIMIT) : 200;
+
+    const cols =
+      "id, book_id AS bookId, anchor_json AS anchorJson, color, note, created_at AS createdAt, updated_at AS updatedAt, deleted_at AS deletedAt";
+    let rows: D1Result<Record<string, unknown>>;
+    if (since !== null) {
+      const hasCursor = Number.isFinite(cursorUpdated) && Boolean(cursorId);
+      const sql = `SELECT ${cols} FROM annotations WHERE user_id = ? ${bookId ? "AND book_id = ?" : ""} AND (updated_at >= ? OR deleted_at >= ?) ${hasCursor ? "AND (updated_at > ? OR (updated_at = ? AND id > ?))" : ""} ORDER BY updated_at ASC, id ASC LIMIT ?`;
+      const args: unknown[] = [userId, ...(bookId ? [bookId] : []), since, since];
+      if (hasCursor) args.push(cursorUpdated, cursorUpdated, cursorId);
+      args.push(limit);
+      rows = await db.prepare(sql).bind(...args).all();
+    } else {
+      const sql = `SELECT ${cols} FROM annotations WHERE user_id = ? ${bookId ? "AND book_id = ?" : ""} AND deleted_at IS NULL ORDER BY created_at ASC, id ASC LIMIT ?`;
+      rows = await db.prepare(sql).bind(...(bookId ? [userId, bookId, limit] : [userId, limit])).all();
+    }
+    const items = rows.results ?? [];
+    const last = items.length === limit ? items[items.length - 1] : null;
+    return json({
+      annotations: items,
+      nextCursor: last ? { cursorUpdated: last.updatedAt, cursorId: last.id } : null,
+    });
+  }
+
+  // -- REST sync: POST /api/annotations -----------------------------------
+  if (path === "/api/annotations" && method === "POST") {
+    const body = await asObject(request);
+    const id = str(body?.id, 200) ?? newId();
+    const bookId = str(body?.bookId, 200);
+    const anchorJson = str(body?.anchorJson, 50_000);
+    if (!bookId || !anchorJson) return fail("bookId and anchorJson are required.");
+    const book = await db
+      .prepare("SELECT id FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
+      .bind(userId, bookId)
+      .first();
+    if (!book) return fail("Book not found.", 404);
+    await db
+      .prepare(
+        `INSERT INTO annotations (id, user_id, book_id, anchor_json, color, note, created_at, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT(user_id, id) DO UPDATE SET
+           book_id = excluded.book_id, anchor_json = excluded.anchor_json,
+           color = excluded.color, note = excluded.note,
+           updated_at = excluded.updated_at, deleted_at = NULL`,
+      )
+      .bind(id, userId, bookId, anchorJson, optStr(body?.color, 50), optStr(body?.note, 10_000), ts, ts)
+      .run();
+    await recordSyncEvent(env, ctx, userId, "annotation", id, bookId, ts);
+    return json({ id }, 201);
+  }
+
+  // -- REST sync: DELETE /api/annotations/:id -----------------------------
+  const annItem = path.match(/^\/api\/annotations\/([^/]+)$/);
+  if (annItem && method === "DELETE") {
+    const id = safeDecode(annItem[1]);
+    if (!id) return fail("Malformed id.", 400);
+    const existing = await db
+      .prepare("SELECT book_id AS bookId FROM annotations WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
+      .bind(userId, id)
+      .first<{ bookId: string }>();
+    if (!existing) return fail("Not found.", 404);
+    await db
+      .prepare("UPDATE annotations SET deleted_at = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+      .bind(ts, ts, id, userId)
+      .run();
+    await recordSyncEvent(env, ctx, userId, "annotation", id, existing.bookId, ts);
+    return json({ ok: true });
+  }
+
+  // -- Native BookBridge reader annotations -------------------------------
+  if (path === "/api/reader/annotations" && method === "GET") {
+    const bookId = url.searchParams.get("id");
+    if (bookId) {
+      const book = await db
+        .prepare("SELECT id FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
+        .bind(userId, bookId)
+        .first();
+      if (!book) return fail("Книга не найдена.", 404);
+    }
+    return json(await listNativeAnnotations(db, userId, bookId));
+  }
+
+  if (path === "/api/reader/annotations" && method === "POST") {
+    const body = await asObject(request);
+    const bookId = str(body?.id, 200);
+    const anchor = body?.anchor;
+    const color = str(body?.color, 50);
+    const note = optStr(body?.note, 10_000);
+    if (!bookId || typeof anchor !== "object" || anchor === null || Array.isArray(anchor) || !color) {
+      return fail("Укажите книгу, выделение, цвет и заметку.");
+    }
+    const book = await db
+      .prepare("SELECT id FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
+      .bind(userId, bookId)
+      .first();
+    if (!book) return fail("Книга не найдена.", 404);
+
+    // Normalize anchor JSON keys for deterministic matching just like Python sort_keys=True
+    const a = anchor as Record<string, unknown>;
+    const normalizedAnchor = JSON.stringify({
+      end: a.end,
+      quote: a.quote,
+      scope: a.scope,
+      start: a.start,
+    });
+
+    const existing = await db
+      .prepare("SELECT id FROM annotations WHERE user_id = ? AND book_id = ? AND anchor_json = ?")
+      .bind(userId, bookId, normalizedAnchor)
+      .first<{ id: string }>();
+
+    const id = existing?.id ?? newId();
+    if (existing) {
+      await db
+        .prepare("UPDATE annotations SET color = ?, note = ?, updated_at = ?, deleted_at = NULL WHERE user_id = ? AND id = ?")
+        .bind(color, note, ts, userId, id)
+        .run();
+    } else {
+      await db
+        .prepare(
+          "INSERT INTO annotations (id, user_id, book_id, anchor_json, color, note, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+        )
+        .bind(id, userId, bookId, normalizedAnchor, color, note, ts, ts)
+        .run();
+    }
+
+    await recordSyncEvent(env, ctx, userId, "annotation", id, bookId, ts);
+    return json(await listNativeAnnotations(db, userId, bookId));
+  }
+
+  if (path === "/api/reader/annotations/remove" && method === "POST") {
+    const body = await asObject(request);
+    const bookId = str(body?.id, 200);
+    const markId = str(body?.mark_id, 200);
+    if (!bookId || !markId) return fail("Укажите книгу и пометку.");
+    const res = await db
+      .prepare("UPDATE annotations SET deleted_at = ?, updated_at = ? WHERE user_id = ? AND book_id = ? AND id = ? AND deleted_at IS NULL")
+      .bind(ts, ts, userId, bookId, markId)
+      .run();
+    if (!res.meta.changes) return fail("Пометка не найдена.", 404);
+    await recordSyncEvent(env, ctx, userId, "annotation", markId, bookId, ts);
+    return json(await listNativeAnnotations(db, userId, bookId));
+  }
+
+  if (path === "/api/reader/annotations/restore" && method === "POST") {
+    const body = await asObject(request);
+    const bookId = str(body?.id, 200);
+    const markId = str(body?.mark_id, 200);
+    if (!bookId || !markId) return fail("Укажите книгу и пометку.");
+    const res = await db
+      .prepare("UPDATE annotations SET deleted_at = NULL, updated_at = ? WHERE user_id = ? AND book_id = ? AND id = ?")
+      .bind(ts, userId, bookId, markId)
+      .run();
+    if (!res.meta.changes) return fail("Пометка не найдена.", 404);
+    await recordSyncEvent(env, ctx, userId, "annotation", markId, bookId, ts);
+    return json(await listNativeAnnotations(db, userId, bookId));
+  }
+
+  if (path === "/api/reader/annotations/export" && method === "GET") {
+    const bookId = url.searchParams.get("id");
+    const result = await listNativeAnnotations(db, userId, bookId || null);
+    const bookIds = [...new Set(result.marks.map((m) => m.book_id))].sort();
+    const books = [];
+    for (const id of bookIds) {
+      const b = await db
+        .prepare("SELECT id AS file_id, title, sha256, format FROM books WHERE user_id = ? AND id = ?")
+        .bind(userId, id)
+        .first();
+      if (b) books.push(b);
+    }
+    const selAddon = BOOKBRIDGE_CONFIG.ui.reader.addons.find((a) => a.id === "selection") as unknown as {
+      annotations: { export_filename: string };
+    };
+    const filename = selAddon.annotations.export_filename;
+    const payload = JSON.stringify({
+      type: "bookbridge.annotations",
+      version: 1,
+      books,
+      marks: result.marks,
+    });
+    return new Response(payload, {
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "content-disposition": `attachment; filename="${filename}"`,
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+      },
+    });
+  }
+
+  return null;
+}

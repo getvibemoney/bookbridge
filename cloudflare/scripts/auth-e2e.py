@@ -104,6 +104,10 @@ def main():
     status, _ = client.call("GET", "/api/health")
     check("health", status == 200)
 
+    # Short passwords (< 12 chars) must be rejected.
+    status, _ = client.call("POST", "/api/auth/sign-up/email", {"name": "Short", "email": f"short-{stamp}@example.com", "password": "short-pw"})
+    check("short password rejected", status >= 400, f"{status}")
+
     # Captain's log: sign-up sends a verification OTP through the mail fallback.
     offset = log_offset()
     status, _ = client.call("POST", "/api/auth/sign-up/email", {"name": "E2E User", "email": email, "password": password})
@@ -172,6 +176,21 @@ def main():
         check("google redirect", "accounts.google.com" in url and "client_id=" in url, f"{status} {payload}")
     else:
         check("google disabled without secrets", status >= 400, f"{status} {payload}")
+
+    # Personal API Token (PAT) lifecycle check.
+    status, pat = client.call("POST", "/api/tokens", {"name": "e2e-cli"})
+    check("create PAT", status == 201 and str(pat.get("token", "")).startswith("bb_live_"), f"{status} {pat}")
+    pat_req = urllib.request.Request(args.base.rstrip("/") + "/api/me", headers={"Authorization": f"Bearer {pat['token']}"})
+    with urllib.request.urlopen(pat_req, timeout=30) as resp:
+        pat_me = json.loads(resp.read().decode())
+    check("PAT authenticates /api/me", (pat_me.get("user") or {}).get("email") == new_email, f"{pat_me}")
+    status, _ = client.call("DELETE", f"/api/tokens/{pat['id']}")
+    check("revoke PAT", status == 200, f"{status}")
+    try:
+        urllib.request.urlopen(pat_req, timeout=30)
+        check("revoked PAT rejected", False, "expected 401")
+    except urllib.error.HTTPError as err:
+        check("revoked PAT rejected", err.code == 401, f"{err.code}")
 
     # Deletion always goes through the emailed confirmation link last.
     offset = log_offset()

@@ -3,3 +3,7 @@ node_modules/
 .dev.vars
 .dev.vars.*
 *.local
+.assets/
+src/generated/
+worker-configuration.d.ts
+dist/

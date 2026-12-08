@@ -3,12 +3,12 @@
 
 Reads books (with originals), annotations, bookmarks, reading positions and
 trainer cards from the local Python server and writes them to the Worker
-API (Better Auth session + D1/R2) implemented in ../src.
+API (Better Auth session or Personal API Token + D1/R2) implemented in ../src.
 
 Usage:
-  python3 import-local.py --email you@example.com \
-      [--password-stdin | env BOOKBRIDGE_CLOUDFLARE_PASSWORD] \
-      [--local-url http://127.0.0.1:8765] [--remote-url http://127.0.0.1:8787] \
+  python3 import-local.py [--token bb_live_... | env BOOKBRIDGE_CLOUDFLARE_TOKEN] \
+      [--email you@example.com --password-stdin | env BOOKBRIDGE_CLOUDFLARE_PASSWORD] \
+      [--local-url http://127.0.0.1:8765] [--remote-url https://book.33startups.com] \
       [--limit N] [--dry-run] [--sign-up]
 
 Notes:
@@ -32,8 +32,9 @@ RESULTS = {"books": 0, "files": 0, "annotations": 0, "bookmarks": 0,
 
 
 class Client:
-    def __init__(self, base):
+    def __init__(self, base, token=None):
         self.base = base.rstrip("/")
+        self.token = token
         self.cj = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cj))
 
@@ -42,6 +43,8 @@ class Client:
         req = urllib.request.Request(self.base + path, data=data, method=method)
         if body is not None:
             req.add_header("Content-Type", "application/json")
+        if self.token:
+            req.add_header("Authorization", f"Bearer {self.token}")
         try:
             with self.opener.open(req, timeout=120) as resp:
                 payload = resp.read()
@@ -61,6 +64,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--local-url", default="http://127.0.0.1:8765")
     ap.add_argument("--remote-url", default="http://127.0.0.1:8787")
+    ap.add_argument("--token", default=os.environ.get("BOOKBRIDGE_CLOUDFLARE_TOKEN", ""),
+                    help="Personal API Token (bb_live_...) from /cabinet; skips password login")
     ap.add_argument("--email", default=os.environ.get("BOOKBRIDGE_CLOUDFLARE_EMAIL", ""))
     ap.add_argument("--password-stdin", action="store_true")
     ap.add_argument("--sign-up", action="store_true", help="create the account if sign-in fails (requires ALLOW_SIGNUP=true)")
@@ -82,20 +87,28 @@ def main():
 
     remote = None
     if not args.dry_run:
-        if not args.email or not password:
-            print("email/password required (flags or BOOKBRIDGE_CLOUDFLARE_* env)", file=sys.stderr)
-            return 1
-        remote = Client(args.remote_url)
-        status, _ = remote.call("POST", "/api/auth/sign-in/email", {"email": args.email, "password": password})
-        if status != 200 and args.sign_up:
-            status, _ = remote.call("POST", "/api/auth/sign-up/email",
-                                    {"email": args.email, "password": password, "name": "BookBridge Import"})
-            if status in (200, 201):
-                status, _ = remote.call("POST", "/api/auth/sign-in/email", {"email": args.email, "password": password})
-        if status != 200:
-            print(f"remote sign-in failed: {status}", file=sys.stderr)
-            return 1
-        print("remote sign-in ok")
+        if args.token:
+            remote = Client(args.remote_url, token=args.token.strip())
+            status, me = remote.call("GET", "/api/me")
+            if status != 200 or not isinstance(me, dict) or not me.get("user"):
+                print(f"token auth failed: {status}", file=sys.stderr)
+                return 1
+            print(f"remote PAT ok ({me['user'].get('email')})")
+        else:
+            if not args.email or not password:
+                print("--token or email/password required (flags or BOOKBRIDGE_CLOUDFLARE_* env)", file=sys.stderr)
+                return 1
+            remote = Client(args.remote_url)
+            status, _ = remote.call("POST", "/api/auth/sign-in/email", {"email": args.email, "password": password})
+            if status != 200 and args.sign_up:
+                status, _ = remote.call("POST", "/api/auth/sign-up/email",
+                                        {"email": args.email, "password": password, "name": "BookBridge Import"})
+                if status in (200, 201):
+                    status, _ = remote.call("POST", "/api/auth/sign-in/email", {"email": args.email, "password": password})
+            if status != 200:
+                print(f"remote sign-in failed: {status}", file=sys.stderr)
+                return 1
+            print("remote sign-in ok")
 
     for book in books:
         book_id = book["id"]
@@ -168,11 +181,21 @@ def main():
                 break
             for card in cards:
                 s, _ = remote.call("POST", "/api/trainer/cards", {
-                    "id": f"local-{card.get('id')}", "term": card.get("term") or "",
-                    "context": card.get("context") or "", "state": card.get("state"),
-                    "step": card.get("step"), "stability": card.get("stability"),
-                    "difficulty": card.get("difficulty"), "dueAt": card.get("due"),
-                    "lastReviewAt": card.get("last_review")})
+                    "id": f"local-{card.get('id')}",
+                    "term": card.get("term") or "",
+                    "translation": card.get("translation") or "",
+                    "context": card.get("context") or "",
+                    "bookId": card.get("book_id") or None,
+                    "position": card.get("position") or 0,
+                    "lang": card.get("lang") or "en",
+                    "target": card.get("target") or "ru",
+                    "state": card.get("state"),
+                    "step": card.get("step"),
+                    "stability": card.get("stability"),
+                    "difficulty": card.get("difficulty"),
+                    "dueAt": card.get("due"),
+                    "lastReviewAt": card.get("last_review"),
+                })
                 if s == 201:
                     RESULTS["trainer_cards"] += 1
             offset += len(cards)

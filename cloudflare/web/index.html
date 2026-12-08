@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1e40af">
+  <title>{{app.name}} — Облачная библиотека</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/sheets.css">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/plugins/trainer.css">
+  <link rel="stylesheet" href="/cloud/cloud.css">
+  <script defer src="/ui-data.js"></script>
+  <script defer src="/app.js"></script>
+  <script type="module" src="/sheets-loader.mjs"></script>
+  <script type="module" src="/cloud/cloud-app.mjs"></script>
+</head>
+<body data-cloud-view="documents">
+  <header class="top cloud-top">
+    <a class="brand" href="/">
+      <img src="/icon.svg" alt="" width="28" height="28">
+      <span>{{app.name}}</span>
+    </a>
+
+    <nav class="view-tabs" id="cloudNavTabs" hidden aria-label="Разделы">
+      <button type="button" data-cloud-view="documents" aria-pressed="true">Библиотека</button>
+      <button type="button" data-cloud-view="trainer" aria-pressed="false">Тренажёр</button>
+      <button type="button" data-cloud-view="read" id="readTabBtn" hidden aria-pressed="false">Чтение</button>
+    </nav>
+
+    <div class="top-actions">
+      <span id="syncPill" class="sync-pill hidden" data-state="offline" aria-live="polite">Офлайн</span>
+      <button type="button" id="openAllAnnotations" class="icon-button hidden" title="Все заметки" aria-label="Все заметки"></button>
+      <button type="button" id="openSettings" class="icon-button hidden" title="Настройки" aria-label="Настройки"></button>
+      <a id="accountLink" class="cloud-account-link" href="/cabinet">Войти</a>
+    </div>
+  </header>
+
+  <main class="cloud-main">
+    <section id="guestGate" class="cloud-hero">
+      <div class="cloud-hero-card">
+        <p class="cloud-kicker">BookBridge Cloud</p>
+        <h1>Ваши книги, заметки и тренажёр слов на всех устройствах</h1>
+        <p class="cloud-lead">
+          Загружайте EPUB, PDF, FB2, TXT и DOCX в личное зашифрованное хранилище, продолжайте чтение с точной
+          страницы на любом устройстве, переводите выделенные фрагменты с помощью Workers AI или своего ключа API и
+          закрепляйте лексику интервальными повторениями FSRS.
+        </p>
+        <div class="cloud-hero-actions">
+          <a class="button primary" href="/cabinet">Войти или создать аккаунт</a>
+          <a class="button secondary" href="/cabinet#otp">Войти по коду из письма</a>
+        </div>
+        <ul class="cloud-feature-grid">
+          <li>
+            <strong>Умная библиотека</strong>
+            <span>Хранение оригиналов по SHA-256 в R2, корзина, восстановление и загрузка на диск в один клик.</span>
+          </li>
+          <li>
+            <strong>Синхронизация в реальном времени</strong>
+            <span>WebSocket и офлайн-очередь для позиций, закладок, выделений и карточек тренажёра.</span>
+          </li>
+          <li>
+            <strong>Приватность и контроль</strong>
+            <span>Персональные токены для настольного BookBridge и шифрование пользовательских API-ключей.</span>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <div id="cloudShell" class="cloud-shell hidden">
+      <section id="documentsView" data-cloud-panel="documents" class="history cloud-panel">
+        <div id="cloudDropzone" class="cloud-dropzone" tabindex="0">
+          Перетащите книги сюда (EPUB, PDF, FB2, TXT, DOCX) или нажмите «Добавить»
+        </div>
+
+        <section id="libraryContinue" class="library-continue hidden">
+          <h2 id="libraryContinueTitle">Продолжить чтение</h2>
+          <div id="libraryContinueList" class="library-continue-list"></div>
+        </section>
+
+        <div class="library-toolbar">
+          <div class="library-heading">
+            <h1 id="libraryTitle">Библиотека</h1>
+            <p id="librarySubtitle" class="hint"></p>
+          </div>
+          <div class="library-controls">
+            <div id="libraryViews" class="library-views" role="tablist"></div>
+            <label for="librarySearch" id="librarySearchLabel" class="visually-hidden">Поиск по библиотеке</label>
+            <input id="librarySearch" type="search" placeholder="Поиск по названию или автору…">
+            <label for="librarySort" id="librarySortLabel" class="visually-hidden">Сортировка</label>
+            <select id="librarySort"></select>
+            <button type="button" id="libraryAdd" class="primary">Добавить книгу</button>
+            <input id="libraryFiles" type="file" multiple accept=".epub,.pdf,.fb2,.txt,.docx" hidden>
+          </div>
+          <div id="libraryChips" class="library-chips"></div>
+          <p id="libraryStatus" class="library-status" aria-live="polite"></p>
+        </div>
+
+        <h2 id="translationHistoryTitle" class="visually-hidden">История</h2>
+        <div id="libraryList" class="library-list"></div>
+      </section>
+
+      <section id="trainerView" data-cloud-panel="trainer" hidden class="cloud-panel">
+        <div id="trainerMount" class="cloud-trainer-mount"></div>
+      </section>
+
+      <section id="readView" data-cloud-panel="read" hidden class="cloud-reader-panel">
+        <div class="cloud-reader-bar">
+          <button type="button" id="readerBackBtn" class="quiet">← Библиотека</button>
+          <div class="cloud-reader-titles">
+            <strong id="readerBookTitle"></strong>
+            <small id="readerBookMeta"></small>
+          </div>
+          <a id="readerDownloadBtn" class="quiet download" href="#" download>Скачать оригинал</a>
+        </div>
+        <div id="readerBody" class="cloud-reader-body"></div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="cloudSettings" data-sheet class="cloud-settings-dialog">
+    <div class="cloud-dialog-header">
+      <h2>Настройки облака</h2>
+      <button type="button" id="closeSettings" class="quiet" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="cloud-dialog-body">
+      <section class="cloud-settings-section">
+        <h3>Профиль и хранилище</h3>
+        <p id="settingsAccountMeta" class="hint"></p>
+        <div class="quota-wrap">
+          <div class="quota-track"><div id="quotaBar" class="quota-bar"></div></div>
+          <small id="quotaText"></small>
+        </div>
+        <div class="settings-row-actions">
+          <button type="button" id="syncNowBtn" class="secondary">Синхронизировать</button>
+          <a class="button secondary" href="/cabinet">Кабинет и API-токены</a>
+          <button type="button" id="signOutBtn" class="quiet danger">Выйти</button>
+        </div>
+      </section>
+
+      <section class="cloud-settings-section">
+        <h3>Перевод фрагментов и тренажёра</h3>
+        <label class="field">
+          <span>Движок перевода</span>
+          <select id="aiProvider">
+            <option value="workers_ai">Cloudflare Workers AI (встроенный)</option>
+            <option value="openai_compatible">Свой OpenAI-совместимый API (BYOK)</option>
+          </select>
+        </label>
+        <div id="byokFields" class="byok-fields" hidden>
+          <label class="field">
+            <span>Base URL (https://...)</span>
+            <input id="aiBaseUrl" type="url" placeholder="https://api.openai.com/v1">
+          </label>
+          <label class="field">
+            <span>Модель</span>
+            <input id="aiModel" type="text" placeholder="gpt-4o-mini">
+          </label>
+          <label class="field">
+            <span>API-ключ (хранится в зашифрованном виде)</span>
+            <input id="aiApiKey" type="password" autocomplete="off" placeholder="Оставьте пустым, чтобы сохранить текущий">
+          </label>
+        </div>
+        <div class="lang-pair">
+          <label class="field">
+            <span>Язык оригинала</span>
+            <select id="aiSourceLang"></select>
+          </label>
+          <label class="field">
+            <span>Язык перевода</span>
+            <select id="aiTargetLang"></select>
+          </label>
+        </div>
+        <div class="settings-row-actions">
+          <button type="button" id="saveAiConfig" class="primary">Сохранить переводчик</button>
+          <span id="aiConfigStatus" class="hint"></span>
+        </div>
+        <div class="probe-box">
+          <input id="aiProbeText" type="text" placeholder="Пробная фраза для проверки перевода">
+          <button type="button" id="runAiProbe" class="secondary">Проверить</button>
+        </div>
+        <p id="aiProbeResult" class="hint"></p>
+      </section>
+
+      <section class="cloud-settings-section">
+        <h3>Внешний вид</h3>
+        <div class="lang-pair">
+          <label class="field">
+            <span>Тема интерфейса</span>
+            <select id="prefTheme"></select>
+          </label>
+          <label class="field">
+            <span>Шрифт интерфейса</span>
+            <select id="prefFont"></select>
+          </label>
+        </div>
+        <div class="settings-row-actions">
+          <button type="button" id="saveAppearanceBtn" class="secondary">Применить тему</button>
+        </div>
+      </section>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <div id="liveRegion" class="visually-hidden" aria-live="polite"></div>
+</body>
+</html>

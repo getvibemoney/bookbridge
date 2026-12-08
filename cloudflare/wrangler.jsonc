@@ -2,46 +2,80 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "bookbridge",
   "main": "src/index.ts",
-  "compatibility_date": "2025-06-01",
+  "compatibility_date": "2026-12-08",
   "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+      "persist": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "persist": true
+    }
+  },
+  "routes": [
+    {
+      "pattern": "book.33startups.com",
+      "custom_domain": true
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "bookbridge-db",
-      "database_id": "REPLACE_AFTER_RUNNING_WRANGLER_D1_CREATE",
+      "database_id": "848ee221-d535-43bc-9f4e-94eccaa09aca",
       "migrations_dir": "migrations"
     }
   ],
-  "assets": {
-    "directory": "../static",
-    "binding": "ASSETS"
-  },
   "r2_buckets": [
     {
       "binding": "BOOKS",
       "bucket_name": "bookbridge-books"
     }
   ],
-  // Transactional mail (verification, OTP codes, password reset, account
-  // deletion confirmation) via the Cloudflare Email Service. Before the
-  // first deploy, onboard the sending domain in the dashboard (Email
-  // Service → Email Sending) and put its address in BOTH places below —
-  // wrangler rejects sends from addresses not listed here.
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "USER_SYNC",
+        "class_name": "UserSyncDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["UserSyncDO"]
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  },
+  "assets": {
+    "directory": ".assets",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  // Transactional mail via Cloudflare Email Service binding (book.33startups.com).
   "send_email": [
     {
       "name": "EMAIL",
-      "allowed_sender_addresses": ["noreply@example.com"]
+      "allowed_sender_addresses": ["noreply@book.33startups.com"]
     }
   ],
   "vars": {
-    "BETTER_AUTH_URL": "https://bookbridge.example.com",
-    // Exact sender; must match allowed_sender_addresses above.
-    "EMAIL_FROM": "noreply@example.com",
-    // Open self-registration (email/password, OTP code, Google). Set to
-    // "false" for a closed, owner-provisioned deployment.
+    "BETTER_AUTH_URL": "https://book.33startups.com",
+    "EMAIL_FROM": "noreply@book.33startups.com",
     "ALLOW_SIGNUP": "true",
-    // Block password sign-in until the email is verified. Turn on once
-    // mail delivery from EMAIL_FROM is confirmed end to end.
-    "REQUIRE_EMAIL_VERIFICATION": "false"
+    // Flip to "true" once inbox delivery from noreply@book.33startups.com is confirmed end-to-end.
+    "REQUIRE_EMAIL_VERIFICATION": "false",
+    "TURNSTILE_HOSTNAMES": "book.33startups.com",
+    "TURNSTILE_SITEKEY": "0x4AAAAAAGmgJhwB814KQrI2",
+    "MAX_USER_STORAGE_BYTES": "2147483648"
   }
 }

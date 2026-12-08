@@ -1,9 +1,7 @@
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-// Better Auth core tables only — the adapter needs these four.
-// App tables (books, reading_state, annotations, ...) are defined once, in
-// migrations/*.sql, and accessed with raw SQL in src/index.ts; keeping a
-// second Drizzle copy of them here is what previously let the two drift.
+// Better Auth adapter tables (core + database rateLimit).
+// App tables are defined once in migrations/*.sql (SSOT).
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
@@ -52,4 +50,11 @@ export const verification = sqliteTable("verification", {
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+export const rateLimit = sqliteTable("rate_limit", {
+  id: text("id").primaryKey(),
+  key: text("key").notNull().unique(),
+  count: integer("count").notNull(),
+  lastRequest: integer("last_request").notNull(),
 });

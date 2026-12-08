@@ -1,0 +1,45 @@
+import type { AppEnv } from "../env";
+import { htmlResponse } from "../core/http";
+
+const WORKSPACE_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self' data: blob:; frame-src 'self'; worker-src 'self'; connect-src 'self' wss: ws:; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+const READER_CSP =
+  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; frame-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'none'";
+
+async function fetchAssetHtml(env: AppEnv, request: Request, assetPath: string): Promise<string | null> {
+  if (!env.ASSETS) return null;
+  const target = new URL(assetPath, request.url);
+  const resp = await env.ASSETS.fetch(new Request(target.toString(), { method: "GET" }));
+  if (!resp.ok) return null;
+  return resp.text();
+}
+
+export async function handleWorkspaceAssets(request: Request, env: AppEnv, url: URL): Promise<Response | null> {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  const path = url.pathname;
+
+  if (path === "/") {
+    const html = await fetchAssetHtml(env, request, "/cloud/index.html");
+    if (html !== null) return htmlResponse(html, WORKSPACE_CSP, true);
+  }
+
+  if (path === "/reader/" || path === "/reader/index.html") {
+    const html = await fetchAssetHtml(env, request, "/reader/index.html");
+    if (html !== null) return htmlResponse(html, READER_CSP, false);
+  }
+
+  if (!path.startsWith("/api/") && env.ASSETS) {
+    const asset = await env.ASSETS.fetch(request);
+    if (asset.status !== 404) {
+      const headers = new Headers(asset.headers);
+      headers.set("x-content-type-options", "nosniff");
+      if (path === "/sw.js") {
+        headers.set("cache-control", "no-cache");
+      }
+      return new Response(asset.body, { status: asset.status, headers });
+    }
+  }
+
+  return null;
+}

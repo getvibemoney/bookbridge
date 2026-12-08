@@ -1,0 +1,332 @@
+/* BookBridge Cloud Workspace styles — built on SSOT tokens from /theme.css & /style.css */
+
+.cloud-top {
+  gap: 0.75rem;
+}
+
+.cloud-account-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.42rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-account-link:hover {
+  border-color: var(--color-primary);
+}
+
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-muted);
+}
+
+.sync-pill[data-state="online"] {
+  color: var(--color-success, #15803d);
+  border-color: color-mix(in srgb, currentColor 35%, var(--color-border));
+}
+
+.sync-pill[data-state="reconnecting"] {
+  color: var(--color-warning, #b45309);
+}
+
+.cloud-main {
+  width: min(76rem, 100%);
+  margin: 0 auto;
+  padding: 1rem 1rem 2.5rem;
+}
+
+body[data-cloud-view="read"] .cloud-main {
+  width: 100%;
+  padding: 0;
+}
+
+.cloud-hero {
+  display: grid;
+  place-items: center;
+  min-height: calc(100dvh - 5rem);
+  padding: 1rem 0;
+}
+
+.cloud-hero-card {
+  width: min(56rem, 100%);
+  padding: clamp(1.5rem, 3vw, 2.5rem);
+  border-radius: var(--radius-lg, 18px);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md, 0 8px 28px rgba(0, 0, 0, 0.08));
+}
+
+.cloud-kicker {
+  margin: 0 0 0.4rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-primary);
+}
+
+.cloud-hero-card h1 {
+  margin: 0 0 0.75rem;
+  font-size: clamp(1.55rem, 2.8vw, 2.25rem);
+  line-height: 1.2;
+}
+
+.cloud-lead {
+  margin: 0 0 1.35rem;
+  color: var(--color-muted);
+  font-size: 1.02rem;
+  line-height: 1.55;
+}
+
+.cloud-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1.75rem;
+}
+
+.cloud-feature-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.cloud-feature-grid li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.95rem 1rem;
+  border-radius: var(--radius-md, 12px);
+  border: 1px solid var(--color-border);
+  background: var(--color-background);
+}
+
+.cloud-feature-grid span {
+  color: var(--color-muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.cloud-dropzone {
+  padding: 0.95rem 1.15rem;
+  margin-bottom: 1rem;
+  border-radius: var(--radius-md, 12px);
+  border: 1.5px dashed var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-muted);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.cloud-dropzone.dragover {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
+  color: var(--color-ink);
+}
+
+.cloud-reader-panel {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 3.6rem);
+}
+
+.cloud-reader-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.45rem 1rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.cloud-reader-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.cloud-reader-titles strong,
+.cloud-reader-titles small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cloud-reader-titles small {
+  color: var(--color-muted);
+}
+
+.cloud-reader-body {
+  flex: 1;
+  min-height: 0;
+}
+
+.cloud-reader-body iframe.pdf-reader {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.cloud-settings-dialog {
+  width: min(38rem, calc(100vw - 1.5rem));
+  max-height: min(88dvh, 46rem);
+  padding: 0;
+  border-radius: var(--radius-lg, 16px);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+.cloud-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.9rem 1.2rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.cloud-dialog-header h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.cloud-dialog-body {
+  padding: 1rem 1.2rem 1.25rem;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.cloud-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.cloud-settings-section:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.cloud-settings-section h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.cloud-settings-section .field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.cloud-settings-section input,
+.cloud-settings-section select {
+  width: 100%;
+  min-height: 2.35rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-background);
+  color: var(--color-ink);
+  font: inherit;
+}
+
+.byok-fields,
+.settings-row-actions,
+.probe-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+}
+
+.byok-fields {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.probe-box input {
+  flex: 1 1 12rem;
+}
+
+.lang-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.quota-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.quota-track {
+  height: 0.55rem;
+  border-radius: 999px;
+  background: var(--color-background);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+}
+
+.quota-bar {
+  height: 100%;
+  width: 0%;
+  background: var(--color-primary);
+  transition: width 0.25s ease;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (--compact) {
+  .cloud-feature-grid,
+  .lang-pair {
+    grid-template-columns: 1fr;
+  }
+
+  .cloud-top {
+    flex-wrap: wrap;
+  }
+
+  .sync-pill {
+    display: none;
+  }
+
+  .cloud-reader-bar {
+    padding: 0.4rem 0.65rem;
+  }
+}
