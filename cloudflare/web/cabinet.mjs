@@ -3,7 +3,8 @@ let user = null;
 let googleEnabled = false;
 let turnstileSitekey = "";
 let turnstileReady = null;
-const turnstileWidgets = new Map();
+let turnstileWidgetId = null;
+let signupOpen = true;
 let accountsCache = [];
 
 function notice(message, ok = false) {
@@ -81,70 +82,68 @@ function loadTurnstileScript() {
   return turnstileReady;
 }
 
-function clearOtherTurnstiles(activeContainerId) {
-  for (const [cid, wid] of [...turnstileWidgets.entries()]) {
-    if (cid === activeContainerId) continue;
+async function acquireTurnstileToken(action) {
+  if (!turnstileSitekey) return "";
+  const ok = await loadTurnstileScript();
+  if (!ok || !window.turnstile) return "";
+  const host = $("turnstileHost");
+  if (!host) return "";
+  if (turnstileWidgetId !== null) {
     try {
-      window.turnstile?.remove(wid);
+      window.turnstile.remove(turnstileWidgetId);
     } catch {
       // Ignore cleanup errors.
     }
-    turnstileWidgets.delete(cid);
-    const node = $(cid);
-    if (node) node.replaceChildren();
+    turnstileWidgetId = null;
   }
-}
-
-async function ensureTurnstileWidget(containerId, action) {
-  if (!turnstileSitekey) return;
-  clearOtherTurnstiles(containerId);
-  const host = $(containerId);
-  if (!host || turnstileWidgets.has(containerId)) return;
-  const ok = await loadTurnstileScript();
-  if (!ok || !window.turnstile) return;
-  if (host.closest(".hidden")) return;
-  const wid = window.turnstile.render(host, {
-    sitekey: turnstileSitekey,
-    action,
-    theme: "light",
-  });
-  turnstileWidgets.set(containerId, wid);
-}
-
-function turnstileTokenFor(containerId) {
-  if (!turnstileSitekey || !window.turnstile) return "";
-  const wid = turnstileWidgets.get(containerId);
-  return wid !== undefined ? window.turnstile.getResponse(wid) || "" : "";
-}
-
-function resetTurnstile(containerId) {
-  if (!window.turnstile) return;
-  const wid = turnstileWidgets.get(containerId);
-  if (wid !== undefined) {
+  host.replaceChildren();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (tok) => {
+      if (settled) return;
+      settled = true;
+      resolve(typeof tok === "string" ? tok : "");
+    };
+    const timer = setTimeout(() => finish(""), 10_000);
+    turnstileWidgetId = window.turnstile.render(host, {
+      sitekey: turnstileSitekey,
+      action,
+      theme: "light",
+      execution: "execute",
+      appearance: "interaction-only",
+      callback: (tok) => {
+        clearTimeout(timer);
+        finish(tok);
+      },
+      "error-callback": () => {
+        clearTimeout(timer);
+        finish("");
+      },
+      "expired-callback": () => {
+        clearTimeout(timer);
+        finish("");
+      },
+    });
     try {
-      window.turnstile.reset(wid);
+      window.turnstile.execute(turnstileWidgetId);
     } catch {
-      // Ignore reset errors.
+      clearTimeout(timer);
+      finish("");
     }
-  }
+  });
 }
 
-function turnstileHeaders(containerId) {
-  const tok = turnstileTokenFor(containerId);
+async function turnstileHeaders(action) {
+  const tok = await acquireTurnstileToken(action);
   return tok ? { "x-turnstile-token": tok } : {};
 }
 
-function showTab(name) {
-  $("tabLogin").setAttribute("aria-selected", name === "login" ? "true" : "false");
-  $("tabSignup").setAttribute("aria-selected", name === "signup" ? "true" : "false");
-  $("tabOtp").setAttribute("aria-selected", name === "otp" ? "true" : "false");
-  $("loginForm").classList.toggle("hidden", name !== "login");
-  $("signupForm").classList.toggle("hidden", name !== "signup");
-  $("otpForm").classList.toggle("hidden", name !== "otp");
+function showAuthView(name) {
+  $("viewLogin").classList.toggle("hidden", name !== "login");
+  $("viewSignup").classList.toggle("hidden", name !== "signup");
+  $("viewOtp").classList.toggle("hidden", name !== "otp");
+  $("viewReset").classList.toggle("hidden", name !== "reset");
   notice("");
-  if (name === "login") void ensureTurnstileWidget("turnstileLogin", "login");
-  if (name === "signup") void ensureTurnstileWidget("turnstileSignup", "signup");
-  if (name === "otp") void ensureTurnstileWidget("turnstileOtp", "otp");
 }
 
 async function googleRedirect(path) {
@@ -161,14 +160,15 @@ async function loadConfig() {
     const config = await api("/api/cabinet/config");
     googleEnabled = Boolean(config?.google);
     turnstileSitekey = config?.turnstileSitekey || "";
+    signupOpen = config?.signupOpen !== false;
     $("googleSignIn").classList.toggle("hidden", !googleEnabled);
     $("googleDivider").classList.toggle("hidden", !googleEnabled);
-    if (config && config.signupOpen === false) {
-      $("tabSignup").disabled = true;
-      $("tabSignup").textContent = "Регистрация закрыта";
+    if (!signupOpen) {
+      $("switchToSignup").disabled = true;
+      $("switchToSignup").textContent = "Регистрация закрыта";
     }
     if (turnstileSitekey) {
-      void ensureTurnstileWidget("turnstileLogin", "login");
+      void loadTurnstileScript();
     }
   } catch {
     // Advisory config.
@@ -193,6 +193,7 @@ function safeAvatarUrl(raw) {
 }
 
 function render() {
+  document.body.classList.toggle("is-signed-in", Boolean(user));
   $("signedOut").classList.toggle("hidden", Boolean(user));
   $("signedIn").classList.toggle("hidden", !user);
   if (!user) return;
@@ -374,15 +375,26 @@ function bind(id, handler) {
   });
 }
 
-$("tabLogin").onclick = () => showTab("login");
-$("tabSignup").onclick = () => showTab("signup");
-$("tabOtp").onclick = () => showTab("otp");
-$("forgotToggle").onclick = () => {
-  $("resetForm").classList.toggle("hidden");
-  if (!$("resetForm").classList.contains("hidden")) {
-    void ensureTurnstileWidget("turnstileReset", "reset");
-  }
+$("switchToSignup").onclick = () => {
+  if (!signupOpen) return;
+  const email = $("loginEmail").value.trim();
+  if (email && !$("signupEmail").value) $("signupEmail").value = email;
+  showAuthView("signup");
 };
+$("switchToLogin").onclick = () => showAuthView("login");
+$("otpQuickBtn").onclick = () => {
+  const email = $("loginEmail").value.trim();
+  if (email) $("otpEmail").value = email;
+  showAuthView("otp");
+  if (email) $("otpSend").click();
+};
+$("otpBackBtn").onclick = () => showAuthView("login");
+$("forgotToggle").onclick = () => {
+  const email = $("loginEmail").value.trim();
+  if (email && !$("resetEmail").value) $("resetEmail").value = email;
+  showAuthView("reset");
+};
+$("resetBackBtn").onclick = () => showAuthView("login");
 $("googleSignIn").onclick = async () => {
   try {
     await googleRedirect("/api/auth/sign-in/social");
@@ -392,40 +404,34 @@ $("googleSignIn").onclick = async () => {
 };
 
 bind("loginForm", async () => {
-  try {
-    await api(
-      "/api/auth/sign-in/email",
-      { email: $("loginEmail").value.trim(), password: $("loginPassword").value },
-      "POST",
-      turnstileHeaders("turnstileLogin"),
-    );
-    notice("Вы вошли.", true);
-    await loadSession();
-  } finally {
-    resetTurnstile("turnstileLogin");
-  }
+  const headers = await turnstileHeaders("login");
+  await api(
+    "/api/auth/sign-in/email",
+    { email: $("loginEmail").value.trim(), password: $("loginPassword").value },
+    "POST",
+    headers,
+  );
+  notice("Вы вошли.", true);
+  await loadSession();
 });
 
 bind("signupForm", async () => {
-  try {
-    await api(
-      "/api/auth/sign-up/email",
-      {
-        name: $("signupName").value.trim(),
-        email: $("signupEmail").value.trim(),
-        password: $("signupPassword").value,
-      },
-      "POST",
-      turnstileHeaders("turnstileSignup"),
-    );
-    notice(
-      "Аккаунт создан. На почту отправлен код подтверждения — введите его в профиле ниже или войдите по коду из письма.",
-      true,
-    );
-    await loadSession();
-  } finally {
-    resetTurnstile("turnstileSignup");
-  }
+  const headers = await turnstileHeaders("signup");
+  await api(
+    "/api/auth/sign-up/email",
+    {
+      name: $("signupName").value.trim(),
+      email: $("signupEmail").value.trim(),
+      password: $("signupPassword").value,
+    },
+    "POST",
+    headers,
+  );
+  notice(
+    "Аккаунт создан. На почту отправлен код подтверждения — введите его в профиле ниже или войдите по коду из письма.",
+    true,
+  );
+  await loadSession();
 });
 
 $("otpSend").onclick = async () => {
@@ -434,12 +440,15 @@ $("otpSend").onclick = async () => {
     notice("Укажите почту.");
     return;
   }
+  const btn = $("otpSend");
+  btn.disabled = true;
   try {
+    const headers = await turnstileHeaders("otp");
     await api(
       "/api/auth/email-otp/send-verification-otp",
       { email, type: "sign-in" },
       "POST",
-      turnstileHeaders("turnstileOtp"),
+      headers,
     );
     $("otpCodeWrap").classList.remove("hidden");
     $("otpNameWrap").classList.remove("hidden");
@@ -449,7 +458,7 @@ $("otpSend").onclick = async () => {
   } catch (e) {
     notice(e.message);
   } finally {
-    resetTurnstile("turnstileOtp");
+    btn.disabled = false;
   }
 };
 
@@ -468,12 +477,15 @@ $("resetSend").onclick = async () => {
     notice("Укажите почту.");
     return;
   }
+  const btn = $("resetSend");
+  btn.disabled = true;
   try {
+    const headers = await turnstileHeaders("reset");
     await api(
       "/api/auth/email-otp/request-password-reset",
       { email },
       "POST",
-      turnstileHeaders("turnstileReset"),
+      headers,
     );
     $("resetCodeWrap").classList.remove("hidden");
     $("resetPassWrap").classList.remove("hidden");
@@ -483,7 +495,7 @@ $("resetSend").onclick = async () => {
   } catch (e) {
     notice(e.message);
   } finally {
-    resetTurnstile("turnstileReset");
+    btn.disabled = false;
   }
 };
 
@@ -493,9 +505,8 @@ bind("resetForm", async () => {
     otp: $("resetCode").value.trim(),
     password: $("resetPassword").value,
   });
-  $("resetForm").classList.add("hidden");
   notice("Пароль обновлён. Войдите с новым паролем.", true);
-  showTab("login");
+  showAuthView("login");
   $("loginEmail").value = $("resetEmail").value;
 });
 
@@ -644,6 +655,10 @@ async function init() {
   if (params.get("token")) {
     $("tokenReset").classList.remove("hidden");
     $("signedOut").classList.add("hidden");
+  } else if (window.location.hash === "#otp") {
+    showAuthView("otp");
+  } else if (window.location.hash === "#signup") {
+    showAuthView("signup");
   }
   await loadConfig();
   await loadSession();
