@@ -1,56 +1,131 @@
-/* BookBridge Cloud Workspace styles — built on SSOT tokens from /theme.css & /style.css */
+/* BookBridge Cloud Workspace styles — Apple Books / macOS HIG standard built strictly on SSOT tokens */
 
+html {
+  -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
+}
+
+body {
+  overflow-x: clip;
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Translucent frosted top bar (Apple Books style) */
 .cloud-top {
+  position: sticky;
+  top: 0;
+  z-index: 30;
   gap: 0.75rem;
+  padding-top: max(0.55rem, env(safe-area-inset-top, 0px));
+  padding-bottom: 0.55rem;
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  background: color-mix(in srgb, var(--color-surface) 84%, transparent);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.cloud-top .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+  color: var(--color-ink);
+  min-height: 44px;
+}
+
+/* Segmented capsule switcher (Библиотека / Тренажёр / Чтение) */
+.cloud-top .view-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-subtle);
+}
+
+.cloud-top .view-tabs button {
+  min-height: 36px;
+  padding: 0.35rem 0.9rem;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.cloud-top .view-tabs button[aria-pressed="true"] {
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-paper);
+}
+
+.cloud-top .icon-button,
+.cloud-account-link {
+  min-height: 44px;
+  min-width: 44px;
 }
 
 .cloud-account-link {
   display: inline-flex;
   align-items: center;
-  padding: 0.42rem 0.75rem;
+  justify-content: center;
+  padding: 0.42rem 0.85rem;
   border-radius: 999px;
   border: 1px solid var(--color-border);
   background: var(--color-surface);
   color: var(--color-ink);
   font-size: 0.875rem;
-  font-weight: 500;
+  font-weight: 600;
   text-decoration: none;
   max-width: 12rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .cloud-account-link:hover {
   border-color: var(--color-primary);
+  box-shadow: var(--shadow-paper);
 }
 
 .sync-pill {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.25rem 0.65rem;
+  min-height: 32px;
+  padding: 0.25rem 0.7rem;
   border-radius: 999px;
-  font-size: 0.8rem;
-  font-weight: 500;
+  font-size: 0.78rem;
+  font-weight: 600;
   border: 1px solid var(--color-border);
-  background: var(--color-surface);
+  background: var(--color-surface-subtle);
   color: var(--color-muted);
 }
 
 .sync-pill[data-state="online"] {
-  color: var(--color-success, #15803d);
-  border-color: color-mix(in srgb, currentColor 35%, var(--color-border));
+  color: var(--color-success);
+  border-color: color-mix(in srgb, var(--color-success) 35%, var(--color-border));
 }
 
 .sync-pill[data-state="reconnecting"] {
-  color: var(--color-warning, #b45309);
+  color: var(--color-danger);
 }
 
 .cloud-main {
   width: min(76rem, 100%);
   margin: 0 auto;
-  padding: 1rem 1rem 2.5rem;
+  padding: 1.25rem 1.15rem 2.75rem;
 }
 
 body[data-cloud-view="read"] .cloud-main {
@@ -58,49 +133,60 @@ body[data-cloud-view="read"] .cloud-main {
   padding: 0;
 }
 
+/* Editorial Apple Books Hero */
 .cloud-hero {
   display: grid;
   place-items: center;
-  min-height: calc(100dvh - 5rem);
-  padding: 1rem 0;
+  min-height: calc(100dvh - 5.5rem);
+  padding: 1.25rem 0;
 }
 
 .cloud-hero-card {
   width: min(56rem, 100%);
-  padding: clamp(1.5rem, 3vw, 2.5rem);
-  border-radius: var(--radius-lg, 18px);
+  padding: clamp(1.6rem, 3.5vw, 2.75rem);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
-  box-shadow: var(--shadow-md, 0 8px 28px rgba(0, 0, 0, 0.08));
+  box-shadow: var(--shadow-sheet);
 }
 
 .cloud-kicker {
-  margin: 0 0 0.4rem;
-  font-size: 0.85rem;
+  margin: 0 0 0.45rem;
+  font-size: 0.8rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--color-primary);
+  color: var(--color-primary-text);
 }
 
 .cloud-hero-card h1 {
-  margin: 0 0 0.75rem;
-  font-size: clamp(1.55rem, 2.8vw, 2.25rem);
-  line-height: 1.2;
+  margin: 0 0 0.8rem;
+  font-size: clamp(1.7rem, 3.2vw, 2.55rem);
+  line-height: 1.14;
+  letter-spacing: -0.025em;
 }
 
 .cloud-lead {
-  margin: 0 0 1.35rem;
+  margin: 0 0 1.5rem;
   color: var(--color-muted);
-  font-size: 1.02rem;
-  line-height: 1.55;
+  font-size: 1.04rem;
+  line-height: 1.58;
+  max-width: 62ch;
 }
 
 .cloud-hero-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
-  margin-bottom: 1.75rem;
+  margin-bottom: 1.85rem;
+}
+
+.cloud-hero-actions .button {
+  min-height: 46px;
+  padding: 0.65rem 1.35rem;
+  border-radius: 999px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .cloud-feature-grid {
@@ -115,41 +201,71 @@ body[data-cloud-view="read"] .cloud-main {
 .cloud-feature-grid li {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
-  padding: 0.95rem 1rem;
-  border-radius: var(--radius-md, 12px);
+  gap: 0.4rem;
+  padding: 1.05rem 1.1rem;
+  border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
-  background: var(--color-background);
+  background: var(--color-surface-subtle);
+}
+
+.cloud-feature-grid strong {
+  font-size: 0.98rem;
+  letter-spacing: -0.015em;
 }
 
 .cloud-feature-grid span {
   color: var(--color-muted);
   font-size: 0.9rem;
-  line-height: 1.45;
+  line-height: 1.48;
 }
 
+/* Library Shelf & Cards (Apple Books inspiration via SSOT tokens) */
 .cloud-dropzone {
-  padding: 0.95rem 1.15rem;
-  margin-bottom: 1rem;
-  border-radius: var(--radius-md, 12px);
+  padding: 0.95rem 1.25rem;
+  margin-bottom: 1.15rem;
+  border-radius: var(--radius-md);
   border: 1.5px dashed var(--color-border);
-  background: var(--color-surface);
+  background: var(--color-surface-subtle);
   color: var(--color-muted);
   text-align: center;
+  font-weight: 500;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
 }
 
 .cloud-dropzone.dragover {
   border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
+  background: var(--color-primary-soft);
   color: var(--color-ink);
 }
 
+.cloud-shell .library-heading h1 {
+  letter-spacing: -0.025em;
+}
+
+.cloud-shell .library-list .book-card,
+.cloud-shell .library-continue-list .book-card {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-paper);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.cloud-shell .library-list .book-card:hover,
+.cloud-shell .library-continue-list .book-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sheet);
+  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border));
+}
+
+/* Reader Host */
 .cloud-reader-panel {
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - 3.6rem);
+  height: calc(100dvh - 3.9rem);
 }
 
 .cloud-reader-bar {
@@ -158,7 +274,13 @@ body[data-cloud-view="read"] .cloud-main {
   gap: 0.75rem;
   padding: 0.45rem 1rem;
   border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface);
+  backdrop-filter: saturate(180%) blur(18px);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  background: color-mix(in srgb, var(--color-surface) 88%, transparent);
+}
+
+.cloud-reader-bar .quiet {
+  min-height: 44px;
 }
 
 .cloud-reader-titles {
@@ -173,6 +295,10 @@ body[data-cloud-view="read"] .cloud-main {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.cloud-reader-titles strong {
+  letter-spacing: -0.015em;
 }
 
 .cloud-reader-titles small {
@@ -191,14 +317,16 @@ body[data-cloud-view="read"] .cloud-main {
   display: block;
 }
 
+/* Settings Sheet */
 .cloud-settings-dialog {
   width: min(38rem, calc(100vw - 1.5rem));
   max-height: min(88dvh, 46rem);
   padding: 0;
-  border-radius: var(--radius-lg, 16px);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
   color: var(--color-ink);
+  box-shadow: var(--shadow-dialog);
 }
 
 .cloud-dialog-header {
@@ -212,10 +340,16 @@ body[data-cloud-view="read"] .cloud-main {
 .cloud-dialog-header h2 {
   margin: 0;
   font-size: 1.15rem;
+  letter-spacing: -0.02em;
+}
+
+.cloud-dialog-header button {
+  min-height: 44px;
+  min-width: 44px;
 }
 
 .cloud-dialog-body {
-  padding: 1rem 1.2rem 1.25rem;
+  padding: 1rem 1.2rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -225,7 +359,7 @@ body[data-cloud-view="read"] .cloud-main {
 .cloud-settings-section {
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
+  gap: 0.7rem;
   padding-bottom: 1rem;
   border-bottom: 1px solid var(--color-border);
 }
@@ -238,24 +372,30 @@ body[data-cloud-view="read"] .cloud-main {
 .cloud-settings-section h3 {
   margin: 0;
   font-size: 1rem;
+  letter-spacing: -0.015em;
 }
 
 .cloud-settings-section .field {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 0.35rem;
 }
 
 .cloud-settings-section input,
 .cloud-settings-section select {
   width: 100%;
-  min-height: 2.35rem;
-  padding: 0.45rem 0.65rem;
-  border-radius: 8px;
+  min-height: 44px;
+  padding: 0.45rem 0.7rem;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--color-border);
   background: var(--color-background);
   color: var(--color-ink);
   font: inherit;
+}
+
+.cloud-settings-section button,
+.cloud-settings-section .button {
+  min-height: 44px;
 }
 
 .byok-fields,
@@ -263,7 +403,7 @@ body[data-cloud-view="read"] .cloud-main {
 .probe-box {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.55rem;
+  gap: 0.6rem;
   align-items: center;
 }
 
@@ -291,7 +431,7 @@ body[data-cloud-view="read"] .cloud-main {
 .quota-track {
   height: 0.55rem;
   border-radius: 999px;
-  background: var(--color-background);
+  background: var(--color-surface-subtle);
   overflow: hidden;
   border: 1px solid var(--color-border);
 }
@@ -312,6 +452,17 @@ body[data-cloud-view="read"] .cloud-main {
   white-space: nowrap;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .cloud-top .view-tabs button,
+  .cloud-account-link,
+  .cloud-dropzone,
+  .cloud-shell .library-list .book-card,
+  .cloud-shell .library-continue-list .book-card,
+  .quota-bar {
+    transition: none;
+  }
+}
+
 @media (--compact) {
   .cloud-feature-grid,
   .lang-pair {
@@ -320,6 +471,27 @@ body[data-cloud-view="read"] .cloud-main {
 
   .cloud-top {
     flex-wrap: wrap;
+    padding-inline: 0.75rem;
+  }
+
+  .cloud-top .view-tabs {
+    order: 3;
+    width: 100%;
+    justify-content: center;
+  }
+
+  .cloud-top .view-tabs button {
+    flex: 1;
+    min-height: 44px;
+  }
+
+  .cloud-main {
+    padding: 0.9rem 0.85rem 2rem;
+  }
+
+  .cloud-hero-actions .button {
+    width: 100%;
+    justify-content: center;
   }
 
   .sync-pill {

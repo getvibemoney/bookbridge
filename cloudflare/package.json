@@ -6,7 +6,7 @@
   "scripts": {
     "build:assets": "node scripts/build-assets.mjs",
     "types": "wrangler types",
-    "typecheck": "npm run build:assets && tsc --noEmit",
+    "typecheck": "npm run build:assets && npm run types && tsc --noEmit",
     "dev": "npm run build:assets && wrangler dev",
     "deploy": "npm run build:assets && wrangler deploy",
     "db:create": "wrangler d1 create bookbridge-db",

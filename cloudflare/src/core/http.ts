@@ -15,6 +15,7 @@ export const json = (data: unknown, status = 200, extraHeaders: Record<string, s
     headers: {
       "cache-control": "private, no-store",
       "x-content-type-options": "nosniff",
+      "strict-transport-security": "max-age=31536000; includeSubDomains",
       ...extraHeaders,
     },
   });
@@ -27,6 +28,7 @@ export function htmlResponse(html: string, csp: string, frameAncestorsDeny = tru
     "cache-control": "private, no-store",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
     "permissions-policy": "camera=(), microphone=(), geolocation=()",
     "content-security-policy": csp,
   };

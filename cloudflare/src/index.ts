@@ -49,6 +49,8 @@ async function handle(request: Request, env: AppEnv, ctx: ExecutionContext | nul
         "x-content-type-options": "nosniff",
         "x-frame-options": "DENY",
         "referrer-policy": "no-referrer",
+        "strict-transport-security": "max-age=31536000; includeSubDomains",
+        "permissions-policy": "camera=(), microphone=(), geolocation=()",
         "content-security-policy": CABINET_CSP,
       },
     });
