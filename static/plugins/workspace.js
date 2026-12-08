@@ -5,7 +5,7 @@ const topBar=document.querySelector('.top');if(topBar&&window.ResizeObserver)new
 const labels=new Proxy({},{get:(_,key)=>{const name=state?.config.ui.job_status_labels[key];return name?copy(name):undefined;}});
 const downloadName=job=>job.name.replace(/\.[^.]+$/,'')+'-'+job.target+'.'+job.format;
 function node(tag,text,cls){const el=document.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el;}
-let localRequest=null,localModelsSequence=0,localModelsVersion='',accountsVersion='',offlineVersion='',statusVersion='';
+let localRequest=null,localModelsSequence=0,localModelsVersion='',accountsVersion='',offlineVersion='',statusVersion='',cabinetVersion='';
 const api=async(path,body)=>{try{return await BookBridge.request(path,body,()=>copy('error_request_failed'),{revision:path==='/api/config'?state?.config_revision:undefined});}finally{if(body!==undefined&&path.startsWith('/api/local/')){localRequest=null;localModelsSequence++;}}};
 function localSnapshot(){if(!localRequest){const pending=api('/api/local').finally(()=>{if(localRequest===pending)localRequest=null;});localRequest=pending;}return localRequest;}
 function toast(text){$('toast').textContent=text;$('toast').classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.add('hidden'),state?.config.ui.toast_ms);}
@@ -13,7 +13,7 @@ function settingsMessage(text,bad=false){$('settingsMessage').textContent=text;$
 function options(select,rows,value){select.replaceChildren();for(const [val,label]of rows){const el=node('option',label);el.value=val;select.append(el);}if(value!==undefined)select.value=value;}
 function timeText(seconds){if(!Number.isFinite(seconds))return '';return seconds<60?copy("template_seconds_short",{v0:seconds}):copy("template_minutes_seconds",{v0:Math.floor(seconds/60),v1:seconds%60});}
 async function refresh(initial=false){const sequence=++refreshSequence;initial=initial||!state;try{const next=await api('/api/state'+(state?'?source='+encodeURIComponent($('source').value)+'&target='+encodeURIComponent($('target').value):''));if(sequence!==refreshSequence)return;state=next;$('connectionAlert').classList.add('hidden');applyTheme(state.config);syncUiConfig();if(initial){const c=state.config;providerOptions(c.translation.provider);options($('outputFormat'),c.formats.output.map(x=>[x,x.toUpperCase()]),c.ui.default_output);$('source').value=c.translation.source;$('target').value=c.translation.target;fillLanguageOptions(c);providerHint();}
-renderHistory();if(document.body.dataset.view==='documents')loadLibrary().catch(e=>toast(e.message));renderOffline();renderAccounts();renderModelStatus();if(currentJob){const latest=state.jobs.find(j=>j.id===currentJob.id);if(latest)showJob(latest,false);}if(file?.state==='reading')await checkFile();if(initial)maybeAutoOpenAuth();}catch(error){if(sequence!==refreshSequence)return;$('connectionError').textContent=copy("error_connection_lost_prefix")+error.message;$('connectionAlert').classList.remove('hidden');if(initial)toast(error.message);}}
+renderHistory();if(document.body.dataset.view==='documents')loadLibrary().catch(e=>toast(e.message));renderOffline();renderAccounts();renderCabinet();renderModelStatus();if(currentJob){const latest=state.jobs.find(j=>j.id===currentJob.id);if(latest)showJob(latest,false);}if(file?.state==='reading')await checkFile();if(initial)maybeAutoOpenAuth();}catch(error){if(sequence!==refreshSequence)return;$('connectionError').textContent=copy("error_connection_lost_prefix")+error.message;$('connectionAlert').classList.remove('hidden');if(initial)toast(error.message);}}
 function providerHint(){
  if(!state)return;renderModelStatus();const p=state.config.providers.find(x=>x.id===$('provider').value);if(!p)return;
  $('providerHint').textContent=p.help||state.config.ui.provider_help[p.managed?'managed':p.type]||'';
@@ -23,7 +23,7 @@ const sendFile=async chosen=>{const response=await fetch('/api/upload',{method:'
 async function upload(chosen){if(!chosen)return;if(!state.config.formats.input.includes(chosen.name.split('.').pop().toLowerCase())){toast(copy("error_format_not_supported"));return;}$('fileError').classList.add('hidden');$('fileName').textContent=chosen.name;$('fileDescription').textContent=copy("status_uploading_checking_document");$('startButton').disabled=true;file=null;const uploadSequence=++openSequence;clearTimeout(bookmarkTimer);try{const result=await sendFile(chosen);if(uploadSequence!==openSequence)return;file={...result,state:'reading'};await checkFile();}catch(error){if(uploadSequence===openSequence)fileError(error.message);}}
 function fileError(message){$('fileError').textContent=message;$('fileError').classList.remove('hidden');$('fileDescription').textContent=copy("error_choose_another_file_or_fix");$('startButton').disabled=true;}
 function presentFile(result){$('fileName').textContent=result.name;$('fileDescription').textContent=(result.pages?copy("template_pages_count_suffix",{v0:result.pages}):'')+copy("template_characters_count",{v0:BookBridge.number(result.characters)});$('startButton').disabled=false;}
-async function checkFile(){if(!file||reading)return;reading=true;const fileId=file.id;try{const result=await api('/api/file?id='+fileId);if(file?.id!==fileId)return;file=result;if(result.state==='error')fileError(result.error);else if(result.state==='ready'){presentFile(result);if(preview.id!==fileId){preview={kind:'source',id:fileId,page:0,total:file.pages};if(state.config.ui.library){try{const added=await api('/api/library/add',{id:fileId});if(file?.id!==fileId||preview.id!==fileId||preview.kind!=='source')return;preview.bookId=added.id;if(added.trashed)toast(copy("library_duplicate_trashed"));}catch(error){toast(error.message);}}if(file?.id!==fileId||preview.id!==fileId||preview.kind!=='source')return;await showPreview();if(file?.id!==fileId)return;}}}catch(error){if(file?.id===fileId)fileError(error.message);}finally{reading=false;}}
+async function checkFile(){if(!file||reading)return;reading=true;const fileId=file.id;try{let result=await api('/api/file?id='+fileId);if(file?.id!==fileId)return;const uiLib=state.config.ui.library,pollMs=uiLib?.add_poll_ms??state.config.ui.poll_ms??400,deadline=Date.now()+(uiLib?.add_timeout_ms??pollMs*300);while(result.state==='reading'&&Date.now()<deadline){await new Promise(done=>setTimeout(done,pollMs));result=await api('/api/file?id='+fileId);if(file?.id!==fileId)return;}file=result;if(result.state==='error')fileError(result.error);else if(result.state==='ready'){presentFile(result);if(preview.id!==fileId){preview={kind:'source',id:fileId,page:0,total:file.pages};if(state.config.ui.library){try{const added=await api('/api/library/add',{id:fileId});if(file?.id!==fileId||preview.id!==fileId||preview.kind!=='source')return;preview.bookId=added.id;if(added.trashed)toast(copy("library_duplicate_trashed"));}catch(error){toast(error.message);}}if(file?.id!==fileId||preview.id!==fileId||preview.kind!=='source')return;await showPreview();if(file?.id!==fileId)return;}}}catch(error){if(file?.id===fileId)fileError(error.message);}finally{reading=false;}}
 let previewSequence=0,progressTimer;
 function updatePreviewCaption(){
  $('previewLabel').title=$('previewLabel').textContent=preview.title||(preview.kind==='output'?copy('label_ready_document'):file?.name||copy('label_source_document'));
@@ -106,6 +106,57 @@ async function saveConnection(){
 let lastHandledAuthTime=null;
 function maybeAutoOpenAuth(){const s=state.auth_status;if(!s||!['connected','missing_grant','error'].includes(s.state))return;if(lastHandledAuthTime===s.time)return;if($('settings').open)return;lastHandledAuthTime=s.time;$('settingsButton').click();selectSettingsSection('connections');}
 function renderAccounts(){const version=JSON.stringify([state.accounts,state.active_account,state.auth_status,state.config.ui.copy,state.config.ui.auth]);if(version===accountsVersion)return;accountsVersion=version;$('addAccount').classList.toggle('hidden',!state.accounts.length);const box=$('accounts');box.replaceChildren();for(const account of state.accounts){const row=node('div',undefined,'row account');const span=node('span',account.email);span.append(node('small',account.needs_login?state.config.ui.auth.reauth_label:(account.enabled?copy("label_plan_usage_allowed"):copy("label_plan_usage_not_allowed"))));row.append(span);if(account.id!==state.active_account){const select=node('button',copy("action_select"),'quiet');select.onclick=async()=>{try{await api('/api/auth/select',{id:account.id});await refresh();await loadMainModels();}catch(e){settingsMessage(e.message,true);}};row.append(select);}else row.append(node('small',copy("status_selected")));const logout=node('button',copy("action_disable"),'quiet');logout.onclick=async()=>{try{const result=await api('/api/auth/signout',{id:account.id});settingsMessage(result.message,!result.revoked);await refresh();await loadMainModels();}catch(e){settingsMessage(e.message,true);}};row.append(logout);box.append(row);}const status=state.auth_status;if(status?.message){const hint=node('p',undefined,'hint');hint.role='status';let text=status.message;if(status.stage)text+=' · '+status.stage;if(status.http>0)text+=' (HTTP '+status.http+')';hint.textContent=text;box.append(hint);}if(status?.state==='error'&&!state.accounts.length){const label=copy("action_start_new_login");const btn=node('button',label,'quiet');btn.title=state.config.ui.auth?.fresh_help||'';btn.onclick=()=>signIn(null,true);box.append(btn);}}
+function cabinetValue(id){
+ if(id==='account'){
+  const active=state.accounts.find(a=>a.id===state.active_account);
+  if(!active)return copy('status_needs_login');
+  if(active.needs_login)return state.config.ui.auth?.reauth_label||copy('status_needs_login');
+  return active.enabled?active.email||copy('status_needs_login'):copy('label_plan_usage_not_allowed');
+ }
+ if(id==='translator'){
+  const p=state.config.providers.find(x=>x.id===state.config.translation.provider),status=state.provider_status?.find(x=>x.id===p?.id);
+  if(!p)return state.config.translation.provider||'';
+  return status?`${status.model_name}, ${providerStatusText(status.state)}`:p.label;
+ }
+ if(id==='languages'){
+  const names=state.config.languages||{};
+  return `${names[state.config.translation.source]||state.config.translation.source} → ${names[state.config.translation.target]||state.config.translation.target}`;
+ }
+ if(id==='appearance'){
+  const theme=state.config.ui.theme;
+  return `${theme.font_labels?.[theme.font]||theme.font}, ${BookBridge.number(theme.font_size)}`;
+ }
+ return undefined;
+}
+// Cabinet: a config-driven summary only. Each row opens the section that owns the setting; the BookBridge account row links to the full cabinet on the sync server (ui.cabinet.auth_url). No second editor lives here.
+function renderCabinet(){
+ if(!state)return;
+ const cabinet=state.config.ui.cabinet,list=$('cabinetList');
+ if(!cabinet||!list)return;
+ const version=JSON.stringify([cabinet,state.accounts,state.active_account,state.provider_status,state.config.translation,state.config.providers,state.config.languages,state.config.ui.theme,state.config.ui.copy,state.config.ui.auth]);
+ if(version===cabinetVersion)return;cabinetVersion=version;
+ $('cabinetHint').textContent=cabinet.hint||'';
+ list.replaceChildren();
+ for(const row of cabinet.rows||[]){
+  if(row.id==='bookbridge'){
+   if(!cabinet.auth_url)continue;
+   const link=node('a',undefined,'nav-row cabinet-row');link.dataset.cabinet=row.id;link.href=cabinet.auth_url;link.target='_blank';link.rel='noopener noreferrer';
+   let host=cabinet.auth_url;
+   try{host=new URL(cabinet.auth_url).host;}catch(e){/* keep the configured value as the visible text */}
+   link.setAttribute('aria-label',`${row.label}: ${host}`);link.title=cabinet.auth_url;
+   link.append(node('span',row.label),node('span',host,'value'));
+   list.append(link);
+   continue;
+  }
+  const value=cabinetValue(row.id);
+  if(value===undefined){console.warn('Unknown cabinet row: '+row.id);continue;}
+  const button=node('button',undefined,'nav-row cabinet-row');button.type='button';button.dataset.cabinet=row.id;
+  button.setAttribute('aria-label',`${row.label}: ${value}`);button.title=value;
+  button.append(node('span',row.label),node('span',value,'value'));
+  button.onclick=()=>selectSettingsSection(row.section);
+  list.append(button);
+ }
+}
 function renderOffline(){if(!state)return;providerHint();const version=JSON.stringify([state.offline,state.installation,state.capabilities.djvu,state.config.ui.copy]);if(version===offlineVersion)return;offlineVersion=version;const list=$('installedLanguages');list.replaceChildren();for(const row of state.offline)list.append(node('p',row.name||`${row.source} → ${row.target}`));if(!state.offline.length)list.append(node('p',copy("notice_packages_not_installed"),'state'));$('installationMessage').textContent=state.installation.message;$('installLanguage').disabled=state.installation.state==='running';$('djvuStatus').textContent=state.capabilities.djvu?copy("notice_djvulibre_installed"):copy("error_djvulibre_not_found");}
 $('installLanguage').onclick=async()=>{try{await api('/api/offline/install',{source:$('offlineSource').value.trim(),target:$('offlineTarget').value.trim()});await refresh();}catch(e){settingsMessage(e.message,true);}};
 $('saveLayout').onclick=async()=>{try{const c=structuredClone(state.config);numericFields(c,document.querySelector('[data-panel=layout]'),true);c.translation.instruction=$('instruction').value;const glossary={};for(const line of $('glossary').value.split('\n')){if(!line.trim())continue;const i=line.indexOf('=');if(i<1)throw Error(copy("hint_dictionary_format"));glossary[line.slice(0,i).trim()]=line.slice(i+1).trim();}c.translation.glossary=glossary;await api('/api/config',c);await refresh();settingsMessage(copy("notice_style_and_dictionary_saved"));}catch(e){settingsMessage(e.message,true);}};
@@ -148,10 +199,13 @@ $('saveReview').onclick=async()=>{try{const c=structuredClone(state.config);c.qu
 async function saveLocal(id){try{const r=await api('/api/save-local',{id});$('savedPath').textContent=copy("notice_file_saved_prefix")+r.path;toast(copy("notice_saved_to_finished_documents_folder"));}catch(e){toast(e.message);}}
 $('saveLocalButton').onclick=()=>saveLocal(currentJob.id);
 
+function providerStatusText(code){
+ const labels={unverified:copy("status_not_checked"),not_configured:copy("status_needs_connection"),not_signed_in:copy("status_needs_login"),not_installed:copy("status_needs_installation"),external_only:copy("label_external_api"),insufficient_memory:copy("status_insufficient_memory"),stopped:copy("status_stopped_feminine"),starting:copy("status_loading_feminine"),ready:copy("status_ready_feminine"),working:copy("status_working"),error:copy("status_error")};
+ return labels[code]||code;
+}
 function renderModelStatus(){
  if(!state)return;const p=state.provider_status?.find(x=>x.id===state.config.translation.provider);if(!p)return;updateMainModelButton(p);const version=JSON.stringify([p,state.config.ui.copy]);if(version===statusVersion)return;statusVersion=version;
- const labels={unverified:copy("status_not_checked"),not_configured:copy("status_needs_connection"),not_signed_in:copy("status_needs_login"),not_installed:copy("status_needs_installation"),external_only:copy("label_external_api"),insufficient_memory:copy("status_insufficient_memory"),stopped:copy("status_stopped_feminine"),starting:copy("status_loading_feminine"),ready:copy("status_ready_feminine"),working:copy("status_working"),error:copy("status_error")};
- $('selectedTranslator').textContent=p.model_name+' · '+(labels[p.state]||p.state);$('translatorOptions').dataset.state=p.state;const box=$('modelStatus'),word=node('span',undefined,'value'),head=node('div',undefined,'row');box.dataset.state=p.state;word.append(node('i',undefined,'status-dot'),labels[p.state]||p.state);head.append(node('strong',p.model_name),word);
+ $('selectedTranslator').textContent=p.model_name+' · '+providerStatusText(p.state);$('translatorOptions').dataset.state=p.state;const box=$('modelStatus'),word=node('span',undefined,'value'),head=node('div',undefined,'row');box.dataset.state=p.state;word.append(node('i',undefined,'status-dot'),providerStatusText(p.state));head.append(node('strong',p.model_name),word);
  box.replaceChildren(head,node('p',p.message,'hint'));
  if(p.last_request)box.append(node('p',copy("template_last_request_time",{v0:BookBridge.date(p.last_request,{timeStyle:'medium'}),v1:p.last_seconds!==undefined?' · '+p.last_seconds+copy("label_seconds_suffix"):''}),'hint'));
 }
@@ -222,7 +276,7 @@ async function loadPlugins(){
  };
  for(const group of data.groups){
   const section=node(group.collapsed?'details':'section',undefined,group.collapsed?'settings-disclosure':'stack'),list=node('div',undefined,'group');
-  section.append(node(group.collapsed?'summary':'h4',group.label),list);box.append(section);
+  section.append(node(group.collapsed?'summary':'h3',group.label),list);box.append(section);
   for(const row of data.extensions.filter(r=>r.kind===group.id)){
    const card=node('article',undefined,'row'),check=node('input'),name=node('label');
    card.dataset.extensionId=row.kind+':'+row.id;if(row.kind==='addon')card.dataset.addonId=row.id;
@@ -254,7 +308,7 @@ async function showPluginView(item){
 let pluginsBooted=false;
 function bootPlugins(){if(pluginsBooted)return;pluginsBooted=true;for(const row of state.config.plugins.builtins)if(row.enabled&&row.boot)import('/'+row.boot).then(m=>m.install(pluginContext())).catch(e=>toast(e.message));}
 const navigationRows=()=>state.config.ui.navigation.filter(item=>!item.plugin||state.config.plugins.builtins.some(p=>p.id===item.plugin&&p.enabled));
-function renderNavigation(){bootPlugins();const nav=document.querySelector('.view-tabs');nav.replaceChildren();for(const item of navigationRows()){const button=BookBridge.icon(node('button'),item.icon,item.label);button.classList.remove('icon-button');button.append(node('span',item.label));button.dataset.view=item.id;button.onclick=()=>switchView(item.id);nav.append(button);}$('openLibraryPicker').hidden=false;$('openLibraryPicker').setAttribute('aria-label',state.config.ui.library.picker_open);$('openLibraryPicker').title=state.config.ui.library.picker_open;switchView(document.body.dataset.view||state.config.ui.default_view||'translate');const inputs=$('inputTabs');inputs.replaceChildren();for(const item of state.config.ui.input_modes){const button=node('button',item.label);button.dataset.input=item.id;button.onclick=()=>switchInput(item.id);inputs.append(button);}switchInput(document.body.dataset.input||state.config.ui.default_input);}
+function renderNavigation(){bootPlugins();const nav=document.querySelector('.view-tabs');nav.replaceChildren();for(const item of navigationRows()){const button=BookBridge.icon(node('button'),item.icon,item.label);button.classList.remove('icon-button');button.append(node('span',item.label));button.dataset.view=item.id;button.onclick=()=>switchView(item.id);nav.append(button);}$('openLibraryPicker').hidden=false;$('openLibraryPicker').setAttribute('aria-label',state.config.ui.library.picker_open);$('openLibraryPicker').title=state.config.ui.library.picker_open;$('pickFromLibrary').textContent=state.config.ui.library.picker_open;switchView(document.body.dataset.view||state.config.ui.default_view||'translate');const inputs=$('inputTabs');inputs.replaceChildren();for(const item of state.config.ui.input_modes){const button=node('button',item.label);button.dataset.input=item.id;button.onclick=()=>switchInput(item.id);inputs.append(button);}switchInput(document.body.dataset.input||state.config.ui.default_input);}
 function switchInput(id){document.body.dataset.input=id;for(const button of document.querySelectorAll('button[data-input]'))button.setAttribute('aria-pressed',String(button.dataset.input===id));}
 function normalizedSettings(sections){return (sections||[]).map(r=>({id:r.id,label:r.label,panels:(r.panels||[{id:r.id,label:r.label,collapsed:false}]).map(p=>({id:p.id,label:p.label===undefined?r.label:p.label,collapsed:!!p.collapsed}))}));}
 
@@ -317,6 +371,7 @@ async function openLibraryPicker(){
  try{await (await libraryPickerPromise).open();}catch(e){toast(e.message);}
 }
 $('openLibraryPicker').onclick=openLibraryPicker;
+$('pickFromLibrary').onclick=async()=>{preview.pickForTranslate=true;await openLibraryPicker();document.querySelector('dialog.library-picker')?.addEventListener('close',()=>{preview.pickForTranslate=false;},{once:true});};
 $('openAllAnnotations').onclick=async()=>{try{const a=selectionAddon();if(!a?.enabled||!a.annotations?.enabled)return;if(!annotationManagerPromise)annotationManagerPromise=import('/reader/annotation-manager.mjs').then(m=>m.createAnnotationManager({document,request:api,labels:a.labels,options:a.annotations,onChange:data=>{const frame=$('previewBody').querySelector('iframe');if(preview.kind==='source'&&(preview.bookId||preview.id)===data.book_id&&frame?.contentWindow)frame.contentWindow.dispatchEvent(new frame.contentWindow.CustomEvent(BookBridge.events.annotations));},openBook:openLibraryBook,getConfig:()=>({labels:selectionAddon().labels,options:selectionAddon().annotations})})).catch(e=>{annotationManagerPromise=null;throw e;});await (await annotationManagerPromise).open();}catch(e){toast(e.message);}};
 let selectionPanel=null,selectionPanelPromise=null,selectionSequence=0;
 function selectionAddon(){return state?.config.ui.reader.addons?.find(x=>x.id==='selection');}
@@ -357,6 +412,7 @@ function loadLibrary(){
  return libraryPromise.then(lib=>lib.load()).catch(error=>{libraryPromise=null;throw error;});
 }
 async function openLibraryBook(book){
+ if(preview.pickForTranslate){preview.pickForTranslate=false;const pickSequence=++openSequence;if(libraryPickerPromise)(await libraryPickerPromise).close();$('fileError').classList.add('hidden');$('fileName').textContent=book.title||book.name;$('fileDescription').textContent=copy("status_uploading_checking_document");$('startButton').disabled=true;file={id:book.id,state:'reading'};clearTimeout(bookmarkTimer);await checkFile();if(pickSequence!==openSequence)return;return;}
  const sequence=++openSequence;
  try{
   const [meta,f]=await Promise.all([api('/api/library/book?id='+encodeURIComponent(book.id)),api('/api/file?id='+encodeURIComponent(book.id))]);

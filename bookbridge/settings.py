@@ -75,7 +75,7 @@ def keep_spares():
     for path in (ROOT/'config.json',DATA/'secrets.json'):
         if path.exists() and not spare(path).exists():shutil.copyfile(path,spare(path))
 
-CONFIG_VERSION=3
+CONFIG_VERSION=5
 
 def _theme_font_keys(c):
     # Themes once kept a raw CSS font stack; the catalogue in design.FONTS stores a key and its labels.
@@ -121,7 +121,26 @@ def _measure_and_engine_builds(c):
     if 'url' in r and 'builds' not in r:r['builds']={'Darwin-x86_64':{'url':r['url'],'sha256':r['sha256'],'dir':'llama-'+r.get('release','')}}
     for key in ('url','sha256','architecture'):r.pop(key,None)
 
-MIGRATIONS={1:_theme_font_keys,2:_texts_to_config,3:_measure_and_engine_builds}
+def _user_cabinet(c):
+    # The cabinet section and its summary rows are new in v4; older saved configs gain them once, keeping every other value.
+    ui=c.setdefault('ui',{})
+    ui.setdefault('cabinet',{'hint':'Здесь только сводка: выберите строку, чтобы изменить настройку в её разделе.','rows':[{'id':'account','label':'Аккаунт ChatGPT','section':'connections'},{'id':'translator','label':'Переводчик','section':'connections'},{'id':'languages','label':'Языки перевода','section':'offline'},{'id':'appearance','label':'Оформление','section':'appearance'}]})
+    sections=ui.get('settings_sections')
+    if isinstance(sections,list) and not any(isinstance(g,dict) and g.get('id')=='cabinet' for g in sections):
+        sections.insert(0,{'id':'cabinet','label':'Кабинет','panels':[{'id':'cabinet'}]})
+
+def _bookbridge_account(c):
+    # The full BookBridge account lives on the cloud sync server (Better Auth cabinet); the local cabinet only links to it via ui.cabinet.auth_url, which must match the Worker's BETTER_AUTH_URL + /cabinet.
+    cabinet=c.get('ui',{}).get('cabinet')
+    if not isinstance(cabinet,dict):return
+    cabinet.setdefault('auth_url','https://bookbridge.example.com/cabinet')
+    rows=cabinet.get('rows')
+    if isinstance(rows,list) and not any(isinstance(r,dict) and r.get('id')=='bookbridge' for r in rows):
+        rows.insert(0,{'id':'bookbridge','label':'Аккаунт BookBridge'})
+    if cabinet.get('hint')=='Здесь только сводка: выберите строку, чтобы изменить настройку в её разделе.':
+        cabinet['hint']='Здесь только сводка: выберите строку, чтобы изменить настройку в её разделе. Полный аккаунт BookBridge открывается на сервере синхронизации.'
+
+MIGRATIONS={1:_theme_font_keys,2:_texts_to_config,3:_measure_and_engine_builds,4:_user_cabinet,5:_bookbridge_account}
 
 def migrate(c):
     version=c.get('config_version',0)
@@ -186,7 +205,7 @@ def save_config(c):
         if len(ids)!=len(set(ids)) or not required<=set(ids) or key!='navigation' and extra or any(not isinstance(row['label'],str) or not row['label'].strip() for row in rows):raise ValueError('Проверьте каталог навигации и настроек.')
         if any(not re.fullmatch('[a-z][a-z0-9_]*',row['id']) or not isinstance(row.get('plugin'),str) or not re.fullmatch(r'plugins/[a-z0-9_-]+\.mjs',str(row.get('module'))) for row in extra):raise ValueError('Экран плагина должен указывать плагин и модуль.')
     sections=ui['settings_sections']
-    allowed_sections={'connections','models','offline','layout','appearance','plugins','config','plan','quality'}
+    allowed_sections={'cabinet','connections','models','offline','layout','appearance','plugins','config','plan','quality'}
     if not isinstance(sections,list) or not sections:raise ValueError('Проверьте каталог навигации и настроек.')
     for g in sections:
         if not isinstance(g,dict):raise ValueError('Проверьте каталог навигации и настроек.')
@@ -205,6 +224,16 @@ def save_config(c):
             if p['id'] in seen_panels:raise ValueError('Проверьте каталог навигации и настроек.')
             seen_panels.add(p['id'])
     if seen_panels!=allowed_sections:raise ValueError('Проверьте каталог навигации и настроек.')
+    cabinet=ui.get('cabinet');targets=set(group_ids)|seen_panels
+    def cabinet_row_ok(r):
+        if not isinstance(r,dict) or not isinstance(r.get('label'),str) or not r['label'].strip():return False
+        # The BookBridge account row links out to the sync server's cabinet (ui.cabinet.auth_url); every other row opens its owning section.
+        if r.get('id')=='bookbridge':return 'section' not in r
+        return r.get('id') in {'account','translator','languages','appearance'} and r.get('section') in targets
+    auth_url=cabinet.get('auth_url','') if isinstance(cabinet,dict) else None
+    parsed_auth_url=urllib.parse.urlparse(auth_url) if isinstance(auth_url,str) else None
+    auth_url_ok=isinstance(auth_url,str) and (not auth_url or (parsed_auth_url.scheme in {'http','https'} and parsed_auth_url.netloc and not any(ch.isspace() for ch in auth_url)))
+    if not isinstance(cabinet,dict) or not isinstance(cabinet.get('rows'),list) or not cabinet['rows'] or any(not cabinet_row_ok(r) for r in cabinet['rows']) or len({r['id'] for r in cabinet['rows']})!=len(cabinet['rows']) or not auth_url_ok or ('hint' in cabinet and (not isinstance(cabinet['hint'],str) or not cabinet['hint'].strip())):raise ValueError('Проверьте состав кабинета пользователя.')
     if 'library' in ui:
         lib=ui['library']
         if not isinstance(lib,dict):raise ValueError('Проверьте настройки каталога книг.')
