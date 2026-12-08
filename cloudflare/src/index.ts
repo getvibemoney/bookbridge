@@ -41,8 +41,8 @@ async function handle(request: Request, env: AppEnv, ctx: ExecutionContext | nul
     }
   }
 
-  if ((path === "/cabinet" || path === "/reset-password") && method === "GET") {
-    return new Response(cabinetPage(), {
+  if ((path === "/cabinet" || path === "/reset-password") && (method === "GET" || method === "HEAD")) {
+    return new Response(method === "HEAD" ? null : cabinetPage(), {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "private, no-store",
