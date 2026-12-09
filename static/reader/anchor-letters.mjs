@@ -105,11 +105,48 @@ export function cfiSeam(CFI,className){
   };
 }
 
+export function unmarkDocument(doc,className){
+  const root=doc?.querySelector('body');if(!root)return 0;
+  let removed=0;
+  for(const outer of [...root.querySelectorAll('span.'+className+'[role]')]){
+    const parent=outer.parentNode;if(!parent)continue;
+    outer.replaceWith(doc.createTextNode(outer.textContent||''));
+    parent.normalize();removed++;
+  }
+  return removed;
+}
+
 export async function install({addon}){
   if(!addon?.enabled||installed.has(document))return;
   installed.add(document);
   const rules=anchorRules(addon),runs=new WeakMap(),root=document.documentElement,bridge=window.BookBridge;
-  cfiSeam(window.ePub.CFI,addon.class_name);
+  if(window.ePub?.CFI)cfiSeam(window.ePub.CFI,addon.class_name);
+  const docs=new Map();
+  const applyLive=async doc=>{
+    if(!doc?.defaultView)return;
+    const seq=(docs.get(doc)||0)+1;docs.set(doc,seq);
+    if(root.dataset.readerAnchors==='true'){
+      let style=doc.getElementById('bb-anchor-style');
+      if(!style){style=doc.createElement('style');style.id='bb-anchor-style';(doc.head||doc.documentElement).append(style);}
+      style.textContent=`.${addon.class_name} .${addon.class_name}{font-weight:${addon.font_weight};}`;
+      unmarkDocument(doc,addon.class_name);
+      await markDocument(doc,{...rules,skip:rules.skip+',.bb-bi-translation,.'+addon.class_name});
+    }else{
+      unmarkDocument(doc,addon.class_name);
+    }
+  };
+  if(root.dataset.readerEngine==='foliate'&&bridge?.events?.contentReady){
+    window.addEventListener(bridge.events.contentReady,e=>{
+      const doc=e.detail?.root?.ownerDocument;
+      if(doc&&!e.detail.fixed){void applyLive(doc);}
+    });
+    window.addEventListener(bridge.events.appearance,()=>{
+      for(const doc of [...docs.keys()]){
+        if(!doc.defaultView){docs.delete(doc);continue;}
+        void applyLive(doc);
+      }
+    });
+  }
   (bridge.epubBook??=[]).push(book=>{
     if(book.package?.metadata?.layout==='pre-paginated')return;
     book.spine.hooks.serialize.register((output,section)=>{

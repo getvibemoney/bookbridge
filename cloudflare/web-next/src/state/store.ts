@@ -63,6 +63,7 @@ export const aiConfigSignal = signal<AiConfigState | null>(null);
 export const toastSignal = signal<string>("");
 export const activeSheetSignal = signal<ActiveSheet>(null);
 export const annotationsModalSignal = signal<{ openBook?: (book: BookRecord) => void } | null>(null);
+export const trainerRevisionSignal = signal<number>(0);
 
 export const filteredBooksSignal = computed(() => {
   const query = searchQuerySignal.value.trim().toLowerCase();
@@ -393,19 +394,42 @@ export async function bootstrapApp() {
       if (changes.books?.length || changes.readingStates?.length) {
         await refreshBooks().catch(() => {});
       }
+      const frame = document.getElementById("readerFrame") as HTMLIFrameElement | null;
+      const ev = (window as unknown as { BookBridge?: { events?: Record<string, string> } }).BookBridge?.events;
+      const openBook = readingBookSignal.value;
+      if (frame?.contentWindow && ev && openBook && changes.readingStates?.length) {
+        const stateRow = (changes.readingStates as Array<{ bookId?: string; location?: string | null }>).find(
+          (r) => r.bookId === openBook.id && typeof r.location === "string" && r.location,
+        );
+        if (stateRow?.location) {
+          try {
+            const parsedLoc = JSON.parse(stateRow.location) as { type?: string; value?: unknown };
+            if (parsedLoc?.type && parsedLoc.value !== undefined && ev.navigate) {
+              frame.contentWindow.dispatchEvent(new CustomEvent(ev.navigate, { detail: { location: parsedLoc } }));
+            }
+          } catch {
+            // Ignore malformed location JSON.
+          }
+        }
+      }
       if (changes.appearanceChanged) {
         const appearance = await cloudAdapter?.getAppearance().catch(() => null);
         if (appearance) {
           appearanceSignal.value = appearance;
           const themeId = String(appearance.values?.theme || "paper");
           if (themeId !== "auto") applyAppearanceTokens(resolveThemeTokens(themeId));
+          if (frame?.contentWindow && ev?.appearance) {
+            frame.contentWindow.dispatchEvent(
+              new CustomEvent(ev.appearance, { detail: { remote: true, values: appearance.values, reflow: true } }),
+            );
+          }
         }
       }
-      const frame = document.getElementById("readerFrame") as HTMLIFrameElement | null;
-      if (frame?.contentWindow && (changes.annotations?.length || changes.bookmarks?.length)) {
-        const evName = (window as unknown as { BookBridge?: { events?: { annotations?: string } } }).BookBridge?.events
-          ?.annotations;
-        if (evName) frame.contentWindow.dispatchEvent(new CustomEvent(evName));
+      if (frame?.contentWindow && ev?.annotations && (changes.annotations?.length || changes.bookmarks?.length)) {
+        frame.contentWindow.dispatchEvent(new CustomEvent(ev.annotations));
+      }
+      if (changes.trainerCards?.length) {
+        trainerRevisionSignal.value += 1;
       }
     },
   });

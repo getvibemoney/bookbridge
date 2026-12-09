@@ -57,6 +57,7 @@ export async function install({addon,reader}){
   // reflow:false lets an engine repaint colours without losing its place or re-paginating.
   const announce=reflow=>window.dispatchEvent(new CustomEvent(bridge.events.appearance,{detail:{reflow}}));
   scheme?.addEventListener?.('change',()=>{if(values.theme==='auto'){paint();announce(false);sync();}});
+  window.addEventListener(bridge.events.appearance,e=>{if(e.detail?.remote&&e.detail.values&&typeof e.detail.values==='object'){Object.assign(values,e.detail.values);paint();sync();for(const [doc,fixed]of chapters)style(doc,fixed);announce(true);}});
 
   const make=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
   const icon=(name,label)=>{const n=make('button');n.type='button';return bridge.icon(n,name,label);};

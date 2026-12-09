@@ -1,7 +1,7 @@
 import type { JSX } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
-import { adapterSignal, openBookInReader, refreshBooks, showToast } from "../state/store";
+import { adapterSignal, openBookInReader, refreshBooks, showToast, trainerRevisionSignal } from "../state/store";
 
 interface TrainerMountHandle {
   show?: () => Promise<void>;
@@ -9,7 +9,9 @@ interface TrainerMountHandle {
 
 export function TrainerView(): JSX.Element {
   const mountRef = useRef<HTMLDivElement>(null);
+  const handleRef = useRef<TrainerMountHandle | null>(null);
   const mode = adapterSignal.value.mode;
+  const revision = trainerRevisionSignal.value;
 
   useEffect(() => {
     let active = true;
@@ -52,6 +54,7 @@ export function TrainerView(): JSX.Element {
     import(/* @vite-ignore */ trainerModPath)
       .then((m) => m.mount(el, ctx) as TrainerMountHandle)
       .then((handle) => {
+        handleRef.current = handle;
         if (active) return handle?.show?.();
       })
       .catch((err) => {
@@ -60,8 +63,15 @@ export function TrainerView(): JSX.Element {
 
     return () => {
       active = false;
+      handleRef.current = null;
     };
   }, [mode]);
+
+  useEffect(() => {
+    if (revision > 0) {
+      void handleRef.current?.show?.();
+    }
+  }, [revision]);
 
   return (
     <div class="pb-24 lg:pb-10">

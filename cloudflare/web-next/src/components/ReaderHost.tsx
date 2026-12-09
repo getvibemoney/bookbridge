@@ -1,8 +1,9 @@
 import type { JSX } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { BookRecord } from "../adapters/storage/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
-import { openAllAnnotationsModal, openSelectionPanelModal } from "../lib/annotations-bridge";
+import { openAllAnnotationsModal } from "../lib/annotations-bridge";
+import { SelectionPopover, type SelectionPayload } from "./SelectionPopover";
 import {
   activeTabSignal,
   adapterSignal,
@@ -17,8 +18,21 @@ declare global {
   }
 }
 
+function selectEngineId(format: string): string | null {
+  const fmt = format.toLowerCase();
+  const engines = BOOKBRIDGE_CONFIG.ui.reader.engines;
+  if (fmt === "pdf" || fmt === "djvu" || fmt === "djv") {
+    return engines.find((e) => e.enabled && (e.formats as readonly string[]).includes("pdf"))?.id || null;
+  }
+  const foliate = engines.find((e) => e.id === "foliate" && e.enabled);
+  if (foliate) return foliate.id;
+  const epub = engines.find((e) => e.enabled && (e.formats as readonly string[]).includes("epub"));
+  return epub?.id || null;
+}
+
 export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const [selectionPayload, setSelectionPayload] = useState<SelectionPayload | null>(null);
 
   useEffect(() => {
     document.body.dataset.view = "read";
@@ -30,6 +44,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
   }, []);
 
   useEffect(() => {
+    setSelectionPayload(null);
     const adapter = adapterSignal.value;
     window.__BOOKBRIDGE_LOCAL_FETCH__ = adapter.handleApiRequest
       ? (url, init) => adapter.handleApiRequest!(url, init)
@@ -38,11 +53,8 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
     const frame = frameRef.current;
     if (!frame) return;
 
-    const targetFmt = book.format === "pdf" ? "pdf" : "epub";
-    const engine = BOOKBRIDGE_CONFIG.ui.reader.engines.find(
-      (e) => e.enabled && (e.formats as readonly string[]).includes(targetFmt),
-    );
-    if (!engine) return;
+    const engineId = selectEngineId(book.format);
+    if (!engineId) return;
 
     frame.dataset.readerConfig = JSON.stringify(BOOKBRIDGE_CONFIG.ui.reader);
     frame.dataset.readerHost = "true";
@@ -50,7 +62,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
     frame.dataset.readerMeta = [book.author, book.format.toUpperCase()].filter(Boolean).join(" · ");
 
     const page = (book.position || 0) + 1;
-    frame.src = `/reader/index.html?kind=source&id=${encodeURIComponent(book.id)}&page=${page}&engine=${encodeURIComponent(engine.id)}&book=${encodeURIComponent(book.id)}`;
+    frame.src = `/reader/index.html?kind=source&id=${encodeURIComponent(book.id)}&page=${page}&engine=${encodeURIComponent(engineId)}&book=${encodeURIComponent(book.id)}&format=${encodeURIComponent(book.format)}`;
 
     let posTimer = 0;
     let progTimer = 0;
@@ -59,7 +71,19 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== location.origin) return;
       if (!frame.contentWindow || event.source !== frame.contentWindow) return;
-      const d = event.data as { type?: string; id?: string; page?: number; value?: number; action?: string; text?: string };
+      const d = event.data as {
+        type?: string;
+        id?: string;
+        page?: number;
+        value?: number;
+        action?: string;
+        text?: string;
+        context?: string;
+        anchor?: SelectionPayload["anchor"];
+        position?: SelectionPayload["position"];
+        lang?: string;
+        mode?: "tap" | "select";
+      };
       const ev = (window as unknown as { BookBridge?: { events?: Record<string, string> } }).BookBridge?.events;
       if (!d || !ev) return;
 
@@ -98,7 +122,14 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
       }
 
       if (d.type === ev.selection && typeof d.text === "string" && d.text.trim()) {
-        void openSelectionPanelModal(d.text.trim(), frame);
+        setSelectionPayload({
+          text: d.text.trim(),
+          context: d.context,
+          anchor: d.anchor ?? null,
+          position: d.position ?? null,
+          lang: d.lang,
+          mode: d.mode,
+        });
       }
     };
 
@@ -129,6 +160,14 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
           frameRef.current?.focus();
         }}
       />
+      {selectionPayload && (
+        <SelectionPopover
+          bookId={book.id}
+          payload={selectionPayload}
+          readerFrame={frameRef.current}
+          onClose={() => setSelectionPayload(null)}
+        />
+      )}
     </section>
   );
 }

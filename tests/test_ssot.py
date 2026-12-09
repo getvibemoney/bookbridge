@@ -23,7 +23,7 @@ class SSOTTests(unittest.TestCase):
         for folder in ['bookbridge','static','extensions/text-tools']:
             for file in (root/folder).rglob('*'):
                 relative=file.relative_to(root).as_posix()
-                if any('/'+vendor+'/' in relative for vendor in ['pdfjs','epubjs','jszip','build']):continue
+                if any('/'+vendor+'/' in relative for vendor in ['pdfjs','epubjs','jszip','foliate','build']):continue
                 if file.suffix in ('.py','.js','.mjs','.css','.html'):own.add(relative)
         self.assertEqual(own,core|set(owners))
 

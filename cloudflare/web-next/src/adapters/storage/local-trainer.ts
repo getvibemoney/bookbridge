@@ -295,17 +295,26 @@ export async function handleLocalTrainerRequest(
     if (!term) throw Object.assign(new Error("Укажите слово."), { status: 400 });
     const context = typeof body?.context === "string" ? body.context.trim() : "";
     const bookId = typeof body?.book_id === "string" ? body.book_id : null;
+    const providedTranslation = typeof body?.translation === "string" ? body.translation.trim() : "";
     const key = normalizeTermKey(term);
     const existing = (await allCards()).find((c) => c.key === key);
-    let translation = existing?.translation || "";
+    let translation = providedTranslation || existing?.translation || "";
     let errorMsg = "";
     if (!translation) {
       const tr = await translateFn(term);
       translation = tr.translation;
       if (tr.error) errorMsg = tr.error;
     }
+    const book = bookId ? await idbGet<BookRecord>(STORES.BOOKS, bookId) : null;
     const card: LocalTrainerCard = existing
-      ? { ...existing, context: context || existing.context, translation: translation || existing.translation, updated: nowSec }
+      ? {
+          ...existing,
+          context: context || existing.context,
+          translation: translation || existing.translation,
+          book_id: existing.book_id || bookId,
+          book_title: existing.book_title || book?.title || "",
+          updated: nowSec,
+        }
       : {
           id: randomHex32(),
           term,
@@ -313,6 +322,7 @@ export async function handleLocalTrainerRequest(
           translation,
           context,
           book_id: bookId,
+          book_title: book?.title || "",
           position: body?.position ?? null,
           lang: BOOKBRIDGE_CONFIG.translation.source,
           target: BOOKBRIDGE_CONFIG.translation.target,

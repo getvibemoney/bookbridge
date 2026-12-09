@@ -295,7 +295,10 @@
       "fb2",
       "txt",
       "djvu",
-      "djv"
+      "djv",
+      "mobi",
+      "azw3",
+      "cbz"
     ],
     "output": [
       "pdf",
@@ -1054,6 +1057,20 @@
           ],
           "source_url": "https://github.com/futurepress/epub.js",
           "reflowable": true
+        },
+        {
+          "id": "foliate",
+          "enabled": true,
+          "label": "Foliate.js",
+          "formats": [
+            "mobi",
+            "azw3",
+            "cbz"
+          ],
+          "module": "foliate-reader.mjs",
+          "scripts": [],
+          "source_url": "https://github.com/johnfactotum/foliate-js",
+          "reflowable": true
         }
       ],
       "addons": [
@@ -1561,6 +1578,41 @@
           "labels": {
             "notes": "Скачать заметки",
             "copy": "Скачать копию с пометками"
+          }
+        },
+        {
+          "id": "bilingual",
+          "label": "Двуязычное чтение",
+          "enabled": true,
+          "module": "bilingual.mjs",
+          "engines": [
+            "epub"
+          ],
+          "modes": [
+            {
+              "id": "original",
+              "label": "Оригинал"
+            },
+            {
+              "id": "bilingual",
+              "label": "Двуязычно"
+            },
+            {
+              "id": "translation",
+              "label": "Перевод"
+            }
+          ],
+          "batch_size": 8,
+          "max_paragraph_chars": 1500,
+          "labels": {
+            "toggle": "EN/RU",
+            "title": "Режим языка",
+            "original": "Оригинал",
+            "bilingual": "Двуязычно",
+            "translation": "Перевод",
+            "translating": "Перевожу абзацы…",
+            "unavailable": "Укажите BYOK-ключ в Настройках или войдите в Облако для живого перевода.",
+            "help": "Показывает параллельный перевод видимых абзацев с кэшированием в браузере, не изменяя файл книги."
           }
         }
       ],
@@ -2298,6 +2350,8 @@
           "static/reader/selection.mjs",
           "static/reader/vendor-manifest.json",
           "static/reader/epub-reader.mjs",
+          "static/reader/foliate-reader.mjs",
+          "static/reader/bilingual.mjs",
           "static/reader/reader.mjs",
           "static/reader/session.mjs",
           "static/reader/paper.mjs",

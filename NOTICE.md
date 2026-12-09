@@ -5,6 +5,7 @@
 - Mozilla PDF.js 6.4.299 — Apache-2.0, `static/reader/pdfjs/LICENSE`; встроенные шрифты Foxit и Liberation — `static/reader/pdfjs/standard_fonts/LICENSE_FOXIT`, `LICENSE_LIBERATION`.
 - epub.js (FuturePress) — BSD-2-Clause, `static/reader/epubjs/license`.
 - JSZip 3.10.2 — MIT (выбрана из двойной MIT/GPLv3), `static/reader/jszip/LICENSE.markdown`; включает pako — MIT.
+- foliate-js (`78914ae`) — MIT, `static/reader/foliate/LICENSE`; включает `@zip.js/zip.js` (BSD-3-Clause, `static/reader/foliate/vendor/zip.js`) и `fflate` (MIT, `static/reader/foliate/vendor/fflate.js`).
 - llama.cpp b11724 — MIT; не входит в репозиторий, скачивается в `vendor/llama/` вместе со своим `LICENSE`.
 - Gemini CLI (`@google/gemini-cli`, `vendor/gemini-cli/package.json`) — Apache-2.0; устанавливается через npm, по желанию пользователя.
 - DjVuLibre 3.5.30 — GPL; исходный архив: https://sourceforge.net/projects/djvu/files/DjVuLibre/3.5.30/. Не входит в репозиторий, устанавливается отдельно.

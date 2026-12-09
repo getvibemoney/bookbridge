@@ -1,7 +1,7 @@
 import type { CatalogResolvedBook } from "./types";
 
 const LOCAL_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|::1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)$/i;
-const VALID_BOOK_FORMATS = new Set(["epub", "pdf", "fb2", "txt", "docx"]);
+const VALID_BOOK_FORMATS = new Set(["epub", "pdf", "fb2", "txt", "docx", "mobi", "azw3", "cbz"]);
 
 export function encodeBasicAuth(username?: string, password?: string): string | undefined {
   if (!username && !password) return undefined;
@@ -71,6 +71,9 @@ function inferFormatFromHeadersAndUrl(resp: Response, resolved: CatalogResolvedB
   if (ct.includes("pdf")) return "pdf";
   if (ct.includes("fictionbook") || ct.includes("fb2")) return "fb2";
   if (ct.includes("wordprocessingml")) return "docx";
+  if (ct.includes("mobipocket")) return "mobi";
+  if (ct.includes("amazon.ebook")) return "azw3";
+  if (ct.includes("comicbook+zip")) return "cbz";
   if (ct.includes("text/plain")) return "txt";
 
   const disp = resp.headers.get("content-disposition") || "";
@@ -114,6 +117,9 @@ export async function downloadCatalogBook(
     fb2: "application/xml",
     txt: "text/plain; charset=utf-8",
     docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    mobi: "application/x-mobipocket-ebook",
+    azw3: "application/vnd.amazon.ebook",
+    cbz: "application/vnd.comicbook+zip",
   };
   return new File([blob], filename, { type: mimeMap[fmt] || blob.type || "application/octet-stream" });
 }

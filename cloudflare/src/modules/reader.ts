@@ -439,7 +439,8 @@ export async function handleReaderRoutes(
     if (method === "GET") {
       const kind = url.searchParams.get("kind") || "source";
       const bookId = url.searchParams.get("id");
-      const engine = url.searchParams.get("engine");
+      const rawEngine = url.searchParams.get("engine");
+      const engine = rawEngine === "foliate" ? "epub" : rawEngine;
       if (!bookId || (engine !== "pdf" && engine !== "epub") || (kind !== "source" && kind !== "output")) {
         return fail("Неверные параметры состояния читалки.");
       }
@@ -471,7 +472,7 @@ export async function handleReaderRoutes(
       const body = await asObject(request);
       const kind = str(body?.kind, 20);
       const bookId = str(body?.id, 200);
-      const engine = body?.engine;
+      const engine = body?.engine === "foliate" ? "epub" : body?.engine;
       const writer = str(body?.writer, 64);
       const seq = num(body?.seq);
       const changes = body?.changes;

@@ -28,6 +28,9 @@ const ALLOWED_CONTENT_TYPES = new Set([
   "application/fb2+zip",
   "text/plain",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/x-mobipocket-ebook",
+  "application/vnd.amazon.ebook",
+  "application/vnd.comicbook+zip",
   "image/jpeg",
   "image/png",
   "image/webp",
@@ -35,7 +38,7 @@ const ALLOWED_CONTENT_TYPES = new Set([
   "image/avif",
 ]);
 
-const BOOK_EXT_RE = /\.(?:epub|pdf|fb2|txt|docx|epub3\.images|epub\.images)(?:$|\?)/i;
+const BOOK_EXT_RE = /\.(?:epub|pdf|fb2|txt|docx|mobi|azw3|cbz|epub3\.images|epub\.images)(?:$|\?)/i;
 const BASIC_AUTH_RE = /^Basic [A-Za-z0-9+/=]{1,512}$/;
 
 const RATE_WINDOW_MS = 60_000;

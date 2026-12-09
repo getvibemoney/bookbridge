@@ -1,7 +1,7 @@
 // Client-side format metadata & FB2/TXT/DOCX -> EPUB assembly (using bundled JSZip).
 // Originals remain untouched; prepared EPUB is cached separately for epub-reader.mjs.
 
-export const CLOUD_FORMATS = new Set(["epub", "pdf", "fb2", "txt", "docx"]);
+export const CLOUD_FORMATS = new Set(["epub", "pdf", "fb2", "txt", "docx", "mobi", "azw3", "cbz"]);
 
 export interface BookMetadata {
   title: string;
@@ -135,6 +135,27 @@ export async function extractMetadata(file: File | Blob & { name?: string }, for
     }
   }
 
+  if (format === "mobi" || format === "azw3") {
+    try {
+      const head = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+      const rawTitle = new TextDecoder("latin1").decode(head.subarray(0, 32)).replace(/\0+$/, "").trim();
+      return { title: rawTitle || fallbackTitle, author: "" };
+    } catch {
+      return { title: fallbackTitle, author: "" };
+    }
+  }
+
+  if (format === "cbz") {
+    try {
+      const JSZip = await getJSZip();
+      const zip = await JSZip.loadAsync(file);
+      const pages = Object.keys(zip.files || {}).filter((n) => /\.(jpe?g|png|webp|gif|avif)$/i.test(n)).length;
+      return { title: fallbackTitle, author: "", pages: pages || null };
+    } catch {
+      return { title: fallbackTitle, author: "" };
+    }
+  }
+
   return { title: fallbackTitle, author: "" };
 }
 
@@ -199,11 +220,29 @@ export async function convertToPreparedEpub(
       .split(/\r?\n\s*\r?\n+/)
       .map((p) => p.trim())
       .filter(Boolean);
-    const html = paras.map((p) => `<p>${escapeXml(p).replaceAll("\n", "<br/>")}</p>`).join("\n") || "<p></p>";
+    const headingRe = /^(?:chapter|part|глава|часть)\s+(?:\d+|[IVXLCDM]+)\b/i;
+    const chapters: Array<{ title: string; html: string }> = [];
+    let currentTitle = metadata.title;
+    let buf: string[] = [];
+    for (const p of paras) {
+      if (p.length <= 120 && headingRe.test(p) && buf.length > 0) {
+        chapters.push({ title: currentTitle, html: buf.join("\n") });
+        currentTitle = p.split(/\r?\n/)[0].trim();
+        buf = [`<h2>${escapeXml(currentTitle)}</h2>`];
+      } else if (p.length <= 120 && headingRe.test(p) && buf.length === 0) {
+        currentTitle = p.split(/\r?\n/)[0].trim();
+        buf.push(`<h2>${escapeXml(currentTitle)}</h2>`);
+      } else {
+        buf.push(`<p>${escapeXml(p).replaceAll("\n", "<br/>")}</p>`);
+      }
+    }
+    if (buf.length > 0 || chapters.length === 0) {
+      chapters.push({ title: currentTitle, html: buf.join("\n") || "<p></p>" });
+    }
     return buildEpubBlob({
       title: metadata.title,
       author: metadata.author,
-      chapters: [{ title: metadata.title, html }],
+      chapters,
     });
   }
 
@@ -227,18 +266,36 @@ export async function convertToPreparedEpub(
     if (!docXml) throw new Error("Не найден word/document.xml");
     const xml = new DOMParser().parseFromString(docXml, "application/xml");
     const paras = [...xml.getElementsByTagNameNS("*", "p")];
-    const html =
-      paras
-        .map((p) => {
-          const text = [...p.getElementsByTagNameNS("*", "t")].map((t) => t.textContent || "").join("").trim();
-          return text ? `<p>${escapeXml(text)}</p>` : "";
-        })
-        .filter(Boolean)
-        .join("\n") || "<p></p>";
+    const chapters: Array<{ title: string; html: string }> = [];
+    let currentTitle = metadata.title;
+    let buf: string[] = [];
+    for (const p of paras) {
+      const text = [...p.getElementsByTagNameNS("*", "t")].map((t) => t.textContent || "").join("").trim();
+      if (!text) continue;
+      const pStyle = p.getElementsByTagNameNS("*", "pStyle")[0];
+      const styleVal = (pStyle?.getAttribute("w:val") || pStyle?.getAttribute("val") || "").toLowerCase();
+      const m = /(?:heading|заголовок)[\s_-]*([1-6])/.exec(styleVal);
+      if (m) {
+        const level = Number(m[1]);
+        if (level <= 2 && buf.length > 0) {
+          chapters.push({ title: currentTitle, html: buf.join("\n") });
+          currentTitle = text;
+          buf = [];
+        } else if (level <= 2 && buf.length === 0) {
+          currentTitle = text;
+        }
+        buf.push(`<h${level}>${escapeXml(text)}</h${level}>`);
+      } else {
+        buf.push(`<p>${escapeXml(text)}</p>`);
+      }
+    }
+    if (buf.length > 0 || chapters.length === 0) {
+      chapters.push({ title: currentTitle, html: buf.join("\n") || "<p></p>" });
+    }
     return buildEpubBlob({
       title: metadata.title,
       author: metadata.author,
-      chapters: [{ title: metadata.title, html }],
+      chapters,
     });
   }
 

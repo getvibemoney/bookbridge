@@ -410,6 +410,8 @@ function main() {
       "/reader/reader.css",
       "/reader/reader.mjs",
       "/reader/epub-reader.mjs",
+      "/reader/foliate-reader.mjs",
+      "/reader/bilingual.mjs",
       "/reader/ui.mjs",
       "/reader/session.mjs",
       "/reader/appearance.mjs",
@@ -438,6 +440,7 @@ function main() {
       "/reader/pdfjs/legacy/build/pdf.worker.mjs",
       "/reader/pdfjs/legacy/web/pdf_viewer.mjs",
       "/reader/pdfjs/legacy/web/pdf_viewer.css",
+      ...listAssetUrls(path.join(ASSETS_DIR, "reader", "foliate"), "/reader/foliate"),
       ...listAssetUrls(path.join(cloudAssetsDir, "assets"), "/cloud/assets"),
       "/cloud/local-api-bridge.js",
     ]);

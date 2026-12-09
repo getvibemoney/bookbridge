@@ -257,6 +257,26 @@ async function normalizeCoverBlob(raw: Blob): Promise<Blob | null> {
   }
 }
 
+async function extractCbzCover(file: Blob): Promise<Blob | null> {
+  try {
+    const JSZip = await getJSZip();
+    const zip = await JSZip.loadAsync(file);
+    const images = Object.keys(zip.files || {})
+      .filter((name) => /\.(jpe?g|png|webp|gif|avif)$/i.test(name) && !name.startsWith("__MACOSX/"))
+      .sort(new Intl.Collator([], { numeric: true }).compare);
+    if (!images.length) return null;
+    const entry = zip.file(images[0]);
+    if (!entry) return null;
+    const bytes = await entry.async("uint8array");
+    if (!bytes.byteLength || bytes.byteLength > BOOKBRIDGE_CONFIG.ui.library.cover.max_image_bytes) return null;
+    const ext = images[0].split(".").pop()?.toLowerCase() || "jpeg";
+    const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
+    return new Blob([bytes.buffer as ArrayBuffer], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
 export async function extractCoverBlob(
   file: Blob,
   format: string,
@@ -268,6 +288,8 @@ export async function extractCoverBlob(
     raw = await extractEpubCover(file);
   } else if (fmt === "fb2") {
     raw = await extractFb2Cover(file);
+  } else if (fmt === "cbz") {
+    raw = await extractCbzCover(file);
   } else if (fmt === "pdf") {
     const rendered = await renderPdfCover(file);
     if (rendered) return rendered;

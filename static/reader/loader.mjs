@@ -43,7 +43,7 @@ try {
   const enabledAddons = [];
   for (const addon of addons) {
     if (!addon || addon.enabled !== true) continue;
-    if(addon.engines&&!addon.engines.includes(engine.id))continue;
+    if(addon.engines&&!addon.engines.includes(engine.id)&&!(engine.reflowable&&addon.engines.includes('epub')))continue;
     if (!addon.id || !addon.module || !/^[A-Za-z0-9_-]+$/.test(addon.id)) throw new Error('config');
     validPath(addon.module, '.mjs');
     enabledAddons.push(addon);

@@ -211,7 +211,7 @@ export async function handleSyncAndCloudRoutes(
     }
   }
 
-  // -- Selection translation endpoint (/api/probe) ------------------------
+  // -- Selection translation endpoint (/api/probe & /api/probe/batch) ----
   if (path === "/api/probe" && method === "POST") {
     const body = await asObject(request);
     const text = str(body?.text, BOOKBRIDGE_CONFIG.ui.quick_translation.max_chars);
@@ -224,6 +224,46 @@ export async function handleSyncAndCloudRoutes(
     const target = str(body?.target, 16) ?? aiCfg?.t ?? BOOKBRIDGE_CONFIG.translation.target;
     try {
       return json(await translateText(env, userId, { text, source, target }));
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : "Переводчик недоступен.", 502);
+    }
+  }
+
+  if (path === "/api/probe/batch" && method === "POST") {
+    const body = await asObject(request);
+    const rawItems = Array.isArray(body?.items) ? body.items : null;
+    if (!rawItems || rawItems.length === 0 || rawItems.length > 12) {
+      return fail("Передайте от 1 до 12 абзацев для перевода.");
+    }
+    const items = rawItems
+      .map((item) => (typeof item === "string" ? item.trim().slice(0, 1500) : ""))
+      .filter(Boolean);
+    if (items.length === 0) return fail("Список абзацев пуст.");
+    const totalChars = items.reduce((acc, s) => acc + s.length, 0);
+    if (totalChars > 6000) return fail("Суммарный объём абзацев превышает 6000 знаков.");
+
+    const aiCfg = await db
+      .prepare("SELECT source_lang AS s, target_lang AS t FROM user_ai_config WHERE user_id = ?")
+      .bind(userId)
+      .first<{ s: string; t: string }>();
+    const source = str(body?.source, 16) ?? aiCfg?.s ?? BOOKBRIDGE_CONFIG.translation.source;
+    const target = str(body?.target, 16) ?? aiCfg?.t ?? BOOKBRIDGE_CONFIG.translation.target;
+
+    const translations: string[] = new Array(items.length).fill("");
+    let usedModel = "";
+    const concurrency = 4;
+    let cursor = 0;
+    try {
+      const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+        while (cursor < items.length) {
+          const idx = cursor++;
+          const res = await translateText(env, userId, { text: items[idx], source, target });
+          translations[idx] = res.translation;
+          if (!usedModel) usedModel = res.model;
+        }
+      });
+      await Promise.all(workers);
+      return json({ translations, model: usedModel });
     } catch (e) {
       return fail(e instanceof Error ? e.message : "Переводчик недоступен.", 502);
     }

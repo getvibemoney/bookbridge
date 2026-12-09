@@ -30,6 +30,9 @@ export const FORMAT_MIME: Record<string, string> = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   fb2: "application/xml",
   txt: "text/plain; charset=utf-8",
+  mobi: "application/x-mobipocket-ebook",
+  azw3: "application/vnd.amazon.ebook",
+  cbz: "application/vnd.comicbook+zip",
   djvu: "image/vnd.djvu",
   djv: "image/vnd.djvu",
 };
@@ -590,12 +593,14 @@ export async function handleBooksRoutes(
         inline: true,
       });
       if (prepResp) return prepResp;
-      return fail("Prepared EPUB is not available for this format yet.", 404);
+      if (!["fb2", "mobi", "azw3", "cbz"].includes(book.format)) {
+        return fail("Prepared EPUB is not available for this format yet.", 404);
+      }
     }
 
     const key = book.r2_key ?? `${userId}/${book.sha256}`;
     const resp = await streamR2Object(env, key, request, {
-      contentType: path === "/api/reader/book" ? FORMAT_MIME.epub : FORMAT_MIME[book.format] ?? "application/octet-stream",
+      contentType: FORMAT_MIME[book.format] ?? (path === "/api/reader/book" ? FORMAT_MIME.epub : "application/octet-stream"),
       filename: book.name,
       inline: path === "/api/reader/book" || url.searchParams.get("inline") === "1",
     });

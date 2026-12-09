@@ -16,13 +16,16 @@ import type {
   StorageUsage,
 } from "./types";
 
-const LOCAL_FORMATS = new Set(["epub", "pdf", "fb2", "txt", "docx"]);
+const LOCAL_FORMATS = new Set(["epub", "pdf", "fb2", "txt", "docx", "mobi", "azw3", "cbz"]);
 const MIME_BY_FORMAT: Record<string, string> = {
   epub: "application/epub+zip",
   pdf: "application/pdf",
   fb2: "application/xml",
   txt: "text/plain; charset=utf-8",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  mobi: "application/x-mobipocket-ebook",
+  azw3: "application/vnd.amazon.ebook",
+  cbz: "application/vnd.comicbook+zip",
 };
 
 interface StoredAnnotation {
@@ -189,7 +192,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
       await idbPut(STORES.BOOKS, restored);
       const hasOrig = await opfsFiles.getFile(origBlobKey(existing.id));
       if (!hasOrig) await opfsFiles.putFile(origBlobKey(existing.id), file);
-      if ((ext === "fb2" || ext === "txt" || ext === "docx") && !(await opfsFiles.getFile(prepBlobKey(existing.id)))) {
+      if ((ext === "txt" || ext === "docx") && !(await opfsFiles.getFile(prepBlobKey(existing.id)))) {
         const epubBlob = await convertToPreparedEpub(file, ext, { title: restored.title, author: restored.author });
         if (epubBlob) await opfsFiles.putFile(prepBlobKey(existing.id), epubBlob);
       }
@@ -227,7 +230,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
     };
 
     await opfsFiles.putFile(origBlobKey(id), file);
-    if (ext === "fb2" || ext === "txt" || ext === "docx") {
+    if (ext === "txt" || ext === "docx") {
       const epubBlob = await convertToPreparedEpub(file, ext, {
         title: resolvedTitle,
         author: resolvedAuthor,
@@ -285,10 +288,10 @@ export class LocalOpfsAdapter implements StorageAdapter {
   }
 
   async ensureReadable(book: BookRecord): Promise<boolean> {
-    if (book.format === "epub" || book.format === "pdf") {
+    if (["epub", "pdf", "fb2", "mobi", "azw3", "cbz"].includes(book.format)) {
       return Boolean(await this.getOriginalBlob(book.id));
     }
-    if (book.format === "fb2" || book.format === "txt" || book.format === "docx") {
+    if (book.format === "txt" || book.format === "docx") {
       const prep = await this.getPreparedEpubBlob(book.id);
       if (prep) return true;
       const orig = await this.getOriginalBlob(book.id);
@@ -493,12 +496,22 @@ export class LocalOpfsAdapter implements StorageAdapter {
         const id = url.searchParams.get("id") || "";
         const book = await this.getBook(id);
         if (!book) return jsonResp({ error: "Книга не найдена." }, 404);
-        const blob = book.format === "epub" ? await this.getOriginalBlob(id) : await this.getPreparedEpubBlob(id);
+        const prepared = book.format === "epub" ? null : await this.getPreparedEpubBlob(id);
+        const isNativeFoliate = ["epub", "fb2", "mobi", "azw3", "cbz"].includes(book.format);
+        const blob = prepared || (isNativeFoliate ? await this.getOriginalBlob(id) : null);
         if (!blob) return jsonResp({ error: "Подготовленный EPUB недоступен." }, 404);
+        const mimeMap: Record<string, string> = {
+          epub: "application/epub+zip",
+          fb2: "application/x-fictionbook+xml",
+          mobi: "application/x-mobipocket-ebook",
+          azw3: "application/vnd.amazon.ebook",
+          cbz: "application/vnd.comicbook+zip",
+        };
+        const contentType = prepared ? "application/epub+zip" : (mimeMap[book.format] || "application/epub+zip");
         return new Response(method === "HEAD" ? null : blob, {
           status: 200,
           headers: {
-            "content-type": "application/epub+zip",
+            "content-type": contentType,
             "content-length": String(blob.size),
           },
         });
@@ -588,7 +601,8 @@ export class LocalOpfsAdapter implements StorageAdapter {
       if (pathname === "/api/reader/state") {
         const kind = (method === "GET" ? url.searchParams.get("kind") : String(body?.kind || "source")) || "source";
         const bookId = (method === "GET" ? url.searchParams.get("id") : String(body?.id || "")) || "";
-        const engine = ((method === "GET" ? url.searchParams.get("engine") : String(body?.engine || "epub")) || "epub") as "pdf" | "epub";
+        const rawEngine = (method === "GET" ? url.searchParams.get("engine") : String(body?.engine || "epub")) || "epub";
+        const engine = (rawEngine === "foliate" ? "epub" : rawEngine) as "pdf" | "epub";
         const key = `${kind}:${bookId}:${engine}`;
         const defaults = readerDefaults(engine);
         const existing = await idbGet<StoredReaderState>(STORES.READER_STATE, key);
@@ -659,7 +673,47 @@ export class LocalOpfsAdapter implements StorageAdapter {
         return jsonResp({ footnotes: [] });
       }
       if (pathname === "/api/reader_fonts/list" && method === "GET") {
-        return jsonResp({ fonts: [] });
+        const fonts = (await idbGet<Array<{ id: string; name: string; family: string; format: string }>>(STORES.KV, "reader_fonts")) ?? [];
+        return jsonResp({ fonts });
+      }
+      if (pathname === "/api/reader_fonts/upload" && method === "POST") {
+        const rawName = decodeURIComponent(new Headers(init?.headers).get("x-filename") || "font.woff2");
+        const ext = (rawName.split(".").pop() || "woff2").toLowerCase();
+        if (!["woff2", "ttf", "otf"].includes(ext)) {
+          return jsonResp({ error: "Supported font formats: woff2, ttf, otf." }, 400);
+        }
+        const blob =
+          init?.body instanceof Blob
+            ? init.body
+            : init?.body instanceof ArrayBuffer || ArrayBuffer.isView(init?.body)
+              ? new Blob([init.body as ArrayBuffer])
+              : null;
+        if (!blob || blob.size <= 0) return jsonResp({ error: "Пустой файл шрифта." }, 400);
+        const id = randomHex32();
+        const family = rawName.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9 _-]/g, "").trim() || `Font-${id.slice(0, 6)}`;
+        await opfsFiles.putFile(`font-${id}.${ext}`, blob);
+        const list = (await idbGet<Array<{ id: string; name: string; family: string; format: string }>>(STORES.KV, "reader_fonts")) ?? [];
+        const entry = { id, name: rawName, family, format: ext };
+        const nextList = [...list, entry];
+        await idbPut(STORES.KV, nextList, "reader_fonts");
+        return jsonResp({ font: entry, fonts: nextList }, 201);
+      }
+      if (pathname === "/api/reader_fonts/file" && method === "GET") {
+        const fid = url.searchParams.get("id") || "";
+        const list = (await idbGet<Array<{ id: string; name: string; family: string; format: string }>>(STORES.KV, "reader_fonts")) ?? [];
+        const found = list.find((f) => f.id === fid);
+        const blob = found ? await opfsFiles.getFile(`font-${found.id}.${found.format}`) : null;
+        if (!found || !blob) return jsonResp({ error: "Шрифт не найден." }, 404);
+        return new Response(blob, { status: 200, headers: { "content-type": `font/${found.format}` } });
+      }
+      if (pathname === "/api/reader_fonts/remove" && method === "POST") {
+        const fid = typeof body?.id === "string" ? body.id : "";
+        const list = (await idbGet<Array<{ id: string; name: string; family: string; format: string }>>(STORES.KV, "reader_fonts")) ?? [];
+        const found = list.find((f) => f.id === fid);
+        if (found) await opfsFiles.deleteFile(`font-${found.id}.${found.format}`).catch(() => {});
+        const nextList = list.filter((f) => f.id !== fid);
+        await idbPut(STORES.KV, nextList, "reader_fonts");
+        return jsonResp({ fonts: nextList });
       }
 
       // 4. Bookmarks
@@ -768,7 +822,10 @@ export class LocalOpfsAdapter implements StorageAdapter {
         });
       }
 
-      // 6. Probe translation
+      // 6. Probe translation & batch bilingual translation
+      if (pathname === "/api/ai/config" && method === "GET") {
+        return jsonResp(await this.getAiConfig());
+      }
       if (pathname === "/api/probe" && method === "POST") {
         const text = typeof body?.text === "string" ? body.text : "";
         const res = await this.probeTranslation({
@@ -777,6 +834,33 @@ export class LocalOpfsAdapter implements StorageAdapter {
           target: typeof body?.target === "string" ? body.target : undefined,
         });
         return jsonResp(res);
+      }
+
+      if (pathname === "/api/probe/batch" && method === "POST") {
+        const rawItems = Array.isArray(body?.items) ? body.items : [];
+        const items = rawItems
+          .map((it) => (typeof it === "string" ? it.trim().slice(0, 1500) : ""))
+          .filter(Boolean)
+          .slice(0, 12);
+        if (!items.length) return jsonResp({ translations: [], unavailable: true, error: "Пустой список абзацев." });
+        const source = typeof body?.source === "string" ? body.source : undefined;
+        const target = typeof body?.target === "string" ? body.target : undefined;
+        try {
+          const translations: string[] = [];
+          let model = "";
+          for (const item of items) {
+            const res = await this.probeTranslation({ text: item, source, target });
+            translations.push(res.translation);
+            if (!model) model = res.model;
+          }
+          return jsonResp({ translations, model });
+        } catch (err) {
+          return jsonResp({
+            translations: [],
+            unavailable: true,
+            error: err instanceof Error ? err.message : "Перевод недоступен.",
+          });
+        }
       }
 
       // 7. Trainer routes

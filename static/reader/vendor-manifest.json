@@ -16,5 +16,13 @@
     "bundle": "static/reader/jszip/dist/jszip.min.js",
     "sha256": "7f839b2d4688b845c105ebf5d2f9803075f91ea0fe72bdaac176c3a04dd3d2c1",
     "license": "static/reader/jszip/LICENSE.markdown"
+  },
+  {
+    "name": "foliate-js",
+    "version": "78914aef4466eb960965702401634c2cb348e9b1",
+    "source": "https://github.com/johnfactotum/foliate-js/tree/78914aef4466eb960965702401634c2cb348e9b1",
+    "bundle": "static/reader/foliate/view.js",
+    "sha256": "e0093af921feb03bb58fb51aeedc321fa108a4158d215f6913ecf7925415c945",
+    "license": "static/reader/foliate/LICENSE"
   }
 ]

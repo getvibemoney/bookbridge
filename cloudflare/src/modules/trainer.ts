@@ -612,6 +612,7 @@ export async function handleTrainerRoutes(
     const bookId = str(body?.book_id, 200);
     if (!term || !bookId) return fail("Укажите слово и книгу.");
     const pair = await getUserLangPair(db, userId);
+    const providedTranslation = optStr(body?.translation, 2000).trim();
     const existing = await db
       .prepare(
         "SELECT translation FROM trainer_cards WHERE user_id = ? AND key = ? AND lang = ? AND target = ? AND deleted_at IS NULL",
@@ -619,7 +620,7 @@ export async function handleTrainerRoutes(
       .bind(userId, normalizeTermKey(term), pair.source, pair.target)
       .first<{ translation: string }>();
 
-    let translation = existing?.translation ?? "";
+    let translation = providedTranslation || existing?.translation || "";
     let error = "";
     if (!translation) {
       try {

@@ -118,7 +118,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
       contentType: file.type || "application/octet-stream",
     });
 
-    if (ext === "fb2" || ext === "txt" || ext === "docx") {
+    if (ext === "txt" || ext === "docx") {
       const epubBlob = await convertToPreparedEpub(file, ext, {
         title: resolvedTitle,
         author: resolvedAuthor,
@@ -163,8 +163,8 @@ export class CloudR2SyncAdapter implements StorageAdapter {
   }
 
   async ensureReadable(book: BookRecord): Promise<boolean> {
-    if (book.format === "epub" || book.format === "pdf") return true;
-    if (book.format !== "fb2" && book.format !== "txt" && book.format !== "docx") return false;
+    if (["epub", "pdf", "fb2", "mobi", "azw3", "cbz"].includes(book.format)) return true;
+    if (book.format !== "txt" && book.format !== "docx") return false;
     const head = await fetch(`/api/reader/book?id=${encodeURIComponent(book.id)}`, {
       method: "HEAD",
       credentials: "same-origin",

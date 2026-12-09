@@ -107,7 +107,7 @@ export function LibraryView(): JSX.Element {
         id="libraryFiles"
         type="file"
         multiple
-        accept=".epub,.pdf,.fb2,.txt,.docx"
+        accept=".epub,.pdf,.fb2,.txt,.docx,.mobi,.azw3,.cbz"
         class="hidden"
         onChange={(e) => {
           const input = e.target as HTMLInputElement;

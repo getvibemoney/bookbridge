@@ -12,7 +12,7 @@ TOKEN=random.token_urlsafe(32)
 PUBLIC_ASSETS={'/app.js','/style.css','/components.css','/library.mjs','/library-picker.mjs','/sheets.mjs','/sheets-loader.mjs'}
 PUBLIC_ROUTES={'/','/theme.css','/icon.svg','/manifest.webmanifest','/sw.js','/icon-180.png','/icon-192.png','/icon-512.png','/auth/callback','/ui-data.js','/workspace.js'}
 UPLOAD_LOCK=threading.Lock()
-MIME={'.pdf':'application/pdf','.epub':'application/epub+zip','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','.fb2':'application/xml','.txt':'text/plain; charset=utf-8','.djvu':'image/vnd.djvu','.djv':'image/vnd.djvu'}
+MIME={'.pdf':'application/pdf','.epub':'application/epub+zip','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','.fb2':'application/xml','.txt':'text/plain; charset=utf-8','.djvu':'image/vnd.djvu','.djv':'image/vnd.djvu','.mobi':'application/x-mobipocket-ebook','.azw3':'application/vnd.amazon.ebook','.cbz':'application/vnd.comicbook+zip'}
 
 def _callback_page(message,stage='',http=0):
     safe_msg=html.escape(str(message))
