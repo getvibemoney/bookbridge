@@ -8,21 +8,36 @@ const crypto = require('node:crypto');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
+const { stripTypeScriptTypes } = require('node:module');
+
 const ROOT = path.resolve(__dirname, '..');
 const { JSDOM } = require(process.env.BOOKBRIDGE_TEST_MODULES || 'jsdom');
-const ts = require(path.join(ROOT, 'cloudflare/node_modules/typescript'));
+
+function stripTsToCjs(src) {
+  let js = stripTypeScriptTypes(src, { mode: 'transform' }).replace(/\r\n/g, '\n');
+  js = js.replace(/^import\s+\{([^}]+)\}\s+from\s+['"]([^'"]+)['"];?\s*$/gm, (_, names, spec) => {
+    const cleanNames = names.replace(/\s+as\s+/g, ': ');
+    return `const {${cleanNames}} = require(${JSON.stringify(spec)});`;
+  });
+  js = js.replace(/^import\s+(\w+)\s+from\s+['"]([^'"]+)['"];?\s*$/gm, (_, name, spec) => {
+    return `const ${name} = require(${JSON.stringify(spec)});`;
+  });
+  js = js.replace(/^export\s+(async\s+)?function\s+(\w+)/gm, (_, asyncKw = '', name) => {
+    return `const ${name} = exports.${name} = ${asyncKw}function ${name}`;
+  });
+  js = js.replace(/^export\s+class\s+(\w+)/gm, (_, name) => {
+    return `const ${name} = exports.${name} = class ${name}`;
+  });
+  js = js.replace(/^export\s+(?:const|let|var)\s+(\w+)\s*=/gm, (_, name) => {
+    return `const ${name} = exports.${name} =`;
+  });
+  return js;
+}
 
 function loadTsModule(relPath, customMocks = {}) {
   const abs = path.join(ROOT, relPath);
   const src = fs.readFileSync(abs, 'utf8');
-  const transpiled = ts.transpileModule(src, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      esModuleInterop: true,
-    },
-    fileName: abs,
-  }).outputText;
+  const transpiled = stripTsToCjs(src);
 
   const mod = { exports: {} };
   const dir = path.dirname(abs);
