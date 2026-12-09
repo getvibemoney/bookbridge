@@ -328,6 +328,7 @@ function main() {
     app: CONFIG.app,
     formats: CONFIG.formats,
     languages: CONFIG.languages,
+    catalog: CONFIG.catalog,
     translation: {
       source: CONFIG.translation.source,
       target: CONFIG.translation.target,

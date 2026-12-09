@@ -22,6 +22,7 @@ export interface BookRecord {
   outputs?: Array<{ id: string; format: string; mode?: string }>;
   sizeBytes?: number;
   uploaded?: boolean;
+  hasCover?: boolean;
 }
 
 export interface AppearanceState {
@@ -57,11 +58,12 @@ export interface StorageAdapter {
   readonly mode: "local" | "cloud";
   listBooks(opts?: { trash?: boolean; query?: string }): Promise<BookRecord[]>;
   getBook(id: string): Promise<BookRecord | null>;
-  addFile(file: File): Promise<BookRecord>;
+  addFile(file: File, opts?: { title?: string; author?: string; coverUrl?: string }): Promise<BookRecord>;
   updateDetails(id: string, title: string, author: string): Promise<BookRecord>;
   setTrashed(id: string, trashed: boolean): Promise<BookRecord>;
   deletePermanently(id: string): Promise<void>;
   getOriginalBlob(id: string): Promise<Blob | null>;
+  getCoverBlob?(id: string): Promise<Blob | null>;
   ensureReadable(book: BookRecord): Promise<boolean>;
   savePosition(id: string, page: number): Promise<void>;
   saveProgress(id: string, progress: number): Promise<void>;

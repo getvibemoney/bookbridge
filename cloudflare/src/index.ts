@@ -5,6 +5,7 @@ import { getAuth, resolveAuthUser } from "./modules/auth";
 import { handleAdminRoutes } from "./modules/admin";
 import { CABINET_CSP, cabinetConfig, cabinetPage } from "./modules/cabinet";
 import { handleWorkspaceAssets } from "./modules/workspace";
+import { handleCatalogRoutes } from "./modules/catalog";
 import { handleBooksRoutes } from "./modules/books";
 import { handleReaderRoutes } from "./modules/reader";
 import { handleAnnotationsRoutes } from "./modules/annotations";
@@ -95,6 +96,9 @@ async function handle(request: Request, env: AppEnv, ctx: ExecutionContext | nul
 
   const assetResp = await handleWorkspaceAssets(request, env, url);
   if (assetResp) return assetResp;
+
+  const catalogResp = await handleCatalogRoutes(request, url);
+  if (catalogResp) return catalogResp;
 
   const authCtx = await resolveAuthUser(env, ctx, request);
   if (!authCtx) return fail("Authentication required.", 401);

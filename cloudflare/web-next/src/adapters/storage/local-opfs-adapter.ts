@@ -2,6 +2,7 @@
 // Works 100% free and offline without any server account.
 
 import { APPEARANCE_TOKENS, BOOKBRIDGE_CONFIG } from "../../generated/ssot";
+import { extractCoverBlob } from "../../lib/cover-extractor";
 import { convertToPreparedEpub, extractMetadata, randomHex32, sha256Hex } from "../../lib/format-converter";
 import { STORES, idbDelete, idbGet, idbGetAll, idbPut } from "./local-db";
 import { handleLocalTrainerRequest } from "./local-trainer";
@@ -55,6 +56,10 @@ function origBlobKey(bookId: string): string {
 
 function prepBlobKey(bookId: string): string {
   return `prep-${bookId}.epub`;
+}
+
+function coverBlobKey(bookId: string): string {
+  return `cover-${bookId}`;
 }
 
 function readerDefaults(engine: "pdf" | "epub"): Record<string, unknown> {
@@ -148,7 +153,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
     return (await idbGet<BookRecord>(STORES.BOOKS, id)) ?? null;
   }
 
-  async addFile(file: File): Promise<BookRecord> {
+  async addFile(file: File, opts?: { title?: string; author?: string; coverUrl?: string }): Promise<BookRecord> {
     const name = file.name || "book";
     const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
     if (!LOCAL_FORMATS.has(ext)) {
@@ -158,32 +163,52 @@ export class LocalOpfsAdapter implements StorageAdapter {
     const [buf, meta] = await Promise.all([file.arrayBuffer(), extractMetadata(file, ext)]);
     const sha256 = await sha256Hex(buf);
     const nowSec = Math.floor(Date.now() / 1000);
+    const baseFallback = name.replace(/\.[^.]+$/, "");
+    const resolvedTitle =
+      (meta.title && meta.title !== baseFallback ? meta.title : opts?.title || meta.title) || baseFallback;
+    const resolvedAuthor = meta.author || opts?.author || "";
 
     const existing = (await this.listRawBooks()).find((b) => b.sha256 === sha256);
     if (existing) {
+      let hasCover = Boolean(existing.hasCover) || Boolean(await opfsFiles.getFile(coverBlobKey(existing.id)));
+      if (!hasCover) {
+        const coverBlob = await extractCoverBlob(file, ext, opts?.coverUrl).catch(() => null);
+        if (coverBlob) {
+          await opfsFiles.putFile(coverBlobKey(existing.id), coverBlob);
+          hasCover = true;
+        }
+      }
       const restored: BookRecord = {
         ...existing,
         trashed: false,
-        title: meta.title || existing.title,
-        author: meta.author || existing.author,
+        title: resolvedTitle || existing.title,
+        author: resolvedAuthor || existing.author,
+        hasCover,
         opened: nowSec,
       };
       await idbPut(STORES.BOOKS, restored);
       const hasOrig = await opfsFiles.getFile(origBlobKey(existing.id));
       if (!hasOrig) await opfsFiles.putFile(origBlobKey(existing.id), file);
       if ((ext === "fb2" || ext === "txt" || ext === "docx") && !(await opfsFiles.getFile(prepBlobKey(existing.id)))) {
-        const epubBlob = await convertToPreparedEpub(file, ext, meta);
+        const epubBlob = await convertToPreparedEpub(file, ext, { title: restored.title, author: restored.author });
         if (epubBlob) await opfsFiles.putFile(prepBlobKey(existing.id), epubBlob);
       }
       return restored;
     }
 
     const id = randomHex32();
+    const coverBlob = await extractCoverBlob(file, ext, opts?.coverUrl).catch(() => null);
+    let hasCover = false;
+    if (coverBlob) {
+      await opfsFiles.putFile(coverBlobKey(id), coverBlob);
+      hasCover = true;
+    }
+
     const record: BookRecord = {
       id,
       sha256,
-      title: meta.title || name.replace(/\.[^.]+$/, ""),
-      author: meta.author || "",
+      title: resolvedTitle,
+      author: resolvedAuthor,
       name,
       format: ext,
       pages: meta.pages ?? null,
@@ -198,11 +223,15 @@ export class LocalOpfsAdapter implements StorageAdapter {
       outputs: [],
       sizeBytes: file.size,
       uploaded: true,
+      hasCover,
     };
 
     await opfsFiles.putFile(origBlobKey(id), file);
     if (ext === "fb2" || ext === "txt" || ext === "docx") {
-      const epubBlob = await convertToPreparedEpub(file, ext, meta);
+      const epubBlob = await convertToPreparedEpub(file, ext, {
+        title: resolvedTitle,
+        author: resolvedAuthor,
+      });
       if (epubBlob) {
         await opfsFiles.putFile(prepBlobKey(id), epubBlob);
       }
@@ -236,6 +265,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
       idbDelete(STORES.BOOKS, id),
       opfsFiles.deleteFile(origBlobKey(id)),
       opfsFiles.deleteFile(prepBlobKey(id)),
+      opfsFiles.deleteFile(coverBlobKey(id)),
       idbDelete(STORES.READER_STATE, `source:${id}:epub`).catch(() => {}),
       idbDelete(STORES.READER_STATE, `source:${id}:pdf`).catch(() => {}),
       idbDelete(STORES.READER_INDEXES, `source:${id}`).catch(() => {}),
@@ -244,6 +274,10 @@ export class LocalOpfsAdapter implements StorageAdapter {
 
   async getOriginalBlob(id: string): Promise<Blob | null> {
     return opfsFiles.getFile(origBlobKey(id));
+  }
+
+  async getCoverBlob(id: string): Promise<Blob | null> {
+    return opfsFiles.getFile(coverBlobKey(id));
   }
 
   async getPreparedEpubBlob(id: string): Promise<Blob | null> {
@@ -440,6 +474,19 @@ export class LocalOpfsAdapter implements StorageAdapter {
         if (!book || !blob) return jsonResp({ error: "Файл не найден." }, 404);
         const ct = MIME_BY_FORMAT[book.format] || "application/octet-stream";
         return sliceBlobWithRange(blob, init?.headers, ct, book.name);
+      }
+
+      if (pathname === "/api/library/cover" && (method === "GET" || method === "HEAD")) {
+        const id = url.searchParams.get("id") || "";
+        const cover = id ? await this.getCoverBlob(id) : null;
+        if (!cover) return new Response(null, { status: 204 });
+        return new Response(method === "HEAD" ? null : cover, {
+          status: 200,
+          headers: {
+            "content-type": cover.type || "image/webp",
+            "content-length": String(cover.size),
+          },
+        });
       }
 
       if (pathname === "/api/reader/book" && (method === "GET" || method === "HEAD")) {

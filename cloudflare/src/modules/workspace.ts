@@ -2,7 +2,7 @@ import type { AppEnv } from "../env";
 import { htmlResponse } from "../core/http";
 
 const WORKSPACE_CSP =
-  "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self' data: blob:; frame-src 'self'; worker-src 'self'; connect-src 'self' wss: ws: https://cloudflareinsights.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob: http://127.0.0.1:* http://localhost:*; font-src 'self' data: blob:; frame-src 'self'; worker-src 'self' blob:; connect-src 'self' wss: ws: https: http://127.0.0.1:* http://localhost:*; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 const READER_CSP =
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' https://cloudflareinsights.com; frame-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'none'";

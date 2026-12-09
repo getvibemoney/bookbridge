@@ -3184,5 +3184,158 @@
     ],
     "retry_ms": 15000,
     "settle_ms": 5000
+  },
+  "catalog": {
+    "proxy": {
+      "max_bytes": 52428800,
+      "timeout_ms": 25000,
+      "max_redirects": 3,
+      "rate_limit_per_min": 60
+    },
+    "adapters": [
+      {
+        "id": "standard_ebooks",
+        "label": "Standard Ebooks",
+        "badge": "EPUB3 · CC0",
+        "protocol": "atom",
+        "enabled_by_default": true,
+        "supports_search": true,
+        "languages": [
+          "en"
+        ],
+        "description": "Эталонная англоязычная классика с выверенной типографикой и метаданными.",
+        "site_url": "https://standardebooks.org"
+      },
+      {
+        "id": "gutendex",
+        "label": "Project Gutenberg",
+        "badge": "70 000+ книг",
+        "protocol": "gutendex",
+        "enabled_by_default": true,
+        "supports_search": true,
+        "languages": [
+          "en",
+          "ru",
+          "de",
+          "fr",
+          "es"
+        ],
+        "description": "Крупнейший открытый архив мировой литературы в общественном достоянии.",
+        "site_url": "https://www.gutenberg.org"
+      },
+      {
+        "id": "wikisource",
+        "label": "Викитека",
+        "badge": "RU / EN",
+        "protocol": "wikisource",
+        "enabled_by_default": true,
+        "supports_search": true,
+        "languages": [
+          "ru",
+          "en"
+        ],
+        "description": "Русская и мировая классика с прямым экспортом чистого EPUB.",
+        "site_url": "https://ru.wikisource.org"
+      },
+      {
+        "id": "open_library",
+        "label": "Open Library",
+        "badge": "Internet Archive",
+        "protocol": "openlibrary",
+        "enabled_by_default": true,
+        "supports_search": true,
+        "languages": [
+          "en",
+          "ru",
+          "de",
+          "fr",
+          "es"
+        ],
+        "description": "Открытый каталог изданий и прямых public-domain EPUB/PDF из Internet Archive.",
+        "site_url": "https://openlibrary.org"
+      },
+      {
+        "id": "opds",
+        "label": "Свой OPDS",
+        "badge": "OPDS 1.2 / 2.0",
+        "protocol": "opds",
+        "enabled_by_default": true,
+        "supports_search": true,
+        "languages": [
+          "ru",
+          "en",
+          "de",
+          "fr",
+          "es"
+        ],
+        "description": "Личные серверы Calibre, Calibre-Web, Kavita и Komga по открытому протоколу OPDS.",
+        "site_url": ""
+      }
+    ],
+    "starter_books": [
+      {
+        "id": "starter-ru-pushkin",
+        "title": "Капитанская дочка",
+        "author": "А. С. Пушкин",
+        "lang": "ru",
+        "adapter_id": "wikisource",
+        "format": "epub",
+        "wiki_page": "Капитанская дочка (Пушкин)/1978 (СО)",
+        "summary": "Исторический роман о чести, верности и событиях пугачёвского восстания."
+      },
+      {
+        "id": "starter-ru-dostoevsky",
+        "title": "Преступление и наказание",
+        "author": "Ф. М. Достоевский",
+        "lang": "ru",
+        "adapter_id": "wikisource",
+        "format": "epub",
+        "wiki_page": "Преступление и наказание (Достоевский)",
+        "summary": "Психологический роман о нравственном выборе Родиона Раскольникова."
+      },
+      {
+        "id": "starter-ru-chekhov",
+        "title": "Дама с собачкой",
+        "author": "А. П. Чехов",
+        "lang": "ru",
+        "adapter_id": "wikisource",
+        "format": "epub",
+        "wiki_page": "Дама с собачкой (Чехов)",
+        "summary": "Лирический рассказ о встрече в Ялте и тихой перемене судьбы."
+      },
+      {
+        "id": "starter-en-alice",
+        "title": "Alice's Adventures in Wonderland",
+        "author": "Lewis Carroll",
+        "lang": "en",
+        "adapter_id": "gutendex",
+        "format": "epub",
+        "download_url": "https://www.gutenberg.org/ebooks/11.epub3.images",
+        "cover_url": "https://www.gutenberg.org/cache/epub/11/pg11.cover.medium.jpg",
+        "summary": "A young girl falls down a rabbit hole into a whimsical world of wonder."
+      },
+      {
+        "id": "starter-en-sherlock",
+        "title": "The Adventures of Sherlock Holmes",
+        "author": "Arthur Conan Doyle",
+        "lang": "en",
+        "adapter_id": "gutendex",
+        "format": "epub",
+        "download_url": "https://www.gutenberg.org/ebooks/1661.epub3.images",
+        "cover_url": "https://www.gutenberg.org/cache/epub/1661/pg1661.cover.medium.jpg",
+        "summary": "Twelve classic detective stories featuring Sherlock Holmes and Dr. Watson."
+      },
+      {
+        "id": "starter-en-meditations",
+        "title": "Meditations",
+        "author": "Marcus Aurelius",
+        "lang": "en",
+        "adapter_id": "gutendex",
+        "format": "epub",
+        "download_url": "https://www.gutenberg.org/ebooks/2680.epub3.images",
+        "cover_url": "https://www.gutenberg.org/cache/epub/2680/pg2680.cover.medium.jpg",
+        "summary": "Personal Stoic reflections on clarity, resilience, and self-mastery."
+      }
+    ]
   }
 }

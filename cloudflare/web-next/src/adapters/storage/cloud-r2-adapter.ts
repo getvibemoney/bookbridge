@@ -1,6 +1,7 @@
 // Cloud StorageAdapter backed by Cloudflare Workers (D1 + R2 + Durable Object WebSocket + Workers AI).
 
 import { enqueueOfflineOp } from "../../lib/cloud-sync";
+import { extractCoverBlob } from "../../lib/cover-extractor";
 import { CLOUD_FORMATS, convertToPreparedEpub, extractMetadata, sha256Hex } from "../../lib/format-converter";
 import type { LocalOpfsAdapter } from "./local-opfs-adapter";
 import type {
@@ -89,7 +90,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
     }
   }
 
-  async addFile(file: File): Promise<BookRecord> {
+  async addFile(file: File, opts?: { title?: string; author?: string; coverUrl?: string }): Promise<BookRecord> {
     const name = file.name || "book";
     const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
     if (!CLOUD_FORMATS.has(ext)) {
@@ -98,12 +99,16 @@ export class CloudR2SyncAdapter implements StorageAdapter {
 
     const [buf, meta] = await Promise.all([file.arrayBuffer(), extractMetadata(file, ext)]);
     const sha256 = await sha256Hex(buf);
+    const baseFallback = name.replace(/\.[^.]+$/, "");
+    const resolvedTitle =
+      (meta.title && meta.title !== baseFallback ? meta.title : opts?.title || meta.title) || baseFallback;
+    const resolvedAuthor = meta.author || opts?.author || "";
 
     const created = await this.apiJson<{ id: string }>("/api/books", {
       sha256,
       name,
-      title: meta.title || name.replace(/\.[^.]+$/, ""),
-      author: meta.author || "",
+      title: resolvedTitle,
+      author: resolvedAuthor,
       format: ext,
       ...(meta.characters ? { characters: meta.characters } : {}),
     });
@@ -114,13 +119,24 @@ export class CloudR2SyncAdapter implements StorageAdapter {
     });
 
     if (ext === "fb2" || ext === "txt" || ext === "docx") {
-      const epubBlob = await convertToPreparedEpub(file, ext, meta);
+      const epubBlob = await convertToPreparedEpub(file, ext, {
+        title: resolvedTitle,
+        author: resolvedAuthor,
+      });
       if (epubBlob) {
         await this.apiJson(`/api/books/${encodeURIComponent(created.id)}/prepared-epub`, epubBlob, {
           method: "PUT",
           contentType: "application/epub+zip",
         });
       }
+    }
+
+    const coverBlob = await extractCoverBlob(file, ext, opts?.coverUrl).catch(() => null);
+    if (coverBlob) {
+      await this.apiJson(`/api/books/${encodeURIComponent(created.id)}/cover`, coverBlob, {
+        method: "PUT",
+        contentType: coverBlob.type || "image/png",
+      }).catch(() => {});
     }
 
     await this.refreshQuota().catch(() => {});
@@ -265,6 +281,13 @@ export class CloudR2SyncAdapter implements StorageAdapter {
           method: "PUT",
           contentType: "application/epub+zip",
         });
+      }
+      const cover = await local.getCoverBlob(book.id);
+      if (cover) {
+        await this.apiJson(`/api/books/${encodeURIComponent(created.id)}/cover`, cover, {
+          method: "PUT",
+          contentType: cover.type || "image/png",
+        }).catch(() => {});
       }
       if (book.location) {
         await this.apiJson("/api/library/location", { id: created.id, location: book.location }).catch(() => {});

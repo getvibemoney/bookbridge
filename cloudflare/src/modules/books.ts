@@ -96,6 +96,7 @@ export function toPublicBook(row: BookRow) {
     outputs: [],
     sizeBytes: row.size_bytes ?? 0,
     uploaded: row.uploaded === 1,
+    hasCover: Boolean(row.cover_r2_key),
   };
 }
 
@@ -355,24 +356,37 @@ export async function handleBooksRoutes(
       .bind(userId, bookId)
       .first();
     if (!book) return fail("Book not found.", 404);
-    const len = Number(request.headers.get("content-length") ?? "");
-    if (!Number.isInteger(len) || len <= 0 || len > 2 * 1024 * 1024 || !request.body) {
-      return fail("Cover must be between 1 byte and 2 MiB.", 400);
-    }
     const ct = request.headers.get("content-type") || "image/png";
     if (!["image/png", "image/jpeg", "image/webp"].includes(ct.split(";")[0].trim())) {
       return fail("Cover must be PNG, JPEG or WebP.", 400);
     }
+    if (!request.body) {
+      return fail("Cover must be between 1 byte and 2 MiB.", 400);
+    }
+    const lenHeader = request.headers.get("content-length");
     const key = `${userId}/cover-${bookId}`;
-    const fixed = new FixedLengthStream(len);
-    await Promise.all([
-      request.body.pipeTo(fixed.writable),
-      env.BOOKS.put(key, fixed.readable, { httpMetadata: { contentType: ct } }),
-    ]);
+    if (lenHeader !== null) {
+      const len = Number(lenHeader);
+      if (!Number.isInteger(len) || len <= 0 || len > 2 * 1024 * 1024) {
+        return fail("Cover must be between 1 byte and 2 MiB.", 400);
+      }
+      const fixed = new FixedLengthStream(len);
+      await Promise.all([
+        request.body.pipeTo(fixed.writable),
+        env.BOOKS.put(key, fixed.readable, { httpMetadata: { contentType: ct } }),
+      ]);
+    } else {
+      const buf = await request.arrayBuffer();
+      if (buf.byteLength <= 0 || buf.byteLength > 2 * 1024 * 1024) {
+        return fail("Cover must be between 1 byte and 2 MiB.", 400);
+      }
+      await env.BOOKS.put(key, buf, { httpMetadata: { contentType: ct } });
+    }
     await db
       .prepare("UPDATE books SET cover_r2_key = ?, updated_at = ? WHERE user_id = ? AND id = ?")
       .bind(key, ts, userId, bookId)
       .run();
+    await recordSyncEvent(env, ctx, userId, "book", bookId, bookId, ts);
     return json({ ok: true, key });
   }
 
@@ -391,6 +405,7 @@ export async function handleBooksRoutes(
       headers: {
         "content-type": obj.httpMetadata?.contentType || "image/png",
         "cache-control": "private, max-age=3600",
+        "vary": "Cookie, Authorization",
         "x-content-type-options": "nosniff",
       },
     });

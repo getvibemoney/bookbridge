@@ -1,0 +1,60 @@
+export type CatalogProtocol = "atom" | "gutendex" | "wikisource" | "openlibrary" | "opds";
+
+export interface CatalogBookEntry {
+  id: string;
+  adapterId: string;
+  title: string;
+  author: string;
+  lang?: string;
+  format: string;
+  summary?: string;
+  coverUrl?: string;
+  downloadUrl?: string;
+  detailUrl?: string;
+  sourceLabel?: string;
+  license?: string;
+  opdsFeedId?: string;
+  opdsAuth?: string;
+  iaId?: string;
+  wikiPage?: string;
+}
+
+export interface CatalogSearchOptions {
+  lang?: string;
+  feedId?: string;
+  signal?: AbortSignal;
+}
+
+export interface CatalogResolvedBook {
+  title: string;
+  author: string;
+  format: string;
+  downloadUrl: string;
+  coverUrl?: string;
+  opdsAuth?: string;
+  filename?: string;
+}
+
+export interface CatalogAdapter {
+  readonly id: string;
+  readonly label: string;
+  readonly badge: string;
+  readonly description: string;
+  readonly protocol: CatalogProtocol;
+  readonly enabledByDefault: boolean;
+  readonly supportsSearch: boolean;
+  readonly languages: readonly string[];
+  browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]>;
+  search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]>;
+  resolveBook(entry: CatalogBookEntry, signal?: AbortSignal): Promise<CatalogResolvedBook>;
+  buildFile?(entry: CatalogBookEntry, signal?: AbortSignal): Promise<File>;
+}
+
+export interface CustomOpdsFeed {
+  id: string;
+  label: string;
+  url: string;
+  username?: string;
+  password?: string;
+  addedAt: number;
+}

@@ -21,11 +21,13 @@ declare global {
 
 interface JSZipEntry {
   async(type: "string"): Promise<string>;
+  async(type: "uint8array"): Promise<Uint8Array>;
 }
 
 interface JSZipInstance {
   file(name: string): JSZipEntry | null;
   file(name: string, data: string, opts?: { compression?: string }): void;
+  files?: Record<string, unknown>;
   generateAsync(opts: { type: "blob"; mimeType: string }): Promise<Blob>;
 }
 
@@ -136,7 +138,7 @@ export async function extractMetadata(file: File | Blob & { name?: string }, for
   return { title: fallbackTitle, author: "" };
 }
 
-async function buildEpubBlob({
+export async function buildEpubBlob({
   title,
   author,
   chapters,

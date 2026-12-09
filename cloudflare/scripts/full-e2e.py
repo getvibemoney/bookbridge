@@ -380,13 +380,48 @@ def main():
         st, delta = user_a.call("GET", "/api/sync/delta?afterSeq=0")
         check("sync delta cursor & entities", st == 200 and delta.get("cursor", 0) > 0 and len(delta.get("changes", {}).get("books", [])) >= 3, f"{st} {delta.get('cursor')}")
 
-        # 11. Permanent book delete & R2 cleanup
+        # 11. Cover upload & retrieval + User B isolation + SSRF proxy negative checks
+        tiny_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\rIDATx\x9cc`\x00\x02\x00\x00\x05\x00\x01"
+            b"\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        st, cov_put = user_a.call(
+            "PUT",
+            f"/api/books/{epub_book['id']}/cover",
+            raw=tiny_png,
+            headers={"content-type": "image/png"},
+        )
+        check("upload book cover R2", st == 200 and cov_put.get("ok") is True, f"{st} {cov_put}")
+        st, cov_get = user_a.call("GET", f"/api/library/cover?id={epub_book['id']}")
+        check("get own book cover 200", st == 200 and cov_get == tiny_png, f"{st}")
+        st, cov_iso = user_b.call("GET", f"/api/library/cover?id={epub_book['id']}")
+        check("user B cannot read user A cover", st == 204 and not cov_iso, f"{st}")
+
+        ssrf_client = Client(args.base)
+        for bad_url in [
+            "http://example.com/feed.xml",
+            "https://127.0.0.1/admin",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/opds",
+            "https://172.16.0.1/opds",
+            "https://192.168.1.1/opds",
+            "https://[::1]/opds",
+            "https://[fc00::1]/opds",
+            "https://service.internal/secret",
+            "https://localhost/opds",
+            "https://2130706433/opds",
+        ]:
+            st_bad, _ = ssrf_client.call("GET", f"/api/catalog/proxy?url={urllib.request.quote(bad_url, safe='')}")
+            check(f"SSRF blocked {bad_url}", st_bad in (400, 403), f"{st_bad}")
+
+        # 12. Permanent book delete & R2 cleanup
         st, _ = user_a.call("DELETE", f"/api/books/{txt_book['id']}")
         check("permanent delete book", st == 200, f"{st}")
         st, _ = user_a.call("GET", f"/api/source?id={txt_book['id']}")
         check("deleted book source gone 404", st == 404, f"{st}")
 
-        # 12. Admin RBAC flow when --local-d1-admin is passed
+        # 13. Admin RBAC flow when --local-d1-admin is passed
         if args.local_d1_admin:
             import subprocess
             email_a = f"full-a-{stamp}@example.com"

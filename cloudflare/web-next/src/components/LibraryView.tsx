@@ -1,5 +1,7 @@
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { getStarterCatalogBooks } from "../adapters/catalog/registry";
+import type { CatalogBookEntry } from "../adapters/catalog/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import {
   activeSheetSignal,
@@ -24,12 +26,15 @@ import {
   type FilterChip,
 } from "../state/store";
 import { BookCover } from "./BookCover";
+import { CatalogBookSheet } from "./CatalogView";
 import { IconMore, IconPlus, IconSearch, IconUser } from "./Icons";
 import { LibrarySheets } from "./LibrarySheets";
 
 export function LibraryView(): JSX.Element {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [starterBook, setStarterBook] = useState<CatalogBookEntry | null>(null);
+  const starterClassics = getStarterCatalogBooks();
 
   const books = filteredBooksSignal.value;
   const continueList = continueReadingSignal.value;
@@ -345,37 +350,90 @@ export function LibraryView(): JSX.Element {
               Загружаю библиотеку…
             </div>
           ) : books.length === 0 ? (
-            <div
-              class="rounded-[var(--radius-lg)] border p-8 text-center space-y-3"
-              style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
-            >
-              <div class="text-base font-bold">
-                {trashMode
-                  ? "Корзина пуста"
-                  : searchQuerySignal.value.trim()
-                    ? "Ничего не нашлось"
-                    : "Полка пока пуста"}
-              </div>
-              <p class="text-sm max-w-md mx-auto m-0" style={{ color: "var(--color-muted)" }}>
-                {trashMode
-                  ? "Удалённые книги появятся здесь; их можно восстановить в любой момент."
-                  : "Добавьте EPUB, PDF, FB2, TXT или DOCX — книги сразу откроются и сохранятся офлайн на вашем устройстве."}
-              </p>
-              {!trashMode && (
-                <div class="pt-1 flex flex-wrap justify-center gap-2">
-                  <button type="button" class="bb-pill-btn bb-pill-btn-primary" onClick={triggerFilePicker}>
-                    + Добавить книгу
-                  </button>
-                  <button
-                    type="button"
-                    class="bb-pill-btn"
-                    onClick={() => {
-                      activeTabSignal.value = "catalog";
-                    }}
-                  >
-                    Открыть каталог
-                  </button>
+            <div class="space-y-5">
+              <div
+                class="rounded-[var(--radius-lg)] border p-8 text-center space-y-3"
+                style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
+              >
+                <div class="text-base font-bold">
+                  {trashMode
+                    ? "Корзина пуста"
+                    : searchQuerySignal.value.trim()
+                      ? "Ничего не нашлось"
+                      : "Полка пока пуста"}
                 </div>
+                <p class="text-sm max-w-md mx-auto m-0" style={{ color: "var(--color-muted)" }}>
+                  {trashMode
+                    ? "Удалённые книги появятся здесь; их можно восстановить в любой момент."
+                    : "Добавьте EPUB, PDF, FB2, TXT или DOCX — книги сразу откроются и сохранятся офлайн на вашем устройстве."}
+                </p>
+                {!trashMode && (
+                  <div class="pt-1 flex flex-wrap justify-center gap-2">
+                    <button type="button" class="bb-pill-btn bb-pill-btn-primary" onClick={triggerFilePicker}>
+                      + Добавить книгу
+                    </button>
+                    <button
+                      type="button"
+                      class="bb-pill-btn"
+                      onClick={() => {
+                        activeTabSignal.value = "catalog";
+                      }}
+                    >
+                      Открыть каталог
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {!trashMode && !searchQuerySignal.value.trim() && (
+                <section id="starterShelf" class="space-y-2.5">
+                  <div class="flex items-center justify-between">
+                    <h3 class="m-0 text-sm font-bold tracking-tight">Стартовая классика · начать в 2 клика</h3>
+                    <button
+                      type="button"
+                      class="bb-link-btn"
+                      onClick={() => {
+                        activeTabSignal.value = "catalog";
+                      }}
+                    >
+                      Все источники →
+                    </button>
+                  </div>
+                  <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-x-3.5 gap-y-4">
+                    {starterClassics.map((entry) => (
+                      <article key={entry.id} class="bb-book-card min-w-0">
+                        <button
+                          type="button"
+                          class="bb-cover-btn"
+                          data-starter-book={entry.id}
+                          onClick={() => setStarterBook(entry)}
+                        >
+                          <BookCover
+                            book={{
+                              id: entry.id,
+                              sha256: entry.id,
+                              title: entry.title,
+                              author: entry.author,
+                              name: entry.title,
+                              format: entry.format,
+                              progress: 0,
+                              hasCover: false,
+                            }}
+                            imageUrl={entry.coverUrl}
+                          />
+                          <div class="mt-1.5 min-w-0">
+                            <div class="text-xs font-semibold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
+                              {entry.title}
+                            </div>
+                            <div class="text-[11px] truncate mt-0.5" style={{ color: "var(--color-muted)" }}>
+                              {entry.author}
+                            </div>
+                          </div>
+                        </button>
+                      </article>
+                    ))}
+                  </div>
+                </section>
               )}
             </div>
           ) : viewMode === "tiles" ? (
@@ -492,6 +550,7 @@ export function LibraryView(): JSX.Element {
       )}
 
       <LibrarySheets onPickFile={triggerFilePicker} />
+      <CatalogBookSheet entry={starterBook} onClose={() => setStarterBook(null)} />
     </div>
   );
 }

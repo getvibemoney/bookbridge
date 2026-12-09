@@ -1,4 +1,7 @@
 import { computed, signal } from "@preact/signals";
+import { downloadCatalogBook } from "../adapters/catalog/proxy-fetch";
+import { getCatalogAdapter } from "../adapters/catalog/registry";
+import type { CatalogBookEntry, CatalogResolvedBook } from "../adapters/catalog/types";
 import { CloudR2SyncAdapter } from "../adapters/storage/cloud-r2-adapter";
 import { LocalOpfsAdapter } from "../adapters/storage/local-opfs-adapter";
 import type { AiConfigState, AppearanceState, BookRecord, StorageAdapter, StorageUsage } from "../adapters/storage/types";
@@ -35,6 +38,7 @@ export const readingBookSignal = signal<BookRecord | null>(null);
 export const booksSignal = signal<BookRecord[]>([]);
 export const loadingBooksSignal = signal<boolean>(true);
 export const uploadingSignal = signal<string>("");
+export const importingCatalogIdSignal = signal<string>("");
 export const searchQuerySignal = signal<string>("");
 export const filterChipSignal = signal<FilterChip>("all");
 export const showTrashSignal = signal<boolean>(false);
@@ -179,6 +183,53 @@ export async function uploadFilesToLibrary(files: File[]) {
     showToast(`Добавлена книга «${files[0].name.replace(/\.[^.]+$/, "")}»`);
   } else if (added > 1) {
     showToast(`Добавлено книг: ${added}`);
+  }
+}
+
+export async function importCatalogBook(
+  entry: CatalogBookEntry,
+  openImmediately = false,
+): Promise<BookRecord | null> {
+  if (importingCatalogIdSignal.value) return null;
+  importingCatalogIdSignal.value = entry.id;
+  uploadingSignal.value = `Загружаю «${entry.title}»…`;
+  try {
+    const adapter = getCatalogAdapter(entry.adapterId);
+    let file: File;
+    let bookMeta = { title: entry.title, author: entry.author, coverUrl: entry.coverUrl };
+    if (adapter?.buildFile) {
+      file = await adapter.buildFile(entry);
+    } else {
+      const resolved: CatalogResolvedBook = adapter
+        ? await adapter.resolveBook(entry)
+        : {
+            title: entry.title,
+            author: entry.author,
+            format: entry.format || "epub",
+            downloadUrl: entry.downloadUrl || "",
+            coverUrl: entry.coverUrl,
+            opdsAuth: entry.opdsAuth,
+          };
+      if (!resolved.downloadUrl) {
+        throw new Error("У книги отсутствует ссылка для скачивания.");
+      }
+      file = await downloadCatalogBook(resolved);
+      bookMeta = { title: resolved.title, author: resolved.author, coverUrl: resolved.coverUrl };
+    }
+    const book = await adapterSignal.value.addFile(file, bookMeta);
+    await refreshBooks();
+    showToast(`Добавлена книга «${book.title}»`);
+    if (openImmediately) {
+      activeTabSignal.value = "library";
+      await openBookInReader(book);
+    }
+    return book;
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : String(err));
+    return null;
+  } finally {
+    importingCatalogIdSignal.value = "";
+    uploadingSignal.value = "";
   }
 }
 
