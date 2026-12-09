@@ -166,6 +166,8 @@ try {
 
   const EP = cfg.epub && typeof cfg.epub === 'object' ? cfg.epub : null;
   if (!EP) throw Error(window.BookBridge.message('error_bad_server_response'));
+  const G = cfg.gestures;
+  const N = cfg.navigation;
 
   let curMode = result.mode;
   let curSpread = result.spread;
@@ -224,7 +226,13 @@ try {
 
   const useNative = kind === 'source' && NATIVE_FORMATS.has(format);
   const fetchUrl = useNative ? `/api/source?id=${id}&inline=1` : `/api/reader/book?id=${id}&kind=${kind}`;
-  const br = await fetch(fetchUrl, { credentials: 'same-origin' });
+  const [br, lr, session] = await Promise.all([
+    fetch(fetchUrl, { credentials: 'same-origin' }),
+    kind === 'source'
+      ? fetch(`/api/library/book?id=${bookId}`, { credentials: 'same-origin' })
+      : Promise.resolve(null),
+    sessionPromise,
+  ]);
   if (!br.ok) throw Error('HTTP ' + br.status);
   const blob = await br.blob();
   const fileName = useNative ? `book.${format}` : 'book.epub';
@@ -262,8 +270,7 @@ try {
 
   let savedCfi = null;
   let saveBlocked = false;
-  if (kind === 'source') {
-    const lr = await fetch(`/api/library/book?id=${bookId}`, { credentials: 'same-origin' });
+  if (lr) {
     if (lr.ok) {
       const d = await lr.json();
       if (d?.location?.type === 'epub_cfi' && typeof d.location.value === 'string' && d.location.value) {
@@ -276,8 +283,6 @@ try {
       throw Error('HTTP ' + lr.status);
     }
   }
-
-  const session = await sessionPromise;
   let font = session.settings.font_size ?? EP.font_default;
   const clampFont = (v) => Math.min(EP.font_max, Math.max(EP.font_min, v));
 
@@ -345,7 +350,11 @@ try {
 
     const measureEm = Number(document.documentElement.dataset.readerMeasure) || 32;
     const maxInline = Math.max(360, Math.round(measureEm * font * (paper?.scale || 1)));
-    const compact = innerWidth <= 768;
+    const compact = innerWidth < cfg.spread_min_width;
+    view.renderer.setAttribute('no-touch-drag', '');
+    view.renderer.setAttribute('animated', '');
+    view.renderer.setAttribute('animation-ms', String(G.page_turn_animation_ms));
+    view.renderer.setAttribute('lock-ms', String(G.page_turn_lock_ms));
     view.renderer.setAttribute('flow', curMode === 'vertical' ? 'scrolled' : 'paginated');
     view.renderer.setAttribute('max-column-count', twoCols && curMode !== 'vertical' ? '2' : '1');
     view.renderer.setAttribute('max-inline-size', `${maxInline}px`);
@@ -401,27 +410,40 @@ try {
     });
   }
 
-  const touchAction = () => ((paper?.zoom || 1) > 1 ? 'pan-x pan-y' : 'pan-y');
+  const touchAction = () => (!fixedLayout ? 'pan-y' : (paper?.zoom || 1) > 1 ? 'pan-x pan-y' : 'pan-y');
   const syncTouch = () => {
-    vc.dataset.zoomed = String((paper?.zoom || 1) > 1);
+    vc.dataset.zoomed = String(fixedLayout && (paper?.zoom || 1) > 1);
     for (const { doc } of view.renderer?.getContents?.() || []) {
       if (doc?.documentElement) doc.documentElement.style.touchAction = touchAction();
     }
   };
 
+  // Reflowable text scales typography cleanly instead of distorting pages via CSS scale().
+  const reflowZoom = !fixedLayout;
   const zoom = createReaderZoom({
     reader: cfg,
-    min: cfg.zoom.min,
-    max: cfg.zoom.max,
-    current: () => paper?.zoom || 1,
-    canWheel: () => curMode === 'pages',
+    min: reflowZoom ? EP.font_min : cfg.zoom.min,
+    max: reflowZoom ? EP.font_max : cfg.zoom.max,
+    current: () => (reflowZoom ? font : paper?.zoom || 1),
+    canWheel: () => (reflowZoom ? false : curMode === 'pages'),
+    formatHud: reflowZoom ? (v) => `${Math.round(v)} ${L.pixels}` : undefined,
     apply: (value, x, y) => {
+      if (reflowZoom) {
+        setFont(Math.round(value));
+        return;
+      }
       if (!paper?.sheet) return;
       paper.zoomTo(value, x, y);
       syncTouch();
     },
-    settle: () => session.set('zoom', Math.round(paper.zoom * 100) / 100),
+    settle: () => {
+      if (!reflowZoom && paper) session.set('zoom', Math.round(paper.zoom * 100) / 100);
+    },
     reset: () => {
+      if (reflowZoom) {
+        resetView();
+        return;
+      }
       const box = vc.getBoundingClientRect();
       paper.zoomTo(1, box.left, box.top);
       session.set('zoom', null);
@@ -519,10 +541,10 @@ try {
   };
 
   const bindInput = createReaderInput({
-    gestures: cfg.gestures,
+    gestures: G,
     canTurn: () => Boolean(view.renderer),
-    canSwipe: () => curMode !== 'vertical' && Boolean(view.renderer) && !zoom.busy && (paper?.zoom || 1) <= 1,
-    canWheel: () => curMode === 'horizontal' && Boolean(view.renderer) && (paper?.zoom || 1) <= 1,
+    canSwipe: () => curMode !== 'vertical' && Boolean(view.renderer) && !zoom.busy && (!fixedLayout || (paper?.zoom || 1) <= N.pdf_swipe_scale_tolerance),
+    canWheel: () => curMode !== 'vertical' && Boolean(view.renderer) && (!fixedLayout || (paper?.zoom || 1) <= N.pdf_swipe_scale_tolerance),
     hasSelection: () => Boolean(selText),
     step,
     zoomIn: () => setFont(clampFont(font + EP.font_step)),
@@ -539,7 +561,7 @@ try {
     return {
       text: String(selection || ''),
       range,
-      root: doc.body,
+      root: doc.body || doc.documentElement,
       scope: `epub:${index}`,
       frame,
     };
@@ -551,7 +573,8 @@ try {
 
   view.addEventListener('load', (e) => {
     const { doc, index } = e.detail || {};
-    if (!doc?.body) return;
+    const docRoot = doc?.body || doc?.documentElement;
+    if (!docRoot) return;
     sanitizeChapterDoc(doc);
     const frame = doc.defaultView?.frameElement || null;
     frame?.removeAttribute?.('title');
@@ -575,41 +598,29 @@ try {
     const unbindZoom = zoom.bind(doc, frame);
     if (doc.documentElement) doc.documentElement.style.touchAction = touchAction();
 
-    const onSelect = () => {
+    let selEmitTimer = 0;
+    const emitSelectionNow = () => {
       const d = selectionDetail(doc, index, frame);
       selText = d.text;
       window.dispatchEvent(new CustomEvent(window.BookBridge.events.selectionLocal, { detail: d }));
     };
-
-    let tapStart = null;
-    const onPointerDown = (ev) => {
-      if (ev.button !== 0 && ev.pointerType === 'mouse') {
-        tapStart = null;
+    const onSelect = () => {
+      const t = String(win?.getSelection?.() || '');
+      selText = t;
+      clearTimeout(selEmitTimer);
+      if (!t.trim()) {
+        emitSelectionNow();
         return;
       }
-      tapStart = {
-        x: ev.clientX,
-        y: ev.clientY,
-        time: Date.now(),
-        id: ev.pointerId,
-        hadSel: Boolean(String(win?.getSelection?.() || '').trim()),
-      };
+      selEmitTimer = setTimeout(emitSelectionNow, G.selection_debounce_ms);
     };
 
-    const onPointerUp = (ev) => {
-      const start = tapStart;
-      tapStart = null;
-      if (!start || start.id !== ev.pointerId || start.hadSel) return;
-      if (Date.now() - start.time > cfg.gestures.max_tap_ms) return;
-      if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > cfg.gestures.max_move_px) return;
-      if (ev.target?.closest?.('a,button,input,select,textarea,[contenteditable]')) return;
-      if (String(win?.getSelection?.() || '').trim()) return;
-
-      const hit = wordAtPoint(doc, ev.clientX, ev.clientY);
-      if (!hit) return;
-      ev.stopPropagation();
+    const emitWordLookup = (clientX, clientY) => {
+      if (!doc.body) return false;
+      const hit = wordAtPoint(doc, clientX, clientY);
+      if (!hit) return false;
       const anchor = anchorRange(doc.body, hit.range, `epub:${index}`);
-      const context = extractContextSentence(hit.range, doc.body, 400);
+      const context = extractContextSentence(hit.range, doc.body, G.context_chars);
       if (window.parent !== window) {
         window.parent.postMessage(
           {
@@ -626,22 +637,80 @@ try {
           location.origin,
         );
       }
+      return true;
+    };
+
+    let tapStart = null;
+    let longPressTimer = 0;
+    const clearLongPress = () => {
+      clearTimeout(longPressTimer);
+      longPressTimer = 0;
+    };
+
+    const onPointerDown = (ev) => {
+      clearLongPress();
+      if (ev.button !== 0 && ev.pointerType === 'mouse') {
+        tapStart = null;
+        return;
+      }
+      if (ev.target?.closest?.('a,button,input,select,textarea,[contenteditable]')) {
+        tapStart = null;
+        return;
+      }
+      tapStart = {
+        x: ev.clientX,
+        y: ev.clientY,
+        id: ev.pointerId,
+        hadSel: Boolean(String(win?.getSelection?.() || '').trim()),
+      };
+      if (ev.pointerType !== 'mouse' && !tapStart.hadSel) {
+        longPressTimer = setTimeout(() => {
+          if (!tapStart || tapStart.id !== ev.pointerId) return;
+          if (String(win?.getSelection?.() || '').trim()) return;
+          emitWordLookup(ev.clientX, ev.clientY);
+        }, G.long_press_ms);
+      }
+    };
+
+    const onPointerMove = (ev) => {
+      if (!tapStart || tapStart.id !== ev.pointerId) return;
+      if (Math.hypot(ev.clientX - tapStart.x, ev.clientY - tapStart.y) > G.max_move_px) {
+        clearLongPress();
+      }
+    };
+
+    const onPointerUp = () => {
+      clearLongPress();
+      tapStart = null;
+    };
+
+    const onDblClick = (ev) => {
+      if (ev.target?.closest?.('a,button,input,select,textarea,[contenteditable]')) return;
+      emitWordLookup(ev.clientX, ev.clientY);
     };
 
     doc.addEventListener('selectionchange', onSelect);
     win?.addEventListener('mouseup', onSelect);
     win?.addEventListener('touchend', onSelect);
     doc.addEventListener('pointerdown', onPointerDown, true);
+    doc.addEventListener('pointermove', onPointerMove, true);
+    doc.addEventListener('pointercancel', clearLongPress, true);
     doc.addEventListener('pointerup', onPointerUp, true);
+    doc.addEventListener('dblclick', onDblClick);
 
     const disposeDoc = () => {
+      clearLongPress();
+      clearTimeout(selEmitTimer);
       unbindInput();
       unbindZoom();
       doc.removeEventListener('selectionchange', onSelect);
       win?.removeEventListener('mouseup', onSelect);
       win?.removeEventListener('touchend', onSelect);
-      doc.removeEventListener('pointerdown', onPointerDown);
-      doc.removeEventListener('pointerup', onPointerUp);
+      doc.removeEventListener('pointerdown', onPointerDown, true);
+      doc.removeEventListener('pointermove', onPointerMove, true);
+      doc.removeEventListener('pointercancel', clearLongPress, true);
+      doc.removeEventListener('pointerup', onPointerUp, true);
+      doc.removeEventListener('dblclick', onDblClick);
     };
     loadedDocs.set(doc, disposeDoc);
 
@@ -797,7 +866,14 @@ try {
     if (e.key === 'Enter') find();
   };
 
+  let lastInnerW = innerWidth;
+  let lastInnerH = innerHeight;
   addEventListener('resize', () => {
+    const wChanged = innerWidth !== lastInnerW;
+    const hDelta = Math.abs(innerHeight - lastInnerH);
+    lastInnerW = innerWidth;
+    lastInnerH = innerHeight;
+    if (!wChanged && hDelta > 0 && hDelta < G.resize_jitter_px) return;
     const w = innerWidth >= cfg.spread_min_width;
     if (w !== wide) wide = w;
     applyLayoutAttributes();

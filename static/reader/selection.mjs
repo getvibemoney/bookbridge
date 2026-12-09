@@ -91,7 +91,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
       const node=snap.range.startContainer,block=(node.nodeType===1?node:node.parentElement)?.closest('p,li,blockquote,dd,dt,td,th,h1,h2,h3,h4,h5,h6,div')||snap.root;
       const before=snap.range.cloneRange();before.selectNodeContents(block);before.setEnd(snap.range.startContainer,snap.range.startOffset);
       const raw=(block.textContent||'').replace(/\s+/g,' ').trim();
-      return raw.slice(0,400);
+      return raw.slice(0,reader.gestures?.context_chars||400);
     }catch{return '';}
   }
   translate.onclick=()=>{

@@ -1,8 +1,11 @@
 // Wheel and pinch for both engines; each engine decides what a new scale means.
-export function createReaderZoom({reader,min,max,current,apply,settle,reset,canWheel=()=>true}){
-  const Z=reader.zoom,hud=document.getElementById('zoomHud'),pointers=new Map();let pinch=null,pinched=false,hideTimer,settleTimer;
-  const show=()=>{hud.textContent=Math.round(current()*100)+'%';hud.hidden=false;clearTimeout(hideTimer);hideTimer=setTimeout(()=>{hud.hidden=true;},Z.hud_ms);};
+export function createReaderZoom({reader,min,max,current,apply,settle,reset,canWheel=()=>true,formatHud=v=>Math.round(v*100)+'%'}){
+  const Z=reader.zoom,staleMs=reader.gestures?.pinch_stale_ms,hud=document.getElementById('zoomHud'),pointers=new Map();let pinch=null,pinched=false,hideTimer,settleTimer,lastTouchAt=0;
+  const show=()=>{hud.textContent=formatHud(current());hud.hidden=false;clearTimeout(hideTimer);hideTimer=setTimeout(()=>{hud.hidden=true;},Z.hud_ms);};
   const change=(value,x,y)=>{apply(Math.min(max,Math.max(min,value)),x,y);show();clearTimeout(settleTimer);settleTimer=setTimeout(settle,Z.settle_ms);};
+  const clearPointers=()=>{pointers.clear();pinch=null;pinched=false;};
+  window.addEventListener('blur',clearPointers);
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)clearPointers();});
   hud.title=reader.labels.zoom_reset;hud.setAttribute('aria-label',reader.labels.zoom_reset);hud.onclick=()=>{reset();show();};
   const place=(e,frame)=>{const r=frame?.getBoundingClientRect(),k=frame?.offsetWidth?r.width/frame.offsetWidth:1;return {x:(r?.left||0)+e.clientX*k,y:(r?.top||0)+e.clientY*k};};
   const gap=()=>{const [a,b]=pointers.values();return Math.hypot(a.x-b.x,a.y-b.y);};
@@ -16,12 +19,16 @@ export function createReaderZoom({reader,min,max,current,apply,settle,reset,canW
         },
         pointerdown(e){
           if(e.pointerType==='mouse')return;
+          const now=Date.now();
+          if(pointers.size&&staleMs&&now-lastTouchAt>staleMs){pointers.clear();pinch=null;}
+          lastTouchAt=now;
           if(!pointers.size)pinched=false;
           pointers.set(e.pointerId,place(e,frame));
-          if(pointers.size===2){pinch={gap:gap(),value:current()};pinched=true;}
+          if(pointers.size===2){pinch={gap:Math.max(1,gap()),value:current()};pinched=true;}
         },
         pointermove(e){
           if(!pointers.has(e.pointerId))return;
+          lastTouchAt=Date.now();
           pointers.set(e.pointerId,place(e,frame));
           if(!pinch||pointers.size!==2)return;
           e.preventDefault();const [a,b]=pointers.values();change(pinch.value*gap()/pinch.gap,(a.x+b.x)/2,(a.y+b.y)/2);

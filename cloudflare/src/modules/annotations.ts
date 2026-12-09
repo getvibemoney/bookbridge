@@ -12,6 +12,7 @@ import {
   str,
 } from "../core/http";
 import { recordSyncEvent } from "../core/sync-log";
+import { exportAnnotationsMarkdown, exportAnnotationsW3C } from "../../web-next/src/lib/export-protocols";
 
 interface AnnRow {
   id: string;
@@ -247,15 +248,38 @@ export async function handleAnnotationsRoutes(
 
   if (path === "/api/reader/annotations/export" && method === "GET") {
     const bookId = url.searchParams.get("id");
+    const fmt = (url.searchParams.get("format") || "json").toLowerCase();
     const result = await listNativeAnnotations(db, userId, bookId || null);
     const bookIds = [...new Set(result.marks.map((m) => m.book_id))].sort();
-    const books = [];
+    const books: Array<{ file_id: string; title: string; author?: string; sha256: string; format: string }> = [];
     for (const id of bookIds) {
       const b = await db
-        .prepare("SELECT id AS file_id, title, sha256, format FROM books WHERE user_id = ? AND id = ?")
+        .prepare("SELECT id AS file_id, title, author, sha256, format FROM books WHERE user_id = ? AND id = ?")
         .bind(userId, id)
-        .first();
+        .first<{ file_id: string; title: string; author: string; sha256: string; format: string }>();
       if (b) books.push(b);
+    }
+    if (fmt === "w3c" || fmt === "jsonld") {
+      const payload = exportAnnotationsW3C(result.marks, books);
+      return new Response(payload, {
+        headers: {
+          "content-type": "application/ld+json; charset=utf-8",
+          "content-disposition": 'attachment; filename="bookbridge-annotations.jsonld"',
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+        },
+      });
+    }
+    if (fmt === "markdown" || fmt === "md") {
+      const payload = exportAnnotationsMarkdown(result.marks, books);
+      return new Response(payload, {
+        headers: {
+          "content-type": "text/markdown; charset=utf-8",
+          "content-disposition": 'attachment; filename="bookbridge-annotations.md"',
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+        },
+      });
     }
     const selAddon = BOOKBRIDGE_CONFIG.ui.reader.addons.find((a) => a.id === "selection") as unknown as {
       annotations: { export_filename: string };

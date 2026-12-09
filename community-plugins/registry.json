@@ -1,0 +1,18 @@
+{
+  "name": "BookBridge Community Plugins Reference Registry",
+  "apiVersion": 1,
+  "plugins": [
+    {
+      "id": "community-webseeds-p2p",
+      "name": "BEP 19 HTTPS WebSeeds Reader Importer",
+      "description": "Клиентский импорт открытых архивов (Internet Archive / Academic Torrents / CC) по BEP 19 HTTPS WebSeeds с сохранением в локальный OPFS без трафика через сервер BookBridge.",
+      "manifestUrl": "/community-plugins/community-webseeds-p2p/manifest.json"
+    },
+    {
+      "id": "community-rpc-bridge",
+      "name": "Personal NAS / VPN RPC Bridge",
+      "description": "Мост к собственному клиенту пользователя (qBittorrent / Transmission / Aria2 / Tribler) за его VPN или Tor для импорта книг в библиотеку.",
+      "manifestUrl": "/community-plugins/community-rpc-bridge/manifest.json"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import type { AppEnv } from "./env";
+import { createCloudflareAdapters } from "./adapters/platform";
 import { csrfGuard, fail, json } from "./core/http";
 import { verifyTurnstile } from "./core/turnstile";
 import { getAuth, resolveAuthUser } from "./modules/auth";
@@ -30,10 +31,12 @@ async function handle(request: Request, env: AppEnv, ctx: ExecutionContext | nul
 
   if (path === "/api/health" && method === "GET") {
     try {
-      await env.DB.prepare("SELECT 1").first();
+      const platform = createCloudflareAdapters(env);
+      await platform.db.prepare("SELECT 1").first();
       return json({
         ok: true,
         service: "bookbridge-cloudflare",
+        runtime: platform.runtime,
         db: true,
         r2: Boolean(env.BOOKS),
         ai: Boolean(env.AI),

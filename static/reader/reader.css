@@ -1,8 +1,10 @@
 /* Engine layout only; buttons, fields, dialogs and sheets use shared components.css. */
+:root { --z-reader-chrome: 25; }
 html, body { height: 100%; background: var(--reader-desk, var(--color-background)); -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
 /* One bar: back and title, book controls, application actions. */
-.reader-bar { position: relative; z-index: 10; display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; column-gap: var(--space-2); padding: var(--space-1) max(var(--space-2), env(safe-area-inset-right)) var(--space-1) max(var(--space-2), env(safe-area-inset-left)); padding-top: max(var(--space-1), env(safe-area-inset-top)); background: var(--color-surface); border-bottom: 1px solid var(--color-border); transition: transform var(--reader-chrome-ms,0ms) ease, opacity var(--reader-chrome-ms,0ms) ease, visibility 0s; }
+.reader-bar { position: relative; z-index: var(--z-reader-chrome); display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; column-gap: var(--space-2); padding: var(--space-1) max(var(--space-2), env(safe-area-inset-right)) var(--space-1) max(var(--space-2), env(safe-area-inset-left)); padding-top: max(var(--space-1), env(safe-area-inset-top)); background: var(--color-surface); border-bottom: 1px solid var(--color-border); transition: transform var(--reader-chrome-ms,0ms) ease, opacity var(--reader-chrome-ms,0ms) ease, visibility 0s; }
 .reader-head { display: contents; }
+#readerBack { min-width: var(--control-height); min-height: var(--control-height); position: relative; z-index: 2; }
 .reader-title { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
 .reader-title strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--font-size-small); font-weight: 600; }
 .reader-title small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--font-size-caption); color: var(--color-muted); }
@@ -35,8 +37,8 @@ dialog.reader-dialog { --dialog-width: 32rem; }
 #viewerContainer[data-reading-mode=pages] { touch-action: pan-y; }
 #viewerContainer[data-zoomed=true] { touch-action: pan-x pan-y; }
 .pdfViewer:not(.scrollHorizontal) .page { margin: var(--space-3) auto !important; border: 0 !important; }
-.pdfViewer .page { box-shadow: var(--shadow-sheet); }
-.pdfViewer .page canvas { filter: var(--reader-page-filter, none); }
+.pdfViewer .page { box-shadow: var(--shadow-sheet); background: var(--color-surface); contain: layout style paint; }
+html:not([data-reader-theme="paper"]):not([data-reader-theme="gray"]) .pdfViewer .page canvas { filter: var(--reader-page-filter, none); }
 .pdfViewer .spread .page { margin-inline: var(--space-2) !important; }
 html:is([data-reader-engine=epub],[data-reader-engine=foliate]) #viewerContainer { overflow: hidden; background: var(--color-surface); }
 html[data-reader-engine=pdf] #viewerContainer[data-paper=screen]:not([data-measure]) { inset: var(--space-4) var(--space-2); }
@@ -100,9 +102,9 @@ html[data-reader-focus=true][data-reader-chrome=hidden]:not([data-reader-keep-pr
 /* Phone: title on top, book controls under the thumb, the page keeps the whole screen. */
 @media (--compact) {
  .reader-bar { display: contents; }
- .reader-head { position: fixed; z-index: 10; top: 0; inset-inline: 0; display: flex; align-items: center; gap: var(--space-1); padding: env(safe-area-inset-top) max(var(--space-1), env(safe-area-inset-right)) 0 max(var(--space-1), env(safe-area-inset-left)); background: var(--color-surface); border-bottom: 1px solid var(--color-border); transition: transform var(--reader-chrome-ms,0ms) ease, opacity var(--reader-chrome-ms,0ms) ease; }
+ .reader-head { position: fixed; z-index: var(--z-reader-chrome); top: 0; inset-inline: 0; display: flex; align-items: center; gap: var(--space-1); padding: env(safe-area-inset-top) max(var(--space-1), env(safe-area-inset-right)) 0 max(var(--space-1), env(safe-area-inset-left)); background: var(--color-surface); border-bottom: 1px solid var(--color-border); transition: transform var(--reader-chrome-ms,0ms) ease, opacity var(--reader-chrome-ms,0ms) ease; }
  .reader-title { flex: 1; }
- .reader-controls { position: fixed; z-index: 10; bottom: var(--reader-progress-height,2.75rem); inset-inline: 0; justify-content: space-between; padding-inline: var(--space-1); background: var(--color-surface); border-top: 1px solid var(--color-border); transition: transform var(--reader-chrome-ms,0ms) ease, opacity var(--reader-chrome-ms,0ms) ease; }
+ .reader-controls { position: fixed; z-index: var(--z-reader-chrome); bottom: var(--reader-progress-height,2.75rem); inset-inline: 0; justify-content: space-between; padding-inline: var(--space-1); background: var(--color-surface); border-top: 1px solid var(--color-border); transition: transform var(--reader-chrome-ms,0ms) ease, opacity var(--reader-chrome-ms,0ms) ease; }
  .reader-controls-gap, #fullscreen, #readerHost-library { display: none; }
  #readingSurface, html[data-reader-focus=true] #readingSurface { top: env(safe-area-inset-top); }
  #readerProgress { background: var(--color-surface); }

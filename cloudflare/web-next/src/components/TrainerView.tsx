@@ -84,7 +84,42 @@ export function TrainerView(): JSX.Element {
           FSRS · {mode === "cloud" ? "Синхронизация" : "Локально"}
         </span>
       </header>
-      <div class="max-w-4xl mx-auto px-4 lg:px-8 pt-4">
+      <div class="max-w-4xl mx-auto px-4 lg:px-8 pt-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <a
+            href="/api/trainer/export?format=anki"
+            download="bookbridge-anki.tsv"
+            class="bb-pill-btn text-xs no-underline"
+          >
+            Экспорт Anki TSV
+          </a>
+          <label class="bb-pill-btn text-xs cursor-pointer">
+            <span>Импорт Anki TSV</span>
+            <input
+              type="file"
+              accept=".tsv,.txt,text/tab-separated-values,text/plain"
+              class="hidden"
+              onChange={(e) => {
+                const input = e.target as HTMLInputElement;
+                const file = input.files?.[0];
+                input.value = "";
+                if (!file) return;
+                void file.text().then(async (tsv) => {
+                  try {
+                    const res = await adapterSignal.value.apiJson<{ imported: number; updated: number }>(
+                      "/api/trainer/import",
+                      { tsv },
+                    );
+                    trainerRevisionSignal.value += 1;
+                    showToast(`Импорт Anki TSV: +${res.imported}, обновлено ${res.updated}`);
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : String(err));
+                  }
+                });
+              }}
+            />
+          </label>
+        </div>
         <div id="trainerMount" ref={mountRef} />
       </div>
     </div>

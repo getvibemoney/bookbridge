@@ -83,16 +83,19 @@ export async function install({ addon }) {
 
   let sourceLang = 'en';
   let targetLang = 'ru';
-  try {
-    const aiCfg = await fetch('/api/ai/config', { credentials: 'same-origin' });
-    if (aiCfg.ok) {
-      const d = await aiCfg.json();
+  const titleSpan = document.createElement('span');
+  const updatePairTitle = () => {
+    titleSpan.textContent = `${L.title || L.toggle} (${sourceLang.toUpperCase()} → ${targetLang.toUpperCase()})`;
+  };
+  updatePairTitle();
+  fetch('/api/ai/config', { credentials: 'same-origin' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
       if (d?.sourceLang) sourceLang = d.sourceLang;
       if (d?.targetLang) targetLang = d.targetLang;
-    }
-  } catch {
-    // Guest / offline default pair en -> ru.
-  }
+      updatePairTitle();
+    })
+    .catch(() => {});
 
   const toggle = document.createElement('button');
   toggle.id = 'bilingualToggle';
@@ -112,8 +115,6 @@ export async function install({ addon }) {
 
   const head = document.createElement('div');
   head.className = 'bilingual-popover-head';
-  const titleSpan = document.createElement('span');
-  titleSpan.textContent = `${L.title || L.toggle} (${sourceLang.toUpperCase()} → ${targetLang.toUpperCase()})`;
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'quiet';

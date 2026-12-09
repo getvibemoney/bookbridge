@@ -1,0 +1,12 @@
+{
+  "id": "community-rpc-bridge",
+  "name": "Personal RPC Bridge (NAS / VPN / Tor)",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": "Подключение к вашему собственному клиенту (qBittorrent, Transmission, Aria2 или Tribler) за вашим VPN/Tor для импорта готовых книг (EPUB/FB2/PDF) в библиотеку.",
+  "author": "Community Reference",
+  "license": "AGPL-3.0",
+  "entrypoint": "./plugin.mjs",
+  "permissions": ["network:https", "library:import", "storage:scoped", "ui:panel"],
+  "warning": "Плагин обращается напрямую из вашего браузера к указанному вами RPC-адресу вашего NAS/сервера."
+}

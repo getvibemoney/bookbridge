@@ -26,7 +26,9 @@ try{
  pdfjs.GlobalWorkerOptions.workerSrc='/reader/pdfjs/legacy/build/pdf.worker.mjs';
  const eventBus=new EventBus(),linkService=new PDFLinkService({eventBus});
  const findController=new PDFFindController({eventBus,linkService});
- const viewer=new PDFViewer({container:$('viewerContainer'),viewer:$('viewer'),eventBus,linkService,findController,removePageBorders:true});
+ const N=cfg.navigation,G=cfg.gestures;
+ const lowMem=(typeof navigator!=='undefined'&&navigator.deviceMemory&&navigator.deviceMemory<=N.pdf_low_mem_device_gb)||/iPhone|iPad|iPod|Android/i.test(typeof navigator!=='undefined'?navigator.userAgent:'')||innerWidth<=cfg.spread_min_width;
+ const viewer=new PDFViewer({container:$('viewerContainer'),viewer:$('viewer'),eventBus,linkService,findController,removePageBorders:true,maxCanvasPixels:lowMem?N.pdf_max_canvas_pixels_mobile:N.pdf_max_canvas_pixels_desktop});
  linkService.setViewer(viewer);
  const previewPage=async(n,signal,width=cfg.navigation.preview_width)=>{
   if(!Number.isInteger(n)||n<0||n>=doc.numPages)throw Error(L.preview_error);
@@ -40,7 +42,7 @@ try{
  const syncProgress=()=>{if(viewer.pagesCount)progress.update({page:viewer.currentPageNumber,total:viewer.pagesCount});};
  let syncZoom=()=>{};
  eventBus.on('scalechanging',e=>syncZoom(viewer.currentScaleValue||String(e.scale)));
- let ready=false,applying=false,fitted=1;
+ let ready=false,applying=false,fitted=1,prefetchTimer=0,lastInnerW=innerWidth,lastInnerH=innerHeight;
  const fitScale=()=>paper?.active?'page-fit':cfg.navigation.pdf_fit_by_mode[curMode];
  function applyMode(){
   const m=modes.find(x=>x.id===curMode);
@@ -50,15 +52,17 @@ try{
    const page=viewer.currentPageNumber||1;
    paper?.refresh();
    vc.dataset.readingMode=curMode;
-   viewer.scrollMode=pdfModes[curMode];
+   const nextScroll=pdfModes[curMode];
+   if(viewer.scrollMode!==nextScroll)viewer.scrollMode=nextScroll;
    const wide=innerWidth>=cfg.spread_min_width;
-   viewer.spreadMode=(paper?.active?paper.columns===2:wide&&curSpread!=='single')?SpreadMode.ODD:SpreadMode.NONE;
+   const nextSpread=(paper?.active?paper.columns===2:wide&&curSpread!=='single')?SpreadMode.ODD:SpreadMode.NONE;
+   if(viewer.spreadMode!==nextSpread)viewer.spreadMode=nextSpread;
    // A saved number is a multiple of the fitted page, so one value suits a phone and a monitor alike.
    const saved=session?.has('scale')?session.settings.scale:fitScale();
    viewer.currentScaleValue=typeof saved==='number'?fitScale():saved;fitted=viewer.currentScale;
    if(typeof saved==='number')viewer.currentScale=fitted*saved;
    syncZoom(viewer.currentScaleValue);
-   if(ready&&page>=1&&page<=viewer.pagesCount)viewer.currentPageNumber=page;
+   if(ready&&page>=1&&page<=viewer.pagesCount&&viewer.currentPageNumber!==page)viewer.currentPageNumber=page;
   }finally{applying=false;}
  }
  async function savePrefs(){
@@ -91,13 +95,19 @@ try{
   syncProgress();
   if(ready&&!applying)window.dispatchEvent(new CustomEvent(window.BookBridge.events.location,{detail:{location:{type:'pdf_page',value:e.pageNumber-1},caption:L.page+' '+e.pageNumber}}));
   if(kind==='source'&&ready&&!applying)parent.postMessage({type:window.BookBridge.events.position,kind,id,page:e.pageNumber-1},location.origin);
+  clearTimeout(prefetchTimer);
+  prefetchTimer=setTimeout(()=>{
+   if(typeof doc?.getPage!=='function')return;
+   if(e.pageNumber<doc.numPages)doc.getPage(e.pageNumber+1).catch(()=>{});
+   if(e.pageNumber>1)doc.getPage(e.pageNumber-1).catch(()=>{});
+  },N.pdf_prefetch_delay_ms);
  });
- const [doc,loadedSession]=await Promise.all([pdfjs.getDocument({url,disableFontFace:true,cMapUrl:'/reader/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/reader/pdfjs/standard_fonts/',wasmUrl:'/reader/pdfjs/wasm/',isEvalSupported:false,enableXfa:false}).promise,sessionPromise]);session=loadedSession;
+ const [doc,loadedSession]=await Promise.all([pdfjs.getDocument({url,rangeChunkSize:N.pdf_range_chunk_bytes,disableFontFace:true,cMapUrl:'/reader/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/reader/pdfjs/standard_fonts/',wasmUrl:'/reader/pdfjs/wasm/',isEvalSupported:false,enableXfa:false}).promise,sessionPromise]);session=loadedSession;
  paper=configureReaderPaper({reader:cfg,session,getSpread:()=>curSpread,onChange:()=>{if(ready)applyMode();},onError:err=>{$('message').textContent=err.message;}});
  syncZoom=configureReaderZoom({label:L.zoom,choices:[['page-fit',L.fit_page],['page-width',L.fit_width],...cfg.navigation.pdf_scales.map(n=>[String(n),Math.round(n*100)+'%'])],value:fitScale(),format:n=>Math.round(Number(n)*100)+'%',change:v=>{viewer.currentScaleValue=v;rememberScale();},resetLabel:L.reset_view,reset:()=>{session.set('scale',null);paper.reset();applyMode();},onError:err=>{$('message').textContent=err.message;}});
 
  viewer.setDocument(doc);linkService.setDocument(doc);$('pages').textContent='/ '+doc.numPages;$('page').max=doc.numPages;
- window.addEventListener(window.BookBridge.events.navigate,e=>{const l=e.detail?.location;if(l?.type==='pdf_page'&&Number.isInteger(l.value)&&l.value>=0&&l.value<doc.numPages)viewer.currentPageNumber=l.value+1;});
+ window.addEventListener(window.BookBridge.events.navigate,e=>{const l=e.detail?.location;if(l?.type==='pdf_page'&&Number.isInteger(l.value)&&l.value>=0&&l.value<doc.numPages&&viewer.currentPageNumber!==l.value+1)viewer.currentPageNumber=l.value+1;});
  $('previous').onclick=()=>viewer.previousPage();$('next').onclick=()=>viewer.nextPage();
  $('page').onchange=()=>{const n=Number($('page').value);if(Number.isInteger(n)&&n>=1&&n<=doc.numPages)viewer.currentPageNumber=n;else $('page').value=viewer.currentPageNumber;};
  function rememberScale(){const fit=['page-fit','page-width'].includes(viewer.currentScaleValue),limit=n=>Math.max(cfg.navigation.pdf_zoom_min,Math.min(cfg.navigation.pdf_zoom_max,Number(n)));if(!fit)viewer.currentScaleValue=limit(viewer.currentScaleValue);session.set('scale',fit?viewer.currentScaleValue:limit(viewer.currentScale/fitted));syncZoom(viewer.currentScaleValue);}
@@ -105,10 +115,17 @@ try{
  $('smaller').onclick=()=>{viewer.decreaseScale();rememberScale();};$('larger').onclick=()=>{viewer.increaseScale();rememberScale();};
  function find(){eventBus.dispatch('find',{source:window,type:'again',query:$('search').value,phraseSearch:true,caseSensitive:false,entireWord:false,highlightAll:true,findPrevious:false});}
  $('find').onclick=find;$('search').onkeydown=e=>{if(e.key==='Enter')find();};
- window.addEventListener('resize',()=>applyMode());
- const bindInput=createReaderInput({gestures:cfg.gestures,canTurn:()=>true,canSwipe:()=>curMode==='pages'&&!zoom.busy,canWheel:()=>curMode==='horizontal'&&viewer.currentScale<=fitted,hasSelection:()=>String(getSelection()||'').length>0,
+ window.addEventListener('resize',()=>{const wChanged=innerWidth!==lastInnerW,hDelta=Math.abs(innerHeight-lastInnerH);lastInnerW=innerWidth;lastInnerH=innerHeight;if(!wChanged&&hDelta>0&&hDelta<G.resize_jitter_px)return;applyMode();});
+ const bindInput=createReaderInput({gestures:G,canTurn:()=>true,canSwipe:()=>curMode==='pages'&&!zoom.busy&&viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance,canWheel:()=>curMode==='horizontal'&&viewer.currentScale<=fitted,hasSelection:()=>String(getSelection()||'').length>0,
   step:dir=>dir<0?viewer.previousPage():viewer.nextPage(),first:()=>{viewer.currentPageNumber=1;},last:()=>{viewer.currentPageNumber=doc.numPages;},zoomIn:()=>{viewer.increaseScale();rememberScale();},zoomOut:()=>{viewer.decreaseScale();rememberScale();},zoomReset:()=>{session.set('scale',null);applyMode();}});
  bindInput(document,['keydown']);bindInput($('readingSurface'),['pointerdown','pointercancel','pointerup','wheel']);
+ $('readingSurface').addEventListener('dblclick',e=>{
+  if(curMode!=='pages'||e.target?.closest?.('a,button,input,select,dialog,.selection-menu'))return;
+  const isFit=viewer.currentScaleValue==='page-fit'||viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance;
+  if(isFit){viewer.currentScaleValue='page-width';if(viewer.currentScale<=fitted*N.pdf_dblclick_fit_tolerance)viewer.currentScale=Math.min(N.pdf_zoom_max,fitted*N.pdf_dblclick_zoom_factor);}
+  else viewer.currentScaleValue='page-fit';
+  rememberScale();
+ });
  const zoom=createReaderZoom({reader:cfg,min:cfg.navigation.pdf_zoom_min,max:cfg.navigation.pdf_zoom_max,current:()=>viewer.currentScale,canWheel:()=>curMode==='pages',
   apply:(value,x,y)=>viewer.updateScale({scaleFactor:value/viewer.currentScale,drawingDelay:cfg.zoom.settle_ms,origin:[x,y]}),settle:rememberScale,reset:()=>{session.set('scale',null);applyMode();}});
  zoom.bind($('readingSurface'));

@@ -2,7 +2,7 @@
 let installed=false;
 export async function install({addon,reader}){
   if(installed||!addon.enabled)return;installed=true;
-  const {edge_fraction:edge,max_move_px:maxMove,max_tap_ms:maxTime,double_click_ms:delay}=reader.gestures;
+  const {edge_fraction:edge,max_move_px:maxMove,max_tap_ms:maxTime,double_click_ms:delay,touch_turn_ms:touchDelay=delay}=reader.gestures;
   const viewport=document.getElementById('readingSurface');let timer,down=null;
   document.addEventListener(window.BookBridge.events.annotationActivate,()=>{clearTimeout(timer);down=null;});
   function bind(doc,frame){
@@ -20,7 +20,7 @@ export async function install({addon,reader}){
       clearTimeout(timer);timer=setTimeout(()=>{
         if(doc.getSelection()?.toString()||document.querySelector('dialog[open]'))return;
         (document.getElementById(direction<0?'previous':'next')).click();
-      },delay);
+      },e.pointerType==='touch'?touchDelay:delay);
     };
     doc.addEventListener('pointerdown',press);doc.addEventListener('pointerup',release);doc.addEventListener('pointercancel',cancel);doc.addEventListener('dblclick',cancel);doc.addEventListener('selectionchange',()=>{if(doc.getSelection()?.toString())cancel();});
   }

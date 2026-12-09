@@ -29,7 +29,9 @@ export async function install({addon,reader}){
   let overrides={},values={...defaults},tokens={},failed=false;
   const control=new AbortController(),deadline=setTimeout(()=>control.abort(),reader.navigation.state_timeout_ms);
   try{
-    const data=await bridge.request('/api/reader/appearance',undefined,L.error,{signal:control.signal});
+    let preloaded=null;
+    try{if(window.parent&&window.parent!==window)preloaded=window.parent.__BOOKBRIDGE_APPEARANCE__||null;}catch{preloaded=null;}
+    const data=preloaded?.values&&preloaded?.tokens?preloaded:await bridge.request('/api/reader/appearance',undefined,L.error,{signal:control.signal});
     if(!data?.values||!data.overrides||!data.tokens)throw Error(L.error);
     ({overrides,values,tokens}=data);values={...defaults,...values};
   }catch(error){console.warn('Reader appearance load failed:',error.name);failed=true;}

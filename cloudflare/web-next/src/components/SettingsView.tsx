@@ -1,18 +1,35 @@
 import type { JSX } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
+import {
+  computeKoreaderPartialMd5,
+  getKoSyncConfig,
+  koSyncAdapter,
+  saveKoSyncConfig,
+  type KoSyncConfig,
+} from "../adapters/sync/kosync-adapter";
+import { redactConfigSecrets } from "../adapters/sync/url-validation";
+import {
+  getByocSyncConfig,
+  saveByocSyncConfig,
+  webDavS3Adapter,
+  type ByocSyncConfig,
+} from "../adapters/sync/webdav-s3-adapter";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { openAllAnnotationsModal } from "../lib/annotations-bridge";
+import { CustomPluginsModal } from "../plugins/CustomPluginsModal";
 import {
   adapterSignal,
   aiConfigSignal,
   appearanceSignal,
   applyAppearanceTokens,
+  booksSignal,
   modeSignal,
   refreshBooks,
   resolveThemeTokens,
   showToast,
   signOutCloud,
   storageUsageSignal,
+  trainerRevisionSignal,
   userSignal,
 } from "../state/store";
 
@@ -48,6 +65,33 @@ export function SettingsView(): JSX.Element {
   const [aiStatus, setAiStatus] = useState("");
   const [probeText, setProbeText] = useState("");
   const [probeResult, setProbeResult] = useState("");
+
+  const ankiInputRef = useRef<HTMLInputElement>(null);
+  const [customPluginsOpen, setCustomPluginsOpen] = useState(false);
+
+  const [kosync, setKosync] = useState<KoSyncConfig>({
+    enabled: false,
+    serverUrl: "",
+    username: "",
+    password: "",
+    deviceName: "BookBridge Web",
+  });
+  const [kosyncStatus, setKosyncStatus] = useState("");
+
+  const [byoc, setByoc] = useState<ByocSyncConfig>({
+    enabled: false,
+    kind: "webdav",
+    endpointUrl: "",
+    username: "",
+    secret: "",
+    remoteFolder: "BookBridge",
+  });
+  const [byocStatus, setByocStatus] = useState("");
+
+  useEffect(() => {
+    void getKoSyncConfig().then(setKosync);
+    void getByocSyncConfig().then(setByoc);
+  }, []);
 
   useEffect(() => {
     if (appearance?.values) {
@@ -118,6 +162,150 @@ export function SettingsView(): JSX.Element {
       setProbeResult(`${res.translation} (${res.model}, ${res.seconds} с)`);
     } catch (err) {
       setProbeResult(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const downloadBlob = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.style.display = "none";
+    document.body.append(a);
+    a.click();
+    window.setTimeout(() => {
+      URL.revokeObjectURL(url);
+      a.remove();
+    }, 1500);
+  };
+
+  const downloadApiExport = async (endpoint: string, fallbackName: string) => {
+    try {
+      const adapter = adapterSignal.value;
+      const resp = adapter.handleApiRequest
+        ? await adapter.handleApiRequest(endpoint, { method: "GET" })
+        : await fetch(endpoint, { credentials: "same-origin" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const disp = resp.headers.get("content-disposition") || "";
+      const m = /filename="?([^";]+)"?/i.exec(disp);
+      downloadBlob(blob, m ? decodeURIComponent(m[1]) : fallbackName);
+      showToast("Экспорт готов.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const exportSafeConfigSnapshot = () => {
+    const snapshot = redactConfigSecrets({
+      exportedAt: new Date().toISOString(),
+      mode,
+      appearance: appearance?.values || {},
+      ai: ai
+        ? {
+            provider: ai.provider,
+            baseUrl: ai.baseUrl,
+            model: ai.model,
+            sourceLang: ai.sourceLang,
+            targetLang: ai.targetLang,
+            hasApiKey: ai.hasApiKey,
+          }
+        : {},
+      kosync: {
+        enabled: kosync.enabled,
+        serverUrl: kosync.serverUrl,
+        username: kosync.username,
+        deviceName: kosync.deviceName,
+      },
+      byoc: {
+        enabled: byoc.enabled,
+        kind: byoc.kind,
+        endpointUrl: byoc.endpointUrl,
+        username: byoc.username,
+        remoteFolder: byoc.remoteFolder,
+      },
+    });
+    downloadBlob(
+      new Blob([JSON.stringify(snapshot, null, 2)], { type: "application/json; charset=utf-8" }),
+      "bookbridge-config-safe.json",
+    );
+    showToast("Конфигурация экспортирована без секретов.");
+  };
+
+  const importAnkiFile = async (file: File) => {
+    try {
+      const tsv = await file.text();
+      const res = await adapterSignal.value.apiJson<{ imported: number; updated: number }>("/api/trainer/import", {
+        tsv,
+      });
+      trainerRevisionSignal.value += 1;
+      showToast(`Импорт Anki TSV: добавлено ${res.imported}, обновлено ${res.updated}.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const saveAndTestKosync = async (testOnly: boolean) => {
+    setKosyncStatus("Проверка…");
+    try {
+      const saved = await saveKoSyncConfig(kosync);
+      setKosync(saved);
+      if (testOnly || saved.enabled) {
+        const res = await koSyncAdapter.testConnection(saved);
+        setKosyncStatus(`Подключено (HTTP ${res.status})`);
+      } else {
+        setKosyncStatus("Настройки KOSync сохранены (выключено).");
+      }
+    } catch (err) {
+      setKosyncStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const syncFirstBookKosync = async () => {
+    const firstBook = booksSignal.value.find((b) => !b.trashed);
+    if (!firstBook) {
+      setKosyncStatus("Нет книг для синхронизации.");
+      return;
+    }
+    setKosyncStatus("Синхронизация прогресса…");
+    try {
+      const saved = await saveKoSyncConfig({ ...kosync, enabled: true });
+      setKosync(saved);
+      const blob = await adapterSignal.value.getOriginalBlob(firstBook.id);
+      const docHash = blob ? await computeKoreaderPartialMd5(blob) : firstBook.sha256.slice(0, 32);
+      await koSyncAdapter.pushProgress(saved, {
+        document: docHash,
+        progress: JSON.stringify(firstBook.location || { page: firstBook.position }),
+        percentage: firstBook.progress || 0,
+      });
+      setKosyncStatus(`Прогресс «${firstBook.title}» отправлен (MD5 ${docHash.slice(0, 8)}…).`);
+    } catch (err) {
+      setKosyncStatus(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const saveAndTestByoc = async (action: "save" | "test" | "push") => {
+    setByocStatus("Выполняю…");
+    try {
+      const saved = await saveByocSyncConfig(byoc);
+      setByoc(saved);
+      if (action === "test") {
+        const res = await webDavS3Adapter.testConnection(saved);
+        setByocStatus(`Соединение успешно (HTTP ${res.status}).`);
+      } else if (action === "push") {
+        const enabledCfg = await saveByocSyncConfig({ ...saved, enabled: true });
+        setByoc(enabledCfg);
+        const annResp = await adapterSignal.value.apiJson<{ marks?: unknown[] }>("/api/reader/annotations");
+        const pushed = await webDavS3Adapter.pushMetadataSnapshot(enabledCfg, {
+          books: booksSignal.value,
+          annotations: annResp.marks || [],
+        });
+        setByocStatus(`Снимок загружен (${pushed.bytes} байт).`);
+      } else {
+        setByocStatus("Настройки BYOC сохранены.");
+      }
+    } catch (err) {
+      setByocStatus(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -396,12 +584,218 @@ export function SettingsView(): JSX.Element {
           </div>
         </section>
 
-        {/* Notes & Open Source AGPL-3.0 */}
+        {/* Open Interoperability Exports & Imports (Zero Lock-In) */}
         <section
           class="p-4 sm:p-5 rounded-[var(--radius-lg)] border space-y-3"
           style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
         >
-          <h2 class="m-0 text-base font-bold">Заметки и исходный код</h2>
+          <h2 class="m-0 text-base font-bold">Экспорт и открытые форматы</h2>
+          <p class="m-0 text-xs leading-relaxed" style={{ color: "var(--color-muted)" }}>
+            Ваши заметки и карточки принадлежат только вам: выгружайте их в W3C Web Annotation JSON-LD, Markdown (Obsidian / Logseq / Notion) и Anki TSV.
+          </p>
+          <input
+            ref={ankiInputRef}
+            id="ankiImportInput"
+            type="file"
+            accept=".tsv,.txt,text/tab-separated-values,text/plain"
+            class="hidden"
+            onChange={(e) => {
+              const input = e.target as HTMLInputElement;
+              const f = input.files?.[0];
+              input.value = "";
+              if (f) void importAnkiFile(f);
+            }}
+          />
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              id="exportW3cBtn"
+              class="bb-pill-btn"
+              onClick={() => void downloadApiExport("/api/reader/annotations/export?format=w3c", "bookbridge-annotations.jsonld")}
+            >
+              Заметки W3C JSON-LD
+            </button>
+            <button
+              type="button"
+              id="exportMarkdownBtn"
+              class="bb-pill-btn"
+              onClick={() => void downloadApiExport("/api/reader/annotations/export?format=markdown", "bookbridge-annotations.md")}
+            >
+              Markdown (Obsidian)
+            </button>
+            <button
+              type="button"
+              id="exportAnkiBtn"
+              class="bb-pill-btn"
+              onClick={() => void downloadApiExport("/api/trainer/export?format=anki", "bookbridge-anki.tsv")}
+            >
+              Колода Anki TSV
+            </button>
+            <button
+              type="button"
+              id="importAnkiBtn"
+              class="bb-pill-btn"
+              onClick={() => ankiInputRef.current?.click()}
+            >
+              Импорт Anki TSV
+            </button>
+            <button
+              type="button"
+              id="exportSafeConfigBtn"
+              class="bb-pill-btn"
+              onClick={exportSafeConfigSnapshot}
+            >
+              Конфиг без секретов
+            </button>
+          </div>
+        </section>
+
+        {/* Open Sync Protocols: KOReader Sync (KOSync) & WebDAV / S3 (BYOC) */}
+        <section
+          class="p-4 sm:p-5 rounded-[var(--radius-lg)] border space-y-4"
+          style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
+        >
+          <h2 class="m-0 text-base font-bold">Открытая синхронизация (KOSync · WebDAV / S3)</h2>
+          <p class="m-0 text-xs leading-relaxed" style={{ color: "var(--color-muted)" }}>
+            Необязательные адаптеры для e-ink ридеров KOReader (Kindle/Kobo/Onyx) и вашего собственного облака Nextcloud / Synology / S3. Только HTTPS.
+          </p>
+
+          <details class="rounded-[var(--radius-md)] border p-3 space-y-2.5" style={{ borderColor: "var(--color-border)" }}>
+            <summary class="text-sm font-semibold cursor-pointer">KOReader Sync (KOSync)</summary>
+            <label class="flex items-center gap-2 text-xs cursor-pointer pt-1">
+              <input
+                id="kosyncEnabled"
+                type="checkbox"
+                checked={kosync.enabled}
+                onChange={(e) => setKosync({ ...kosync, enabled: (e.target as HTMLInputElement).checked })}
+              />
+              <span>Включить синхронизацию прогресса KOSync</span>
+            </label>
+            <div class="grid sm:grid-cols-2 gap-2.5">
+              <input
+                id="kosyncUrl"
+                type="url"
+                class="bb-field-input"
+                placeholder="https://kosync.example.com"
+                value={kosync.serverUrl}
+                onInput={(e) => setKosync({ ...kosync, serverUrl: (e.target as HTMLInputElement).value })}
+              />
+              <input
+                id="kosyncUser"
+                type="text"
+                class="bb-field-input"
+                placeholder="Имя пользователя"
+                value={kosync.username}
+                onInput={(e) => setKosync({ ...kosync, username: (e.target as HTMLInputElement).value })}
+              />
+              <input
+                id="kosyncPass"
+                type="password"
+                class="bb-field-input"
+                placeholder="Пароль KOSync"
+                value={kosync.password || ""}
+                onInput={(e) => setKosync({ ...kosync, password: (e.target as HTMLInputElement).value })}
+              />
+              <input
+                id="kosyncDevice"
+                type="text"
+                class="bb-field-input"
+                placeholder="Название устройства"
+                value={kosync.deviceName}
+                onInput={(e) => setKosync({ ...kosync, deviceName: (e.target as HTMLInputElement).value })}
+              />
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="kosyncTestBtn" class="bb-pill-btn" onClick={() => void saveAndTestKosync(true)}>
+                Проверить KOSync
+              </button>
+              <button type="button" id="kosyncSyncBtn" class="bb-pill-btn bb-pill-btn-soft" onClick={() => void syncFirstBookKosync()}>
+                Отправить прогресс
+              </button>
+            </div>
+            {kosyncStatus && (
+              <p class="m-0 text-xs" style={{ color: "var(--color-muted)" }}>
+                {kosyncStatus}
+              </p>
+            )}
+          </details>
+
+          <details class="rounded-[var(--radius-md)] border p-3 space-y-2.5" style={{ borderColor: "var(--color-border)" }}>
+            <summary class="text-sm font-semibold cursor-pointer">WebDAV / S3 (BYOC хранилище)</summary>
+            <label class="flex items-center gap-2 text-xs cursor-pointer pt-1">
+              <input
+                id="byocEnabled"
+                type="checkbox"
+                checked={byoc.enabled}
+                onChange={(e) => setByoc({ ...byoc, enabled: (e.target as HTMLInputElement).checked })}
+              />
+              <span>Включить синхронизацию библиотеки в свой WebDAV / S3</span>
+            </label>
+            <div class="grid sm:grid-cols-2 gap-2.5">
+              <select
+                id="byocKind"
+                class="bb-field-select"
+                value={byoc.kind}
+                onChange={(e) => setByoc({ ...byoc, kind: (e.target as HTMLSelectElement).value as "webdav" | "s3" })}
+              >
+                <option value="webdav">WebDAV (Nextcloud / Synology / Hetzner)</option>
+                <option value="s3">S3-совместимый HTTPS-бакет</option>
+              </select>
+              <input
+                id="byocFolder"
+                type="text"
+                class="bb-field-input"
+                placeholder="Папка (BookBridge)"
+                value={byoc.remoteFolder}
+                onInput={(e) => setByoc({ ...byoc, remoteFolder: (e.target as HTMLInputElement).value })}
+              />
+              <input
+                id="byocUrl"
+                type="url"
+                class="bb-field-input sm:col-span-2"
+                placeholder="https://cloud.example.com/remote.php/dav/files/user"
+                value={byoc.endpointUrl}
+                onInput={(e) => setByoc({ ...byoc, endpointUrl: (e.target as HTMLInputElement).value })}
+              />
+              <input
+                id="byocUser"
+                type="text"
+                class="bb-field-input"
+                placeholder="Логин / Access Key"
+                value={byoc.username}
+                onInput={(e) => setByoc({ ...byoc, username: (e.target as HTMLInputElement).value })}
+              />
+              <input
+                id="byocSecret"
+                type="password"
+                class="bb-field-input"
+                placeholder="Пароль / Токен (не экспортируется)"
+                value={byoc.secret || ""}
+                onInput={(e) => setByoc({ ...byoc, secret: (e.target as HTMLInputElement).value })}
+              />
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="byocTestBtn" class="bb-pill-btn" onClick={() => void saveAndTestByoc("test")}>
+                Проверить WebDAV/S3
+              </button>
+              <button type="button" id="byocPushBtn" class="bb-pill-btn bb-pill-btn-soft" onClick={() => void saveAndTestByoc("push")}>
+                Синхронизировать снимок
+              </button>
+            </div>
+            {byocStatus && (
+              <p class="m-0 text-xs" style={{ color: "var(--color-muted)" }}>
+                {byocStatus}
+              </p>
+            )}
+          </details>
+        </section>
+
+        {/* Extensions & Notes & Open Source AGPL-3.0 */}
+        <section
+          class="p-4 sm:p-5 rounded-[var(--radius-lg)] border space-y-3"
+          style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
+        >
+          <h2 class="m-0 text-base font-bold">Заметки, плагины и исходный код</h2>
           <div class="flex flex-wrap gap-2">
             <button
               type="button"
@@ -410,6 +804,14 @@ export function SettingsView(): JSX.Element {
               onClick={() => void openAllAnnotationsModal().catch((e) => showToast(e instanceof Error ? e.message : String(e)))}
             >
               Все заметки и пометки
+            </button>
+            <button
+              type="button"
+              id="openCustomPluginsBtn"
+              class="bb-pill-btn"
+              onClick={() => setCustomPluginsOpen(true)}
+            >
+              Пользовательские плагины
             </button>
             <a
               href="https://github.com/getvibemoney/bookbridge"
@@ -425,6 +827,7 @@ export function SettingsView(): JSX.Element {
           </p>
         </section>
       </div>
+      <CustomPluginsModal open={customPluginsOpen} onClose={() => setCustomPluginsOpen(false)} />
     </div>
   );
 }

@@ -1,0 +1,34 @@
+services:
+  bookbridge:
+    build:
+      context: ../..
+      dockerfile: deploy/vps/Dockerfile
+    restart: unless-stopped
+    environment:
+      PORT: "8788"
+      HOST: "0.0.0.0"
+      DATA_DIR: "/data"
+      BETTER_AUTH_URL: "https://books.example.com"
+      BETTER_AUTH_SECRET: "replace-with-32-char-random-secret"
+    volumes:
+      - bookbridge_data:/data
+    expose:
+      - "8788"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - bookbridge
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  bookbridge_data:
+  caddy_data:
+  caddy_config:

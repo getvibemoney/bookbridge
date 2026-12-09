@@ -2,7 +2,15 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { lookupDictionary, translateCached, type DictionaryEntry } from "../lib/dictionary-cache";
-import { adapterSignal, aiConfigSignal, showToast, trainerRevisionSignal } from "../state/store";
+import {
+  activeTabSignal,
+  adapterSignal,
+  aiConfigSignal,
+  modeSignal,
+  readingBookSignal,
+  showToast,
+  trainerRevisionSignal,
+} from "../state/store";
 
 export interface SelectionAnchor {
   scope: string;
@@ -51,11 +59,18 @@ export function SelectionPopover({
   const reqIdRef = useRef(0);
 
   const ai = aiConfigSignal.value;
+  const mode = modeSignal.value;
+  const hasTranslator = mode === "cloud" || Boolean(ai?.baseUrl && ai?.hasApiKey);
   const sourceLang = payload.lang?.split(/[-_]/)[0] || ai?.sourceLang || BOOKBRIDGE_CONFIG.translation.source || "en";
   const targetLang = ai?.targetLang || BOOKBRIDGE_CONFIG.translation.target || "ru";
   const colors = getColors();
 
   const runTranslate = async () => {
+    if (!hasTranslator) {
+      setTranslating(false);
+      setTransErr("Для перевода укажите BYOK-ключ в Настройках или войдите в Облако.");
+      return;
+    }
     const reqId = ++reqIdRef.current;
     setTranslating(true);
     setTransErr("");
@@ -191,7 +206,7 @@ export function SelectionPopover({
       role="dialog"
       aria-modal="false"
       aria-label="Словарь и перевод"
-      class="fixed left-3 right-3 bottom-14 sm:bottom-16 z-50 mx-auto max-w-lg rounded-[var(--radius-lg)] border p-3.5 shadow-2xl glass-bar"
+      class="fixed left-3 right-3 bottom-14 sm:bottom-16 z-50 mx-auto max-w-lg max-h-[48dvh] overflow-y-auto rounded-[var(--radius-lg)] border p-3.5 shadow-2xl glass-bar"
       style={{
         background: "var(--color-surface)",
         borderColor: "var(--color-border)",
@@ -237,8 +252,22 @@ export function SelectionPopover({
             ) : translation ? (
               <span id="popoverTranslation">{translation}</span>
             ) : (
-              <span class="text-xs font-normal" style={{ color: "var(--color-muted)" }}>
-                {transErr || "Перевод недоступен."}
+              <span class="text-xs font-normal inline-flex items-center gap-2 flex-wrap" style={{ color: "var(--color-muted)" }}>
+                <span>{transErr || "Перевод недоступен."}</span>
+                {!hasTranslator && (
+                  <button
+                    type="button"
+                    class="underline bg-transparent border-0 p-0 text-xs cursor-pointer"
+                    style={{ color: "var(--color-primary-text)" }}
+                    onClick={() => {
+                      readingBookSignal.value = null;
+                      activeTabSignal.value = "settings";
+                      onClose();
+                    }}
+                  >
+                    Настроить API
+                  </button>
+                )}
               </span>
             )}
           </div>
@@ -296,7 +325,7 @@ export function SelectionPopover({
               data-popover-color={c.id}
               disabled={!payload.anchor || savingNote}
               onClick={() => void saveHighlight(c.id)}
-              class="w-8 h-8 rounded-full border cursor-pointer flex items-center justify-center transition-transform active:scale-95 disabled:opacity-40"
+              class="w-10 h-10 rounded-full border cursor-pointer flex items-center justify-center transition-transform active:scale-95 disabled:opacity-40"
               style={{
                 background: c.value,
                 borderColor: savedColor === c.id ? "var(--color-ink)" : "rgba(0,0,0,0.18)",
@@ -311,7 +340,7 @@ export function SelectionPopover({
               type="button"
               id="popoverNoteToggle"
               onClick={() => setShowNote((v) => !v)}
-              class="min-h-[34px] px-2.5 rounded-full border text-xs cursor-pointer"
+              class="min-h-[40px] px-3 rounded-full border text-xs cursor-pointer"
               style={{ borderColor: "var(--color-border)", color: "var(--color-ink)" }}
             >
               Заметка

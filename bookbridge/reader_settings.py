@@ -38,7 +38,7 @@ def validate_reader(r,input_formats=None):
     if not isinstance(r,dict):raise ValueError('Настройки чтения должны быть объектом.')
     opts=r.get('gestures',{})
     if not isinstance(opts,dict) or type(opts.get('edge_fraction')) not in (int,float) or not .1<=opts['edge_fraction']<=.35:raise ValueError('Проверьте зоны перелистывания.')
-    for key,low,high in [('max_move_px',1,30),('max_tap_ms',50,500),('double_click_ms',200,600),('swipe_min_px',20,200),('swipe_max_ms',50,2000),('wheel_turn_ms',50,1000)]:
+    for key,low,high in [('max_move_px',1,30),('max_tap_ms',50,500),('double_click_ms',200,600),('swipe_min_px',20,200),('swipe_max_ms',50,2000),('wheel_turn_ms',50,1000),('touch_turn_ms',0,200),('long_press_ms',150,1500),('selection_debounce_ms',0,1000),('context_chars',80,2000),('resize_jitter_px',0,300),('pinch_stale_ms',200,10000),('page_turn_animation_ms',0,1000),('page_turn_lock_ms',0,500)]:
         if type(opts.get(key)) is not int or not low<=opts[key]<=high:raise ValueError('Проверьте параметры тапов.')
     if type(opts.get('swipe_axis_ratio')) not in (int,float) or not 1<=opts['swipe_axis_ratio']<=3:raise ValueError('Проверьте направление свайпа.')
     labels=r.get('labels')
@@ -81,8 +81,10 @@ def validate_reader(r,input_formats=None):
     if not isinstance(nav,dict) or type(nav.get('enabled')) is not bool:raise ValueError('Проверьте параметры быстрого перехода.')
     fits=nav.get('pdf_fit_by_mode')
     if not isinstance(fits,dict) or set(fits)!=MODE_IDS or any(v not in ('page-fit','page-width') for v in fits.values()):raise ValueError('Проверьте вписывание PDF в режимах чтения.')
-    for key,low,high in [('preview_delay_ms',0,1000),('index_delay_ms',0,5000),('state_timeout_ms',50,10000),('preview_width',64,512),('preview_height',64,640),('screen_rate_min_locations',1,100),('preview_cache',1,24),('preview_chars',40,1000),('progress_steps',100,10000),('location_chars',200,10000)]:
+    for key,low,high in [('preview_delay_ms',0,1000),('index_delay_ms',0,5000),('state_timeout_ms',50,10000),('preview_width',64,512),('preview_height',64,640),('screen_rate_min_locations',1,100),('preview_cache',1,24),('preview_chars',40,1000),('progress_steps',100,10000),('location_chars',200,10000),('pdf_range_chunk_bytes',65536,4194304),('pdf_max_canvas_pixels_mobile',1048576,33554432),('pdf_max_canvas_pixels_desktop',4194304,67108864),('pdf_low_mem_device_gb',1,32),('pdf_prefetch_delay_ms',0,2000)]:
         if type(nav.get(key)) is not int or not low<=nav[key]<=high:raise ValueError('Проверьте параметры быстрого перехода.')
+    for key,low,high in [('pdf_swipe_scale_tolerance',1.0,1.5),('pdf_dblclick_fit_tolerance',1.0,1.5),('pdf_dblclick_zoom_factor',1.1,4.0)]:
+        if type(nav.get(key)) not in (int,float) or not low<=nav[key]<=high:raise ValueError('Проверьте параметры быстрого перехода.')
     if type(nav.get('index_cache_max_bytes')) is not int or not 1024<=nav['index_cache_max_bytes']<=4*1024*1024:raise ValueError('Проверьте размер кэша индекса.')
     low,high=nav.get('pdf_zoom_min'),nav.get('pdf_zoom_max')
     if type(low) not in (int,float) or type(high) not in (int,float) or not .1<=low<high<=10:raise ValueError('Проверьте границы масштаба PDF.')
@@ -155,7 +157,7 @@ def validate_reader(r,input_formats=None):
                     if type(a.get(key)) is not int or not low<=a[key]<=high:raise ValueError('Проверьте параметры обзора книги.')
                 views=a.get('views')
                 if not isinstance(views,list) or len(views)!=2 or any(not isinstance(v,dict) or set(v)!={'id','label','icon'} or v['id'] not in ('grid','strip') or not isinstance(v['label'],str) or not v['label'].strip() or v['icon'] not in ('grid','toc') for v in views) or {v['id'] for v in views}!={'grid','strip'} or a.get('default_view') not in ('grid','strip'):raise ValueError('Проверьте виды обзора книги.')
-            required={'bookmarks':{'open','add','title','empty','remove','error'},'selection':{'action','error','too_long','copy','note','notes','color','undo','export','export_help'},'chrome':{'reveal'},'overview':{'open','pages','sections','view','jump','error','retry'},'positions':{'error','upgrade'},'appearance':{'open','theme','font','size','sheet','spacing','margin','align','hyphens','reset','error','fixed_hint'}}.get(aid,set())
+            required={'bookmarks':{'open','add','title','empty','remove','error'},'selection':{'action','error','too_long','copy','note','notes','color','undo','export','export_help'},'chrome':{'reveal'},'overview':{'open','pages','sections','view','jump','error','retry'},'positions':{'error','upgrade'},'appearance':{'open','theme','font','size','sheet','spacing','margin','align','hyphens','reset','error','fixed_hint'},'bilingual':{'toggle','title','original','bilingual','translation'}}.get(aid,set())
             if not isinstance(addon_labels,dict) or not required<=set(addon_labels):raise ValueError('Проверьте обязательные подписи дополнения.')
             if not isinstance(addon_labels,dict) or not addon_labels or any(not isinstance(k,str) or not k.strip() or not isinstance(v,str) or not v.strip() for k,v in addon_labels.items()):raise ValueError('Проверьте подписи дополнений.')
         if addons and (not isinstance(labels.get('addon_error'),str) or not labels['addon_error'].strip()):raise ValueError('Проверьте подписи в настройках чтения.')

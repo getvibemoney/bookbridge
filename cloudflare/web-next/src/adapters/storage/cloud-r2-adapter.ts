@@ -45,6 +45,17 @@ export class CloudR2SyncAdapter implements StorageAdapter {
       init.body = body;
     }
 
+    if (path === "/api/library/location" || path === "/api/library/position" || path === "/api/library/progress") {
+      if (body && typeof body === "object" && "id" in body && typeof (body as { id?: unknown }).id === "string") {
+        // Record local write timestamp dynamically via global event/window if running in main window.
+        try {
+          const w = window as unknown as { __bbRecordLocalWrite?: (id: string) => void };
+          w.__bbRecordLocalWrite?.((body as { id: string }).id);
+        } catch {
+          // Ignore.
+        }
+      }
+    }
     let resp: Response;
     try {
       resp = await fetch(path, init);

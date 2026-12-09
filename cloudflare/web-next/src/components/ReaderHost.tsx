@@ -8,9 +8,20 @@ import {
   activeTabSignal,
   adapterSignal,
   readingBookSignal,
+  recordLocalReadingWrite,
   refreshBooks,
   showToast,
 } from "../state/store";
+
+const FALLBACK_EVENTS: Record<string, string> = {
+  position: "bookbridge:position",
+  host: "bookbridge:host",
+  progress: "bookbridge:progress",
+  selection: "bookbridge:selection",
+  navigate: "bookbridge:navigate",
+  annotations: "bookbridge:annotations-changed",
+  appearance: "bookbridge:appearance",
+};
 
 declare global {
   interface Window {
@@ -20,14 +31,13 @@ declare global {
 
 function selectEngineId(format: string): string | null {
   const fmt = format.toLowerCase();
+  const normFmt = fmt === "djv" ? "djvu" : fmt;
   const engines = BOOKBRIDGE_CONFIG.ui.reader.engines;
-  if (fmt === "pdf" || fmt === "djvu" || fmt === "djv") {
-    return engines.find((e) => e.enabled && (e.formats as readonly string[]).includes("pdf"))?.id || null;
-  }
+  const direct = engines.find((e) => e.enabled && (e.formats as readonly string[]).includes(normFmt));
+  if (direct && !("reflowable" in direct && direct.reflowable)) return direct.id;
   const foliate = engines.find((e) => e.id === "foliate" && e.enabled);
   if (foliate) return foliate.id;
-  const epub = engines.find((e) => e.enabled && (e.formats as readonly string[]).includes("epub"));
-  return epub?.id || null;
+  return direct?.id || engines.find((e) => e.enabled && (e.formats as readonly string[]).includes("epub"))?.id || null;
 }
 
 export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
@@ -37,11 +47,35 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
   useEffect(() => {
     document.body.dataset.view = "read";
     document.body.dataset.readerFrame = "true";
+    let pushed = false;
+    try {
+      if (!window.history.state?.bbReader) {
+        window.history.pushState({ bbReader: book.id }, "");
+        pushed = true;
+      }
+    } catch {
+      // Ignore restricted history state.
+    }
+    const onPopState = () => {
+      if (readingBookSignal.value) {
+        readingBookSignal.value = null;
+        void refreshBooks({ silent: true });
+      }
+    };
+    window.addEventListener("popstate", onPopState);
     return () => {
+      window.removeEventListener("popstate", onPopState);
+      if (pushed && window.history.state?.bbReader === book.id) {
+        try {
+          window.history.replaceState(null, "");
+        } catch {
+          // Ignore.
+        }
+      }
       document.body.dataset.view = "documents";
       delete document.body.dataset.readerFrame;
     };
-  }, []);
+  }, [book.id]);
 
   useEffect(() => {
     setSelectionPayload(null);
@@ -70,7 +104,9 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
 
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== location.origin) return;
-      if (!frame.contentWindow || event.source !== frame.contentWindow) return;
+      // On WebKit / iOS Safari, postMessage from a same-origin iframe can arrive with event.source === window.
+      const validSource = (frame.contentWindow && event.source === frame.contentWindow) || event.source === window;
+      if (!validSource) return;
       const d = event.data as {
         type?: string;
         id?: string;
@@ -84,14 +120,17 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         lang?: string;
         mode?: "tap" | "select";
       };
-      const ev = (window as unknown as { BookBridge?: { events?: Record<string, string> } }).BookBridge?.events;
-      if (!d || !ev) return;
+      const ev = (window as unknown as { BookBridge?: { events?: Record<string, string> } }).BookBridge?.events ?? FALLBACK_EVENTS;
+      if (!d) return;
 
       if (d.type === ev.position) {
         if (d.id !== book.id || !Number.isInteger(d.page) || (d.page ?? -1) < 0) return;
+        setSelectionPayload(null);
+        recordLocalReadingWrite(book.id);
         const nextPage = d.page!;
         window.clearTimeout(posTimer);
         posTimer = window.setTimeout(() => {
+          recordLocalReadingWrite(book.id);
           adapter.savePosition(book.id, nextPage).catch((err) => console.warn(err));
         }, delay);
         return;
@@ -99,9 +138,11 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
 
       if (d.type === ev.progress) {
         if (!Number.isFinite(d.value)) return;
+        recordLocalReadingWrite(book.id);
         const val = d.value!;
         window.clearTimeout(progTimer);
         progTimer = window.setTimeout(() => {
+          recordLocalReadingWrite(book.id);
           adapter.saveProgress(book.id, val).catch((err) => console.warn(err));
         }, delay);
         return;
@@ -110,13 +151,13 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
       if (d.type === ev.host) {
         if (d.action === "back" || d.action === "library") {
           readingBookSignal.value = null;
-          void refreshBooks();
+          void refreshBooks({ silent: true });
         } else if (d.action === "notes") {
           openAllAnnotationsModal().catch((e) => showToast(e instanceof Error ? e.message : String(e)));
         } else if (d.action === "settings") {
           readingBookSignal.value = null;
           activeTabSignal.value = "settings";
-          void refreshBooks();
+          void refreshBooks({ silent: true });
         }
         return;
       }

@@ -180,7 +180,7 @@ try {
   });
 
   function announceLocation(){if(!tornDown&&lastCfi)window.dispatchEvent(new CustomEvent(window.BookBridge.events.location,{detail:{location:{type:'epub_cfi',value:lastCfi},caption:L.section+' '+$('page').value,persist:kind==='source'&&!saveBlocked&&restored&&building}}));}
-  window.addEventListener(window.BookBridge.events.navigate,e=>{const l=e.detail?.location;if(l?.type==='epub_cfi'&&typeof l.value==='string'&&l.value.startsWith('epubcfi(')&&rendition)rendition.display(l.value).catch(showErr);});
+  window.addEventListener(window.BookBridge.events.navigate,e=>{const l=e.detail?.location;if(l?.type==='epub_cfi'&&typeof l.value==='string'&&l.value.startsWith('epubcfi(')&&l.value!==lastCfi&&rendition)rendition.display(l.value).catch(showErr);});
 
   // --- Input handlers, registered both outside and inside the sandboxed chapter document ---
   // (events inside the chapter iframe do not bubble to the outer document).
@@ -388,7 +388,10 @@ try {
   $('find').onclick = find;
   $('search').onkeydown = e => {if (e.key === 'Enter') find();};
 
+  let lastInnerW=innerWidth,lastInnerH=innerHeight;
   addEventListener('resize', () => {
+    const wChanged=innerWidth!==lastInnerW,hDelta=Math.abs(innerHeight-lastInnerH);lastInnerW=innerWidth;lastInnerH=innerHeight;
+    if(!wChanged&&hDelta>0&&hDelta<(cfg.gestures?.resize_jitter_px||0))return;
     const w = innerWidth >= cfg.spread_min_width;
     if (w !== wide) {wide = w;rebuild();}
   });

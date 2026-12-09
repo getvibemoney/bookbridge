@@ -86,6 +86,18 @@ async function callOpenAiCompatible(
   return out;
 }
 
+export interface TranslateAdapter {
+  translate(userId: string, req: TranslateRequest): Promise<TranslateResponse>;
+}
+
+export function createCloudflareTranslateAdapter(env: AppEnv): TranslateAdapter {
+  return {
+    translate(userId: string, req: TranslateRequest): Promise<TranslateResponse> {
+      return translateText(env, userId, req);
+    },
+  };
+}
+
 export async function translateText(
   env: AppEnv,
   userId: string,

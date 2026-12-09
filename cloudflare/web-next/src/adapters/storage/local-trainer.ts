@@ -1,6 +1,7 @@
 // Local-First FSRS Trainer backend implemented over IndexedDB for offline PWA mode.
 
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
+import { exportAnkiTsv, parseAnkiTsv } from "../../lib/export-protocols";
 import { reviewCard, type RatingName } from "../../lib/fsrs";
 import { randomHex32 } from "../../lib/format-converter";
 import { STORES, idbDelete, idbGet, idbGetAll, idbPut } from "./local-db";
@@ -397,14 +398,26 @@ export async function handleLocalTrainerRequest(
 
   if (pathname === "/api/trainer/export" && method === "GET") {
     const format = url.searchParams.get("format") || "csv";
-    const cards = await allCards();
+    const [cards, books] = await Promise.all([allCards(), idbGetAll<BookRecord>(STORES.BOOKS)]);
+    const bookTitles = new Map(books.map((b) => [b.id, b.title]));
     const esc = (v: string) => `"${String(v || "").replaceAll('"', '""')}"`;
     if (format === "anki") {
-      const lines = cards.map((c) => `${c.term}\t${c.translation}\t${c.context}`.replaceAll("\n", " "));
-      return new Response(lines.join("\n"), {
+      const data = exportAnkiTsv(
+        cards.map((c) => ({
+          term: c.term,
+          translation: c.translation,
+          ipa: "",
+          context: c.context,
+          book: (c.book_id ? bookTitles.get(c.book_id) : "") || c.book_title || "",
+          lang: c.lang,
+          target: c.target,
+        })),
+        tCfg.export.anki_tag,
+      );
+      return new Response(data, {
         headers: {
           "content-type": "text/tab-separated-values; charset=utf-8",
-          "content-disposition": 'attachment; filename="bookbridge-anki.tsv"',
+          "content-disposition": `attachment; filename="${tCfg.export.anki_filename}"`,
         },
       });
     }
@@ -416,6 +429,67 @@ export async function handleLocalTrainerRequest(
         "content-disposition": 'attachment; filename="bookbridge-cards.csv"',
       },
     });
+  }
+
+  if (pathname === "/api/trainer/import" && method === "POST") {
+    const tsv = typeof body?.tsv === "string" ? body.tsv : "";
+    if (!tsv.trim()) throw Object.assign(new Error("Передайте непустой файл Anki TSV."), { status: 400 });
+    const parsed = parseAnkiTsv(tsv);
+    if (!parsed.length) throw Object.assign(new Error("В файле Anki TSV не найдено карточек."), { status: 400 });
+    const existingList = await allCards();
+    const byKey = new Map(existingList.map((c) => [c.key, c]));
+    let imported = 0;
+    let updated = 0;
+    for (const row of parsed) {
+      const key = normalizeTermKey(row.term);
+      if (!key) continue;
+      const existing = byKey.get(key);
+      if (existing) {
+        const nextCard: LocalTrainerCard = {
+          ...existing,
+          translation: row.translation || existing.translation,
+          context: row.context || existing.context,
+          updated: nowSec,
+        };
+        await idbPut(STORES.TRAINER_CARDS, nextCard);
+        byKey.set(key, nextCard);
+        updated++;
+      } else {
+        const nextCard: LocalTrainerCard = {
+          id: randomHex32(),
+          term: row.term,
+          key,
+          translation: row.translation,
+          context: row.context || (row.ipa ? `[${row.ipa}]` : ""),
+          book_id: null,
+          book_title: row.book || "",
+          position: null,
+          lang: BOOKBRIDGE_CONFIG.translation.source,
+          target: BOOKBRIDGE_CONFIG.translation.target,
+          state: 1,
+          step: 0,
+          stability: null,
+          difficulty: null,
+          due: nowSec,
+          last_review: null,
+          introduced: null,
+          reps: 0,
+          lapses: 0,
+          created: nowSec,
+          updated: nowSec,
+          deleted: false,
+        };
+        await idbPut(STORES.TRAINER_CARDS, nextCard);
+        byKey.set(key, nextCard);
+        imported++;
+      }
+    }
+    return {
+      imported,
+      updated,
+      skipped: parsed.length - imported - updated,
+      counts: await computeCounts(nowSec),
+    };
   }
 
   throw Object.assign(new Error(`Неизвестный локальный маршрут тренажёра: ${pathname}`), { status: 404 });

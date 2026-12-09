@@ -923,7 +923,9 @@
       "add_duplicates": "Уже в библиотеке: {names}",
       "add_failed": "Не добавлено: {names}",
       "add_more": "и ещё {count}",
-      "add_names_shown": 3
+      "add_names_shown": 3,
+      "sync_echo_grace_ms": 6000,
+      "local_blob_cache_entries": 2
     },
     "reader": {
       "labels": {
@@ -1625,7 +1627,15 @@
         "swipe_min_px": 60,
         "swipe_max_ms": 600,
         "swipe_axis_ratio": 1.5,
-        "wheel_turn_ms": 120
+        "wheel_turn_ms": 120,
+        "touch_turn_ms": 15,
+        "long_press_ms": 380,
+        "selection_debounce_ms": 180,
+        "context_chars": 400,
+        "resize_jitter_px": 100,
+        "pinch_stale_ms": 1500,
+        "page_turn_animation_ms": 160,
+        "page_turn_lock_ms": 40
       },
       "navigation": {
         "preview_delay_ms": 80,
@@ -1655,7 +1665,15 @@
         "index_cache_max_bytes": 4194304,
         "state_timeout_ms": 2000,
         "preview_height": 300,
-        "screen_rate_min_locations": 3
+        "screen_rate_min_locations": 3,
+        "pdf_range_chunk_bytes": 262144,
+        "pdf_max_canvas_pixels_mobile": 4194304,
+        "pdf_max_canvas_pixels_desktop": 16777216,
+        "pdf_low_mem_device_gb": 4,
+        "pdf_prefetch_delay_ms": 100,
+        "pdf_swipe_scale_tolerance": 1.05,
+        "pdf_dblclick_fit_tolerance": 1.08,
+        "pdf_dblclick_zoom_factor": 1.75
       },
       "paper": {
         "default": "book",

@@ -1,7 +1,5 @@
 import type { AppEnv } from "../env";
-import { isLocalUrl } from "../core/http";
-
-const APP_NAME = "BookBridge";
+import { createCloudflareMailAdapter, type MailMessage } from "../adapters/mail";
 
 const escapeHtml = (value: string) =>
   value
@@ -10,35 +8,11 @@ const escapeHtml = (value: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
 
-interface Mail {
-  to: string;
-  subject: string;
-  text: string;
-  html: string;
+export async function sendMail(env: AppEnv, mail: MailMessage): Promise<boolean> {
+  return createCloudflareMailAdapter(env).send(mail);
 }
 
-export async function sendMail(env: AppEnv, mail: Mail): Promise<boolean> {
-  const from = env.EMAIL_FROM?.trim();
-  if (env.EMAIL && from && !from.endsWith("@example.com")) {
-    await env.EMAIL.send({
-      from: { email: from, name: APP_NAME },
-      to: mail.to,
-      subject: mail.subject,
-      text: mail.text,
-      html: mail.html,
-    });
-    return true;
-  }
-
-  // Only allow log fallback on localhost / 127.0.0.1 development servers; fail closed in production.
-  if (isLocalUrl(env.BETTER_AUTH_URL)) {
-    console.info(`[auth-email] to=${mail.to} subject=${mail.subject}\n${mail.text}`);
-    return false;
-  }
-  throw new Error("Transactional email service is not configured.");
-}
-
-function linkMail(to: string, subject: string, lead: string, url: string, tail: string): Mail {
+function linkMail(to: string, subject: string, lead: string, url: string, tail: string): MailMessage {
   return {
     to,
     subject,

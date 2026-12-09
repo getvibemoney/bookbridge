@@ -15,6 +15,7 @@ import {
   str,
 } from "../core/http";
 import { recordSyncEvent } from "../core/sync-log";
+import { exportAnkiTsv, parseAnkiTsv } from "../../web-next/src/lib/export-protocols";
 
 const RATINGS: readonly RatingName[] = ["again", "hard", "good", "easy"];
 
@@ -714,18 +715,63 @@ export async function handleTrainerRoutes(
     }
 
     const exp = t.export;
-    const lines = [
-      "#separator:tab",
-      "#html:false",
-      `#tags column:${exp.anki_fields.length + 1}`,
-      ...cards.map((c) => [...exp.anki_fields.map((f) => clean(fieldVal(c, f))), exp.anki_tag].join("\t")),
-    ];
-    return new Response(lines.join("\n") + "\n", {
+    const data = exportAnkiTsv(
+      cards.map((c) => ({
+        term: c.term,
+        translation: c.translation,
+        ipa: "",
+        context: c.context,
+        book: c.book_title,
+        lang: c.lang,
+        target: c.target,
+      })),
+      exp.anki_tag,
+    );
+    return new Response(data, {
       headers: {
-        "content-type": "text/plain; charset=utf-8",
+        "content-type": "text/tab-separated-values; charset=utf-8",
         "content-disposition": `attachment; filename="${exp.anki_filename}"`,
         "cache-control": "private, no-store",
       },
+    });
+  }
+
+  if (path === "/api/trainer/import" && method === "POST") {
+    const contentType = request.headers.get("content-type") || "";
+    let tsv = "";
+    if (contentType.includes("application/json")) {
+      const body = await asObject(request);
+      tsv = typeof body?.tsv === "string" ? body.tsv : "";
+    } else {
+      tsv = await request.text();
+    }
+    if (!tsv.trim() || tsv.length > 2 * 1024 * 1024) {
+      return fail("Передайте непустой файл Anki TSV (до 2 МБ).");
+    }
+    const parsed = parseAnkiTsv(tsv);
+    if (!parsed.length) {
+      return fail("В файле Anki TSV не найдено ни одной карточки.");
+    }
+    let imported = 0;
+    let updated = 0;
+    for (const row of parsed) {
+      try {
+        const res = await saveCardInternal(env, ctx, userId, {
+          term: row.term,
+          translation: row.translation,
+          context: row.context || (row.ipa ? `[${row.ipa}]` : ""),
+        });
+        if (res.created) imported++;
+        else updated++;
+      } catch {
+        // Skip invalid rows.
+      }
+    }
+    return json({
+      imported,
+      updated,
+      skipped: parsed.length - imported - updated,
+      counts: await computeCounts(db, userId, tsSec),
     });
   }
 

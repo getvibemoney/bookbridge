@@ -3,6 +3,7 @@
 
 import { APPEARANCE_TOKENS, BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { extractCoverBlob } from "../../lib/cover-extractor";
+import { exportAnnotationsMarkdown, exportAnnotationsW3C } from "../../lib/export-protocols";
 import { convertToPreparedEpub, extractMetadata, randomHex32, sha256Hex } from "../../lib/format-converter";
 import { STORES, idbDelete, idbGet, idbGetAll, idbPut } from "./local-db";
 import { handleLocalTrainerRequest } from "./local-trainer";
@@ -138,6 +139,17 @@ function sliceBlobWithRange(blob: Blob, requestHeaders: HeadersInit | undefined,
 export class LocalOpfsAdapter implements StorageAdapter {
   readonly mode = "local" as const;
 
+  private origBlobCache = new Map<string, Blob>();
+
+  private cacheOrigBlob(id: string, blob: Blob) {
+    if (this.origBlobCache.has(id)) this.origBlobCache.delete(id);
+    this.origBlobCache.set(id, blob);
+    if (this.origBlobCache.size > BOOKBRIDGE_CONFIG.ui.library.local_blob_cache_entries) {
+      const oldest = this.origBlobCache.keys().next().value;
+      if (oldest !== undefined) this.origBlobCache.delete(oldest);
+    }
+  }
+
   async listRawBooks(): Promise<BookRecord[]> {
     return idbGetAll<BookRecord>(STORES.BOOKS);
   }
@@ -230,6 +242,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
     };
 
     await opfsFiles.putFile(origBlobKey(id), file);
+    this.cacheOrigBlob(id, file);
     if (ext === "txt" || ext === "docx") {
       const epubBlob = await convertToPreparedEpub(file, ext, {
         title: resolvedTitle,
@@ -264,6 +277,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
   }
 
   async deletePermanently(id: string): Promise<void> {
+    this.origBlobCache.delete(id);
     await Promise.all([
       idbDelete(STORES.BOOKS, id),
       opfsFiles.deleteFile(origBlobKey(id)),
@@ -276,7 +290,11 @@ export class LocalOpfsAdapter implements StorageAdapter {
   }
 
   async getOriginalBlob(id: string): Promise<Blob | null> {
-    return opfsFiles.getFile(origBlobKey(id));
+    const cached = this.origBlobCache.get(id);
+    if (cached) return cached;
+    const blob = await opfsFiles.getFile(origBlobKey(id));
+    if (blob) this.cacheOrigBlob(id, blob);
+    return blob;
   }
 
   async getCoverBlob(id: string): Promise<Blob | null> {
@@ -812,9 +830,32 @@ export class LocalOpfsAdapter implements StorageAdapter {
       }
       if (pathname === "/api/reader/annotations/export" && method === "GET") {
         const bookId = url.searchParams.get("id");
-        const all = await idbGetAll<StoredAnnotation>(STORES.ANNOTATIONS);
-        const marks = all.filter((a) => !a.deleted && (!bookId || a.book_id === bookId));
-        return new Response(JSON.stringify({ type: "bookbridge.annotations", marks }, null, 2), {
+        const fmt = (url.searchParams.get("format") || "json").toLowerCase();
+        const [all, books] = await Promise.all([
+          idbGetAll<StoredAnnotation>(STORES.ANNOTATIONS),
+          idbGetAll<BookRecord>(STORES.BOOKS),
+        ]);
+        const bookTitles = new Map(books.map((b) => [b.id, b.title]));
+        const marks = all
+          .filter((a) => !a.deleted && (!bookId || a.book_id === bookId))
+          .map((a) => ({ ...a, book_title: bookTitles.get(a.book_id) || "" }));
+        if (fmt === "w3c" || fmt === "jsonld") {
+          return new Response(exportAnnotationsW3C(marks, books), {
+            headers: {
+              "content-type": "application/ld+json; charset=utf-8",
+              "content-disposition": 'attachment; filename="bookbridge-annotations.jsonld"',
+            },
+          });
+        }
+        if (fmt === "markdown" || fmt === "md") {
+          return new Response(exportAnnotationsMarkdown(marks, books), {
+            headers: {
+              "content-type": "text/markdown; charset=utf-8",
+              "content-disposition": 'attachment; filename="bookbridge-annotations.md"',
+            },
+          });
+        }
+        return new Response(JSON.stringify({ type: "bookbridge.annotations", version: 1, books, marks }, null, 2), {
           headers: {
             "content-type": "application/json; charset=utf-8",
             "content-disposition": 'attachment; filename="BookBridge-notes.json"',

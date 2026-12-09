@@ -21,10 +21,10 @@ export async function install({addon,reader}){
   const held=()=>pointerHeld||barHover||footerHover||touchShown||selected||!!document.getSelection()?.toString()||modalHeld()||within(document.activeElement)&&(keyboard||document.activeElement.matches('input,select,textarea'));
   function visible(value){
     if(!value&&within(document.activeElement))surface.focus({preventScroll:true});
-    shown=value;root.dataset.readerChrome=value?'visible':'hidden';bar.inert=!value;footer.inert=!keepProgress&&!value;
+    shown=value;root.dataset.readerChrome=value?'visible':'hidden';bar.inert=!value;head.inert=!value;nav.inert=!value;footer.inert=!keepProgress&&!value;
     if(!value)touchShown=false;
   }
-  function inactive(){clearTimeout(timer);clearTimeout(pending);shown=true;delete root.dataset.readerChrome;delete root.dataset.readerFocus;delete root.dataset.readerFullscreen;bar.inert=footer.inert=false;}
+  function inactive(){clearTimeout(timer);clearTimeout(pending);shown=true;delete root.dataset.readerChrome;delete root.dataset.readerFocus;delete root.dataset.readerFullscreen;bar.inert=head.inert=nav.inert=footer.inert=false;}
   function reflect(){
     const act=active();root.dataset.readerEmbedded=String(embedded());
     if(!act){if(wasActive)inactive();wasActive=false;return;}
@@ -71,6 +71,9 @@ export async function install({addon,reader}){
   }
   listen(document,'fullscreenchange',sync);
   listen(skip,'click',()=>{keyboard=true;show();bar.querySelector('button:not([disabled]):not([hidden]),a[href],input,select')?.focus();});
+  listen(bar,'pointerdown',()=>{clearTimeout(timer);});
+  listen(head,'pointerdown',()=>{clearTimeout(timer);});
+  listen(nav,'pointerdown',()=>{clearTimeout(timer);});
   listen(bar,'pointerenter',e=>{if(e.pointerType==='mouse'){barHover=true;clearTimeout(timer);}});listen(bar,'pointerleave',e=>{if(e.pointerType==='mouse'){barHover=false;arm(leave);}});
   listen(nav,'pointerenter',e=>{if(e.pointerType==='mouse'){barHover=true;clearTimeout(timer);}});listen(nav,'pointerleave',e=>{if(e.pointerType==='mouse'){barHover=false;arm(leave);}});
   listen(footer,'pointerenter',()=>{footerHover=true;});listen(footer,'pointerleave',()=>{footerHover=false;arm(leave);});
@@ -91,7 +94,7 @@ export async function install({addon,reader}){
     for(const o of observers)o.disconnect();observers.length=0;
     removers.forEach(fn=>fn());removers.length=0;
     for(const remove of [...chapters.values()])remove();
-    skip.remove();bar.inert=footer.inert=false;
+    skip.remove();bar.inert=head.inert=nav.inert=footer.inert=false;
     delete root.dataset.readerFullscreen;delete root.dataset.readerChrome;delete root.dataset.readerFocus;delete root.dataset.readerKeepProgress;delete root.dataset.readerEmbedded;
     installed.delete(document);
   }

@@ -309,6 +309,12 @@ function main() {
   // 1. Shared BookBridge static assets + reader + trainer + components
   copyStaticTree(STATIC_DIR, ASSETS_DIR);
 
+  // 1b. Optional external community plugin reference manifests (never precached or linked in default UI)
+  const communityPluginsDir = path.join(REPO_ROOT, "community-plugins");
+  if (fs.existsSync(communityPluginsDir)) {
+    copyStaticTree(communityPluginsDir, path.join(ASSETS_DIR, "community-plugins"));
+  }
+
   // 2. Generated theme, copy catalog script, and brand icon from config.json
   const tok = designTokens(CONFIG);
   const themeCss =

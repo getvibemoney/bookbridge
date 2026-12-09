@@ -1,0 +1,12 @@
+{
+  "id": "community-webseeds-p2p",
+  "name": "BEP 19 HTTPS WebSeeds Importer",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": "Клиентский разбор открытых .torrent / BEP 19 HTTPS WebSeeds источников (Internet Archive, Academic Torrents, Creative Commons) с прямым скачиванием в OPFS и 0 байт трафика через сервер BookBridge.",
+  "author": "Community Reference",
+  "license": "AGPL-3.0",
+  "entrypoint": "./plugin.mjs",
+  "permissions": ["network:https", "library:import", "storage:scoped", "ui:panel"],
+  "warning": "Сетевые запросы идут напрямую с вашего браузера на внешние HTTPS WebSeeds без участия сервера BookBridge."
+}

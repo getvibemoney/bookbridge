@@ -147,8 +147,38 @@ export function resolveThemeTokens(themeId: string): Record<string, string> | un
   return APPEARANCE_TOKENS[themeId];
 }
 
-export async function refreshBooks() {
-  loadingBooksSignal.value = true;
+const localWriteTimestamps = new Map<string, number>();
+const LOCAL_WRITE_GRACE_MS = BOOKBRIDGE_CONFIG.ui.library.sync_echo_grace_ms;
+
+export function recordLocalReadingWrite(bookId: string) {
+  if (bookId) localWriteTimestamps.set(bookId, Date.now());
+}
+if (typeof window !== "undefined") {
+  (window as unknown as { __bbRecordLocalWrite?: (id: string) => void }).__bbRecordLocalWrite = recordLocalReadingWrite;
+}
+
+function readCachedBooks(cacheKey: string): BookRecord[] | null {
+  try {
+    const raw = localStorage.getItem(cacheKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as BookRecord[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedBooks(cacheKey: string, books: BookRecord[]) {
+  try {
+    localStorage.setItem(cacheKey, JSON.stringify(books.slice(0, 250)));
+  } catch {
+    // Ignore quota errors.
+  }
+}
+
+export async function refreshBooks(opts?: { silent?: boolean }) {
+  const showLoader = !opts?.silent && booksSignal.value.length === 0;
+  if (showLoader) loadingBooksSignal.value = true;
   try {
     const [books, usage] = await Promise.all([
       adapterSignal.value.listBooks({ trash: showTrashSignal.value }),
@@ -156,6 +186,10 @@ export async function refreshBooks() {
     ]);
     booksSignal.value = books;
     storageUsageSignal.value = usage;
+    if (!showTrashSignal.value) {
+      const uid = userSignal.value?.id || "local";
+      writeCachedBooks(`bookbridge.booksCache:${uid}`, books);
+    }
   } finally {
     loadingBooksSignal.value = false;
   }
@@ -236,13 +270,17 @@ export async function importCatalogBook(
 
 export async function openBookInReader(book: BookRecord) {
   try {
-    const fresh = (await adapterSignal.value.getBook(book.id)) || book;
-    const readable = await adapterSignal.value.ensureReadable(fresh);
-    if (!readable) {
-      showToast(`Формат .${fresh.format} доступен для скачивания, но не открывается в читалке.`);
-      return;
+    const nativeFormats = new Set(["epub", "pdf", "fb2", "mobi", "azw3", "cbz"]);
+    let targetBook = book;
+    if (adapterSignal.value.mode === "local" || !nativeFormats.has(book.format)) {
+      targetBook = (await adapterSignal.value.getBook(book.id)) || book;
+      const readable = await adapterSignal.value.ensureReadable(targetBook);
+      if (!readable) {
+        showToast(`Формат .${targetBook.format} доступен для скачивания, но не открывается в читалке.`);
+        return;
+      }
     }
-    const targetFmt = fresh.format === "pdf" ? "pdf" : "epub";
+    const targetFmt = targetBook.format === "pdf" ? "pdf" : "epub";
     const engine = BOOKBRIDGE_CONFIG.ui.reader.engines.find(
       (e) => e.enabled && (e.formats as readonly string[]).includes(targetFmt),
     );
@@ -250,7 +288,7 @@ export async function openBookInReader(book: BookRecord) {
       showToast("Движок чтения для этого формата недоступен.");
       return;
     }
-    readingBookSignal.value = fresh;
+    readingBookSignal.value = targetBook;
   } catch (err) {
     showToast(err instanceof Error ? err.message : String(err));
   }
@@ -308,6 +346,7 @@ async function bootstrapAppearanceAndAi() {
   ]);
   if (appearance) {
     appearanceSignal.value = appearance;
+    (window as unknown as { __BOOKBRIDGE_APPEARANCE__?: AppearanceState }).__BOOKBRIDGE_APPEARANCE__ = appearance;
     const themeId = String(appearance.values?.theme || "paper");
     if (themeId !== "auto") {
       applyAppearanceTokens(resolveThemeTokens(themeId));
@@ -321,6 +360,13 @@ export async function bootstrapApp() {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 
+  // Hydrate cached local shelf immediately so first paint never blocks on IndexedDB/network.
+  const localCached = readCachedBooks("bookbridge.booksCache:local");
+  if (localCached?.length && booksSignal.value.length === 0) {
+    booksSignal.value = localCached;
+    loadingBooksSignal.value = false;
+  }
+
   let sessionUser: UserInfo | null = null;
   if (navigator.onLine !== false) {
     try {
@@ -329,11 +375,7 @@ export async function bootstrapApp() {
       if (sessResp.ok) {
         const sessData = (await sessResp.json().catch(() => null)) as { user?: UserInfo } | null;
         if (sessData?.user?.id) {
-          const meResp = await fetch("/api/me", { credentials: "same-origin" });
-          if (meResp.ok) {
-            const meData = (await meResp.json().catch(() => null)) as { user?: UserInfo } | null;
-            sessionUser = meData?.user || sessData.user;
-          }
+          sessionUser = sessData.user;
         }
       }
     } catch {
@@ -346,13 +388,18 @@ export async function bootstrapApp() {
     modeSignal.value = "local";
     adapterSignal.value = localAdapter;
     syncStatusSignal.value = { state: "local", label: "Локально · Офлайн" };
-    await bootstrapAppearanceAndAi();
-    await refreshBooks();
+    await Promise.all([bootstrapAppearanceAndAi(), refreshBooks({ silent: Boolean(localCached?.length) })]);
     return;
   }
 
   userSignal.value = sessionUser;
   modeSignal.value = "cloud";
+  const cloudCached = readCachedBooks(`bookbridge.booksCache:${sessionUser.id}`);
+  if (cloudCached?.length) {
+    booksSignal.value = cloudCached;
+    loadingBooksSignal.value = false;
+  }
+
   cloudAdapter = new CloudR2SyncAdapter({
     onAuthExpired: () => {
       location.assign("/cabinet");
@@ -361,20 +408,26 @@ export async function bootstrapApp() {
   adapterSignal.value = cloudAdapter;
   syncStatusSignal.value = { state: "online", label: "Облако · Online" };
 
-  let syncCursor = 0;
-  try {
-    const status = await cloudAdapter.apiJson<{
-      storage: { usedBytes: number; quotaBytes: number };
-      syncCursor: number;
-    }>("/api/cloud/status");
-    cloudAdapter.setQuota(status.storage.usedBytes, status.storage.quotaBytes);
-    syncCursor = status.syncCursor || 0;
-  } catch {
-    // Offline fallback while signed in.
-  }
+  const [meRes, statusRes] = await Promise.all([
+    fetch("/api/me", { credentials: "same-origin" })
+      .then((r) => (r.ok ? (r.json() as Promise<{ user?: UserInfo }>) : null))
+      .catch(() => null),
+    cloudAdapter
+      .apiJson<{ storage: { usedBytes: number; quotaBytes: number }; syncCursor: number }>("/api/cloud/status")
+      .catch(() => null),
+    refreshBooks({ silent: Boolean(cloudCached?.length) }),
+    bootstrapAppearanceAndAi(),
+  ]);
 
-  await bootstrapAppearanceAndAi();
-  await refreshBooks();
+  if (meRes?.user) {
+    userSignal.value = meRes.user;
+  }
+  let syncCursor = 0;
+  if (statusRes) {
+    cloudAdapter.setQuota(statusRes.storage.usedBytes, statusRes.storage.quotaBytes);
+    storageUsageSignal.value = await cloudAdapter.getStorageUsage();
+    syncCursor = statusRes.syncCursor || 0;
+  }
 
   cloudAdapter
     .countMigratableLocalBooks(localAdapter)
@@ -392,23 +445,27 @@ export async function bootstrapApp() {
     },
     onDelta: async (changes) => {
       if (changes.books?.length || changes.readingStates?.length) {
-        await refreshBooks().catch(() => {});
+        await refreshBooks({ silent: true }).catch(() => {});
       }
       const frame = document.getElementById("readerFrame") as HTMLIFrameElement | null;
       const ev = (window as unknown as { BookBridge?: { events?: Record<string, string> } }).BookBridge?.events;
       const openBook = readingBookSignal.value;
       if (frame?.contentWindow && ev && openBook && changes.readingStates?.length) {
-        const stateRow = (changes.readingStates as Array<{ bookId?: string; location?: string | null }>).find(
-          (r) => r.bookId === openBook.id && typeof r.location === "string" && r.location,
-        );
-        if (stateRow?.location) {
-          try {
-            const parsedLoc = JSON.parse(stateRow.location) as { type?: string; value?: unknown };
-            if (parsedLoc?.type && parsedLoc.value !== undefined && ev.navigate) {
-              frame.contentWindow.dispatchEvent(new CustomEvent(ev.navigate, { detail: { location: parsedLoc } }));
+        const lastLocal = localWriteTimestamps.get(openBook.id) || 0;
+        const isSelfEcho = Date.now() - lastLocal < LOCAL_WRITE_GRACE_MS;
+        if (!isSelfEcho) {
+          const stateRow = (changes.readingStates as Array<{ bookId?: string; location?: string | null }>).find(
+            (r) => r.bookId === openBook.id && typeof r.location === "string" && r.location,
+          );
+          if (stateRow?.location) {
+            try {
+              const parsedLoc = JSON.parse(stateRow.location) as { type?: string; value?: unknown };
+              if (parsedLoc?.type && parsedLoc.value !== undefined && ev.navigate) {
+                frame.contentWindow.dispatchEvent(new CustomEvent(ev.navigate, { detail: { location: parsedLoc } }));
+              }
+            } catch {
+              // Ignore malformed location JSON.
             }
-          } catch {
-            // Ignore malformed location JSON.
           }
         }
       }
@@ -416,6 +473,7 @@ export async function bootstrapApp() {
         const appearance = await cloudAdapter?.getAppearance().catch(() => null);
         if (appearance) {
           appearanceSignal.value = appearance;
+          (window as unknown as { __BOOKBRIDGE_APPEARANCE__?: AppearanceState }).__BOOKBRIDGE_APPEARANCE__ = appearance;
           const themeId = String(appearance.values?.theme || "paper");
           if (themeId !== "auto") applyAppearanceTokens(resolveThemeTokens(themeId));
           if (frame?.contentWindow && ev?.appearance) {
