@@ -1,6 +1,8 @@
 import type { JSX } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { streamFederatedSearch, type ProviderStreamStatus } from "../adapters/catalog/federated-search";
 import { listOpdsFeeds, removeOpdsFeed, saveOpdsFeed } from "../adapters/catalog/opds-universal";
+import { loadCatalogBookRamPreview, type RamPreviewResult } from "../adapters/catalog/ram-preview";
 import {
   getAllCatalogAdapters,
   getCatalogAdapter,
@@ -9,7 +11,14 @@ import {
   setAdapterEnabled,
 } from "../adapters/catalog/registry";
 import type { CatalogBookEntry, CustomOpdsFeed } from "../adapters/catalog/types";
-import { activeTabSignal, importCatalogBook, importingCatalogIdSignal, showToast } from "../state/store";
+import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
+import {
+  FORMAT_FILTERS,
+  activeTabSignal,
+  importCatalogBook,
+  importingCatalogIdSignal,
+  showToast,
+} from "../state/store";
 import { BookCover } from "./BookCover";
 import { BottomSheet } from "./BottomSheet";
 import { IconCheck, IconPlus, IconSearch } from "./Icons";
@@ -31,13 +40,55 @@ export function CatalogBookSheet({
   onClose: () => void;
 }): JSX.Element | null {
   const importingId = importingCatalogIdSignal.value;
+  const variants = entry?.variants?.length ? entry.variants : entry ? [{ format: entry.format, adapterId: entry.adapterId, sourceLabel: entry.sourceLabel || entry.adapterId, entry }] : [];
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [previewState, setPreviewState] = useState<{
+    loading: boolean;
+    error: string;
+    result: RamPreviewResult | null;
+    pageIdx: number;
+  }>({ loading: false, error: "", result: null, pageIdx: 0 });
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    abortRef.current?.abort();
+    setSelectedIdx(0);
+    setPreviewState({ loading: false, error: "", result: null, pageIdx: 0 });
+    return () => abortRef.current?.abort();
+  }, [entry?.id]);
+
   if (!entry) return null;
-  const busy = importingId === entry.id;
+  const activeVariant = variants[selectedIdx] || variants[0];
+  const activeEntry = activeVariant?.entry || entry;
+  const busy = importingId === activeEntry.id;
+
+  const startRamPreview = async () => {
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setPreviewState({ loading: true, error: "", result: null, pageIdx: 0 });
+    try {
+      const res = await loadCatalogBookRamPreview(activeEntry, ctrl.signal);
+      if (ctrl.signal.aborted) return;
+      setPreviewState({ loading: false, error: "", result: res, pageIdx: 0 });
+    } catch (err) {
+      if (ctrl.signal.aborted) return;
+      setPreviewState({
+        loading: false,
+        error: err instanceof Error ? err.message : String(err),
+        result: null,
+        pageIdx: 0,
+      });
+    }
+  };
 
   const runImport = async (openImmediately: boolean) => {
-    const book = await importCatalogBook(entry, openImmediately);
+    const book = await importCatalogBook(activeEntry, openImmediately, previewState.result?.file);
     if (book) onClose();
   };
+
+  const previewPages = previewState.result?.pages || [];
+  const activePreviewPage = previewPages[previewState.pageIdx];
 
   return (
     <BottomSheet open title="Книга из каталога" onClose={onClose}>
@@ -45,24 +96,24 @@ export function CatalogBookSheet({
         <div class="w-24 shrink-0">
           <BookCover
             book={{
-              id: entry.id,
-              sha256: entry.id,
-              title: entry.title,
-              author: entry.author,
-              name: entry.title,
-              format: entry.format,
+              id: activeEntry.id,
+              sha256: activeEntry.id,
+              title: activeEntry.title,
+              author: activeEntry.author,
+              name: activeEntry.title,
+              format: activeEntry.format,
               progress: 0,
               hasCover: false,
             }}
-            imageUrl={entry.coverUrl}
+            imageUrl={activeEntry.coverUrl || entry.coverUrl}
             compact
           />
         </div>
         <div class="min-w-0 flex-1 space-y-1.5">
-          <h3 class="m-0 text-base font-bold leading-snug break-words">{entry.title}</h3>
-          {entry.author && (
+          <h3 class="m-0 text-base font-bold leading-snug break-words">{activeEntry.title}</h3>
+          {activeEntry.author && (
             <div class="text-sm" style={{ color: "var(--color-muted)" }}>
-              {entry.author}
+              {activeEntry.author}
             </div>
           )}
           <div class="flex flex-wrap gap-1.5 pt-0.5">
@@ -70,9 +121,9 @@ export function CatalogBookSheet({
               class="px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase"
               style={{ background: "var(--color-primary-soft)", color: "var(--color-primary-text)" }}
             >
-              {entry.format}
+              {activeEntry.format}
             </span>
-            {entry.lang && (
+            {activeEntry.lang && (
               <span
                 class="px-2 py-0.5 rounded-full text-[11px] font-semibold uppercase"
                 style={{
@@ -80,10 +131,10 @@ export function CatalogBookSheet({
                   color: "var(--color-muted)",
                 }}
               >
-                {entry.lang}
+                {activeEntry.lang}
               </span>
             )}
-            {entry.sourceLabel && (
+            {activeEntry.year && (
               <span
                 class="px-2 py-0.5 rounded-full text-[11px] font-semibold"
                 style={{
@@ -91,24 +142,138 @@ export function CatalogBookSheet({
                   color: "var(--color-muted)",
                 }}
               >
-                {entry.sourceLabel}
+                {activeEntry.year}
               </span>
             )}
+            {(entry.sources?.length ? entry.sources : [activeEntry.sourceLabel]).filter(Boolean).map((src) => (
+              <span
+                key={src}
+                class="px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                style={{
+                  background: "color-mix(in srgb, var(--color-muted) 12%, transparent)",
+                  color: "var(--color-muted)",
+                }}
+              >
+                {src}
+              </span>
+            ))}
           </div>
         </div>
       </div>
 
-      {entry.summary && (
+      {variants.length > 1 && (
+        <div class="space-y-1.5">
+          <div class="text-xs font-semibold" style={{ color: "var(--color-muted)" }}>
+            Доступные форматы и источники
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            {variants.map((v, idx) => (
+              <button
+                key={`${v.adapterId}-${v.format}-${idx}`}
+                type="button"
+                class="bb-chip"
+                aria-pressed={selectedIdx === idx}
+                onClick={() => {
+                  setSelectedIdx(idx);
+                  setPreviewState({ loading: false, error: "", result: null, pageIdx: 0 });
+                }}
+              >
+                {v.format.toUpperCase()} · {v.sourceLabel}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeEntry.summary && (
         <p class="m-0 text-xs leading-relaxed line-clamp-5" style={{ color: "var(--color-muted)" }}>
-          {entry.summary}
+          {activeEntry.summary}
         </p>
       )}
 
-      {entry.license && (
+      {activeEntry.license && (
         <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
-          Лицензия: {entry.license}
+          Лицензия: {activeEntry.license}
         </div>
       )}
+
+      {/* In-RAM Quick Preview before saving to shelf */}
+      <div
+        id="catalogRamPreviewBox"
+        class="rounded-[var(--radius-md)] border p-3 space-y-2.5"
+        style={{ background: "var(--color-background)", borderColor: "var(--color-border)" }}
+      >
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-semibold">Быстрый просмотр в RAM</span>
+          <button
+            id="catalogRamPreviewBtn"
+            type="button"
+            disabled={previewState.loading || Boolean(importingId)}
+            class="bb-link-btn !min-h-[32px]"
+            onClick={() => void startRamPreview()}
+          >
+            {previewState.loading ? "Загружаю…" : previewState.result ? "Обновить" : "Открыть фрагмент"}
+          </button>
+        </div>
+
+        {previewState.error && (
+          <div class="text-xs" style={{ color: "var(--color-danger)" }}>
+            {previewState.error}
+          </div>
+        )}
+
+        {activePreviewPage && (
+          <div class="space-y-2">
+            {activePreviewPage.type === "image" ? (
+              <img
+                src={activePreviewPage.content}
+                alt={activePreviewPage.label}
+                class="w-full max-h-72 object-contain rounded-[var(--radius-sm)] border mx-auto block"
+                style={{ borderColor: "var(--color-border)", background: "var(--color-surface)" }}
+              />
+            ) : (
+              <div
+                class="p-3 rounded-[var(--radius-sm)] border text-xs leading-relaxed max-h-56 overflow-y-auto"
+                style={{
+                  borderColor: "var(--color-border)",
+                  background: "var(--color-surface)",
+                  fontFamily: "var(--font-family-book)",
+                }}
+              >
+                {activePreviewPage.content}
+              </div>
+            )}
+            <div class="flex items-center justify-between gap-2 text-[11px]" style={{ color: "var(--color-muted)" }}>
+              <span>{activePreviewPage.label}</span>
+              {previewPages.length > 1 && (
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={previewState.pageIdx <= 0}
+                    class="bb-link-btn !min-h-[28px]"
+                    onClick={() => setPreviewState((s) => ({ ...s, pageIdx: Math.max(0, s.pageIdx - 1) }))}
+                  >
+                    ‹ Назад
+                  </button>
+                  <span>
+                    {previewState.pageIdx + 1} / {previewPages.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={previewState.pageIdx >= previewPages.length - 1}
+                    class="bb-link-btn !min-h-[28px]"
+                    onClick={() =>
+                      setPreviewState((s) => ({ ...s, pageIdx: Math.min(previewPages.length - 1, s.pageIdx + 1) }))
+                    }
+                  >
+                    Вперёд ›
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
 
       <div class="space-y-2 pt-1">
         <button
@@ -127,7 +292,7 @@ export function CatalogBookSheet({
           class="bb-pill-btn w-full"
           onClick={() => void runImport(false)}
         >
-          Добавить на полку
+          {previewState.result ? "Сохранить на полку (из RAM в 1 клик)" : "Добавить на полку"}
         </button>
       </div>
     </BottomSheet>
@@ -139,11 +304,13 @@ export function CatalogView(): JSX.Element {
   const [enabledIds, setEnabledIds] = useState<Set<string>>(
     () => new Set(allAdapters.filter((a) => a.enabledByDefault).map((a) => a.id)),
   );
-  const [sourceId, setSourceId] = useState<string>("featured");
+  const [sourceId, setSourceId] = useState<string>("all");
   const [langFilter, setLangFilter] = useState<string>("all");
+  const [formatFilter, setFormatFilter] = useState<string>("all");
   const [queryInput, setQueryInput] = useState<string>("");
   const [activeQuery, setActiveQuery] = useState<string>("");
   const [entries, setEntries] = useState<CatalogBookEntry[]>(() => getStarterCatalogBooks());
+  const [streamStatuses, setStreamStatuses] = useState<ProviderStreamStatus[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [selectedBook, setSelectedBook] = useState<CatalogBookEntry | null>(null);
@@ -176,54 +343,65 @@ export function CatalogView(): JSX.Element {
     const controller = new AbortController();
     const load = async () => {
       setErrorMsg("");
-      if (sourceId === "featured") {
+      if (sourceId === "all") {
         const starters = getStarterCatalogBooks().filter(
-          (b) => enabledIds.has(b.adapterId) && (langFilter === "all" || b.lang === langFilter),
+          (b) =>
+            enabledIds.has(b.adapterId) &&
+            (langFilter === "all" || b.lang === langFilter) &&
+            (formatFilter === "all" || b.format.toLowerCase() === formatFilter),
         );
         if (!activeQuery.trim()) {
+          setStreamStatuses([]);
           setEntries(starters);
           setLoading(false);
           return;
         }
-        // Search across enabled network adapters (excluding OPDS unless feeds exist)
         setLoading(true);
         const searchTargets = allAdapters.filter(
           (a) => enabledIds.has(a.id) && (a.id !== "opds" || opdsFeeds.length > 0),
         );
-        const settled = await Promise.allSettled(
-          searchTargets.map((a) =>
-            a.search(activeQuery, {
-              lang: langFilter,
-              feedId: selectedFeedId || undefined,
-              signal: controller.signal,
-            }),
-          ),
+        await streamFederatedSearch(
+          searchTargets,
+          activeQuery,
+          {
+            lang: langFilter,
+            format: formatFilter,
+            feedId: selectedFeedId || undefined,
+            signal: controller.signal,
+            timeoutMs: BOOKBRIDGE_CONFIG.catalog.federated.adapter_timeout_ms,
+          },
+          (update) => {
+            if (controller.signal.aborted) return;
+            setStreamStatuses(update.statuses);
+            setEntries(update.entries);
+            if (update.entries.length > 0) setLoading(false);
+            if (update.done) {
+              setLoading(false);
+              if (update.entries.length === 0) {
+                const firstErr = update.statuses.find((s) => s.state === "error")?.error;
+                if (firstErr) setErrorMsg(firstErr);
+              }
+            }
+          },
         );
-        if (controller.signal.aborted) return;
-        const merged: CatalogBookEntry[] = [];
-        const errors: string[] = [];
-        for (const res of settled) {
-          if (res.status === "fulfilled") merged.push(...res.value);
-          else errors.push(res.reason instanceof Error ? res.reason.message : String(res.reason));
-        }
-        setEntries(merged);
-        if (!merged.length && errors.length) setErrorMsg(errors[0]);
-        setLoading(false);
         return;
       }
 
       const adapter = getCatalogAdapter(sourceId);
       if (!adapter) return;
       if (adapter.id === "opds" && opdsFeeds.length === 0) {
+        setStreamStatuses([]);
         setEntries([]);
         setLoading(false);
         return;
       }
 
       setLoading(true);
+      setStreamStatuses([{ id: adapter.id, label: adapter.label, state: "pending", count: 0 }]);
       try {
         const opts = {
           lang: langFilter,
+          format: formatFilter,
           feedId: selectedFeedId || undefined,
           signal: controller.signal,
         };
@@ -232,10 +410,13 @@ export function CatalogView(): JSX.Element {
           : await adapter.browseFeatured(opts);
         if (controller.signal.aborted) return;
         setEntries(items);
+        setStreamStatuses([{ id: adapter.id, label: adapter.label, state: "done", count: items.length }]);
       } catch (err) {
         if (controller.signal.aborted) return;
         setEntries([]);
-        setErrorMsg(err instanceof Error ? err.message : String(err));
+        const msg = err instanceof Error ? err.message : String(err);
+        setErrorMsg(msg);
+        setStreamStatuses([{ id: adapter.id, label: adapter.label, state: "error", count: 0, error: msg }]);
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
@@ -243,7 +424,7 @@ export function CatalogView(): JSX.Element {
 
     void load();
     return () => controller.abort();
-  }, [sourceId, langFilter, activeQuery, enabledIds, selectedFeedId, opdsFeeds.length]);
+  }, [sourceId, langFilter, formatFilter, activeQuery, enabledIds, selectedFeedId, opdsFeeds.length]);
 
   const onSubmitSearch = (e: Event) => {
     e.preventDefault();
@@ -284,11 +465,20 @@ export function CatalogView(): JSX.Element {
     const next = await setAdapterEnabled(id, !enabledIds.has(id));
     setEnabledIds(next);
     if (sourceId === id && !next.has(id)) {
-      setSourceId("featured");
+      setSourceId("all");
     }
   };
 
   const enabledAdapters = allAdapters.filter((a) => enabledIds.has(a.id));
+  const visibleEntries = entries.filter((item) => {
+    if (langFilter !== "all" && item.lang && item.lang.toLowerCase() !== langFilter) return false;
+    if (formatFilter === "all") return true;
+    const formats = item.variants?.length ? item.variants.map((v) => v.format.toLowerCase()) : [item.format.toLowerCase()];
+    if (formatFilter === "djvu") return formats.some((f) => f === "djvu" || f === "djv");
+    if (formatFilter === "mobi") return formats.some((f) => f === "mobi" || f === "azw3");
+    if (formatFilter === "html") return formats.some((f) => f === "html" || f === "htm");
+    return formats.includes(formatFilter);
+  });
 
   return (
     <div class="pb-24 lg:pb-10">
@@ -320,8 +510,8 @@ export function CatalogView(): JSX.Element {
         </div>
       </header>
 
-      <div class="max-w-6xl mx-auto px-4 lg:px-8 pt-3 space-y-3.5">
-        {/* 1-row Search Bar */}
+      <div class="max-w-6xl mx-auto px-4 lg:px-8 pt-3 space-y-3">
+        {/* 1-row Federated Search Bar */}
         <form class="flex gap-2" onSubmit={onSubmitSearch}>
           <div class="relative flex-1 flex items-center min-w-0">
             <span class="absolute left-3 pointer-events-none" style={{ color: "var(--color-muted)" }}>
@@ -331,7 +521,7 @@ export function CatalogView(): JSX.Element {
               id="catalogSearch"
               type="search"
               class="bb-search-input"
-              placeholder="Поиск классики по названию или автору…"
+              placeholder="Единый поиск по всем открытым библиотекам…"
               aria-label="Поиск по каталогу"
               value={queryInput}
               onInput={(e) => {
@@ -351,12 +541,12 @@ export function CatalogView(): JSX.Element {
           <button
             type="button"
             role="tab"
-            data-catalog-source="featured"
+            data-catalog-source="all"
             class="bb-chip"
-            aria-pressed={sourceId === "featured"}
-            onClick={() => setSourceId("featured")}
+            aria-pressed={sourceId === "all"}
+            onClick={() => setSourceId("all")}
           >
-            Стартовая классика
+            Все источники
           </button>
           {enabledAdapters.map((a) => (
             <button
@@ -373,20 +563,76 @@ export function CatalogView(): JSX.Element {
           ))}
         </div>
 
-        {/* Language Filter Chips */}
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="group" aria-label="Язык книг">
-          {LANG_FILTERS.map((l) => (
+        {/* Format & Language Filter Chips */}
+        <div class="space-y-1.5">
+          <div id="catalogFormatFilters" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="group" aria-label="Формат книг">
             <button
-              key={l.id}
               type="button"
               class="bb-chip"
-              aria-pressed={langFilter === l.id}
-              onClick={() => setLangFilter(l.id)}
+              data-catalog-format="all"
+              aria-pressed={formatFilter === "all"}
+              onClick={() => setFormatFilter("all")}
             >
-              {l.label}
+              Все форматы
             </button>
-          ))}
+            {FORMAT_FILTERS.map((fmt) => (
+              <button
+                key={fmt.id}
+                type="button"
+                class="bb-chip"
+                data-catalog-format={fmt.id}
+                aria-pressed={formatFilter === fmt.id}
+                onClick={() => setFormatFilter(fmt.id)}
+              >
+                {fmt.label}
+              </button>
+            ))}
+          </div>
+
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="group" aria-label="Язык книг">
+            {LANG_FILTERS.map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                class="bb-chip"
+                aria-pressed={langFilter === l.id}
+                onClick={() => setLangFilter(l.id)}
+              >
+                {l.label}
+              </button>
+            ))}
+          </div>
         </div>
+
+        {/* Progressive Federated Streaming Status Pills */}
+        {streamStatuses.length > 0 && (
+          <div id="catalogStreamStatus" class="flex flex-wrap items-center gap-1.5 text-[11px]">
+            {streamStatuses.map((s) => (
+              <span
+                key={s.id}
+                data-stream-provider={s.id}
+                data-stream-state={s.state}
+                class="px-2 py-0.5 rounded-full font-semibold"
+                style={{
+                  background:
+                    s.state === "done"
+                      ? "color-mix(in srgb, var(--color-success) 12%, transparent)"
+                      : s.state === "error"
+                        ? "color-mix(in srgb, var(--color-danger) 12%, transparent)"
+                        : "var(--color-primary-soft)",
+                  color:
+                    s.state === "done"
+                      ? "var(--color-success)"
+                      : s.state === "error"
+                        ? "var(--color-danger)"
+                        : "var(--color-primary-text)",
+                }}
+              >
+                {s.label}: {s.state === "pending" ? "…" : s.state === "done" ? `${s.count}` : "ошибка"}
+              </span>
+            ))}
+          </div>
+        )}
 
         {/* Custom OPDS Feed Switcher / Setup */}
         {sourceId === "opds" && (
@@ -429,11 +675,11 @@ export function CatalogView(): JSX.Element {
         )}
 
         {/* Loading / Error / Empty / Results */}
-        {loading ? (
+        {loading && visibleEntries.length === 0 ? (
           <div class="py-12 text-center text-sm" style={{ color: "var(--color-muted)" }}>
-            Загружаю каталог…
+            Ищу в открытых библиотеках…
           </div>
-        ) : errorMsg ? (
+        ) : errorMsg && visibleEntries.length === 0 ? (
           <div
             class="p-5 rounded-[var(--radius-lg)] border text-center space-y-2"
             style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
@@ -443,14 +689,14 @@ export function CatalogView(): JSX.Element {
               {errorMsg}
             </p>
           </div>
-        ) : entries.length === 0 ? (
+        ) : visibleEntries.length === 0 ? (
           <div
             class="p-6 rounded-[var(--radius-lg)] border text-center space-y-2"
             style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
           >
             <div class="text-sm font-bold">Ничего не найдено</div>
             <p class="m-0 text-xs" style={{ color: "var(--color-muted)" }}>
-              Попробуйте другой запрос, язык или библиотеку.
+              Попробуйте другой запрос, формат, язык или источник.
             </p>
           </div>
         ) : (
@@ -458,43 +704,52 @@ export function CatalogView(): JSX.Element {
             id="catalogResults"
             class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-x-3.5 gap-y-5"
           >
-            {entries.map((entry) => (
-              <article key={entry.id} class="bb-book-card min-w-0">
-                <button
-                  type="button"
-                  class="bb-cover-btn"
-                  data-catalog-entry={entry.id}
-                  onClick={() => setSelectedBook(entry)}
-                >
-                  <BookCover
-                    book={{
-                      id: entry.id,
-                      sha256: entry.id,
-                      title: entry.title,
-                      author: entry.author,
-                      name: entry.title,
-                      format: entry.format,
-                      progress: 0,
-                      hasCover: false,
-                    }}
-                    imageUrl={entry.coverUrl}
-                  />
-                  <div class="mt-2 min-w-0">
-                    <div class="text-xs sm:text-sm font-semibold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
-                      {entry.title}
+            {visibleEntries.map((entry) => {
+              const formatBadge = entry.variants?.length
+                ? [...new Set(entry.variants.map((v) => v.format.toUpperCase()))].join(" · ")
+                : entry.format.toUpperCase();
+              return (
+                <article key={entry.id} class="bb-book-card min-w-0">
+                  <button
+                    type="button"
+                    class="bb-cover-btn"
+                    data-catalog-entry={entry.id}
+                    onClick={() => setSelectedBook(entry)}
+                  >
+                    <BookCover
+                      book={{
+                        id: entry.id,
+                        sha256: entry.id,
+                        title: entry.title,
+                        author: entry.author,
+                        name: entry.title,
+                        format: entry.format,
+                        progress: 0,
+                        hasCover: false,
+                      }}
+                      imageUrl={entry.coverUrl}
+                    />
+                    <div class="mt-2 min-w-0">
+                      <div class="text-xs sm:text-sm font-semibold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
+                        {entry.title}
+                      </div>
+                      <div class="text-[11px] truncate mt-0.5" style={{ color: "var(--color-muted)" }}>
+                        {entry.author || entry.sourceLabel || formatBadge}
+                      </div>
+                      <div class="text-[10px] font-semibold uppercase truncate mt-0.5" style={{ color: "var(--color-primary-text)" }}>
+                        {formatBadge}
+                        {entry.sources && entry.sources.length > 1 ? ` · ${entry.sources.length} ист.` : ""}
+                      </div>
                     </div>
-                    <div class="text-[11px] truncate mt-0.5" style={{ color: "var(--color-muted)" }}>
-                      {entry.author || entry.sourceLabel || entry.format.toUpperCase()}
-                    </div>
-                  </div>
-                </button>
-              </article>
-            ))}
+                  </button>
+                </article>
+              );
+            })}
           </div>
         )}
       </div>
 
-      {/* 2-click Book Detail & Import Sheet */}
+      {/* 2-click Book Detail, RAM Quick Preview & Import Sheet */}
       <CatalogBookSheet entry={selectedBook} onClose={() => setSelectedBook(null)} />
 
       {/* Sources & Personal OPDS Management Sheet */}

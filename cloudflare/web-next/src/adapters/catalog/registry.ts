@@ -1,6 +1,8 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { STORES, idbGet, idbPut } from "../storage/local-db";
+import { ArxivAdapter } from "./arxiv";
 import { GutendexAdapter } from "./gutendex";
+import { InternetArchiveAdapter } from "./internet-archive";
 import { OpenLibraryAdapter } from "./open-library";
 import { OpdsUniversalAdapter } from "./opds-universal";
 import { StandardEbooksAdapter } from "./standard-ebooks";
@@ -14,6 +16,8 @@ const ADAPTERS: readonly CatalogAdapter[] = [
   new GutendexAdapter(),
   new WikisourceAdapter(),
   new OpenLibraryAdapter(),
+  new InternetArchiveAdapter(),
+  new ArxivAdapter(),
   new OpdsUniversalAdapter(),
 ];
 

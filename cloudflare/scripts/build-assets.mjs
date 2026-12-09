@@ -415,6 +415,8 @@ function main() {
       "/reader/loader.mjs",
       "/reader/reader.css",
       "/reader/reader.mjs",
+      "/reader/djvu-reader.mjs",
+      "/reader/djvujs/djvu.js",
       "/reader/epub-reader.mjs",
       "/reader/foliate-reader.mjs",
       "/reader/bilingual.mjs",

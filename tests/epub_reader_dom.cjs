@@ -498,8 +498,9 @@ test('EPUB scrub preview draws the target page in one reusable hidden rendition 
 
 test('EPUB hands the paper to the rendition: a ratio sheet fixes spread to its columns, screen keeps the configured breakpoint',async()=>{
  const run=async(opts,pick=f=>f.renderOptions[0][1])=>{const f=makeDom(opts);try{await f.ready();return {o:{...pick(f)},paper:f.pane.dataset.paper};}finally{f.dom.window.close();}};
- let r=await run({bounds:BOX});assert.equal(r.paper,'book');assert.equal(r.o.spread,'always');assert.equal(r.o.minSpreadWidth,0,'the sheet decides the columns, not the window width');
- r=await run({bounds:{width:390,height:740}});assert.equal(r.o.spread,'none','a phone-sized sheet is one compact column');assert.equal(r.o.minSpreadWidth,0);
+ let r=await run({bounds:BOX});assert.equal(r.paper,'screen');assert.equal(r.o.spread,'auto');assert.equal(r.o.minSpreadWidth,CFG.spread_min_width);
+ r=await run({bounds:BOX,appearance:{paper:'book'}});assert.equal(r.paper,'book');assert.equal(r.o.spread,'always');assert.equal(r.o.minSpreadWidth,0,'the sheet decides the columns, not the window width');
+ r=await run({bounds:{width:390,height:740},appearance:{paper:'book'}});assert.equal(r.o.spread,'none','a phone-sized sheet is one compact column');assert.equal(r.o.minSpreadWidth,0);
  r=await run({bounds:BOX,appearance:{paper:'screen'}});assert.equal(r.paper,'screen');assert.equal(r.o.spread,'auto');assert.equal(r.o.minSpreadWidth,CFG.spread_min_width);
  r=await run({bounds:BOX,appearance:{paper:'screen'},innerWidth:CFG.spread_min_width-1});assert.equal(r.o.spread,'none');assert.equal(r.o.minSpreadWidth,CFG.spread_min_width);
  r=await run({bounds:BOX,appearance:{paper:'a4'}});assert.equal(r.paper,'a4');assert.equal(r.o.minSpreadWidth,0);assert.equal(r.o.spread,'always');
@@ -524,7 +525,7 @@ test('fixed-layout EPUB has no book sheet: only physical formats, a saved book f
 });
 
 test('EPUB wheel zoom scales the sheet around the cursor without reflowing, flags touch panning, clamps, saves the settled value and resets from the HUD',async()=>{
- const f=makeDom({bounds:BOX,settleMs:20,saveDelay:20});try{
+ const f=makeDom({bounds:BOX,appearance:{paper:'book'},settleMs:20,saveDelay:20});try{
   await f.ready();const pane=f.pane,hud=f.$('zoomHud'),css=n=>parseFloat(pane.style.getPropertyValue(n)),Z=f.cfg.zoom,page={document:{documentElement:{style:{}}}},renders=f.renderCount();f.contentsList.push(page);
   assert.equal(css('--paper-zoom'),1);assert.equal(pane.dataset.zoomed,'false');assert.equal(hud.hidden,true);
   const before=pane.getBoundingClientRect(),fx=(640-before.left)/before.width,fy=(360-before.top)/before.height,z=Math.exp(200*Z.wheel_speed);
@@ -532,7 +533,8 @@ test('EPUB wheel zoom scales the sheet around the cursor without reflowing, flag
   const after=pane.getBoundingClientRect();assert.ok(Math.abs(after.left+fx*after.width-640)<1e-6&&Math.abs(after.top+fy*after.height-360)<1e-6,'the point under the cursor stays put');
   assert.equal(hud.hidden,false);assert.equal(hud.textContent,Math.round(z*100)+'%');assert.equal(f.renderCount(),renders,'zoom is a scale of the laid-out sheet, never a re-layout');
   await tick(120);assert.equal(state(f).at(-1).changes.zoom,Math.round(z*100)/100,'only the settled value is written');assert.equal(state(f).filter(b=>b.changes.zoom!==null).length,1);
-  assert.equal(wheel(f,{deltaY:100}).defaultPrevented,true,'a plain wheel zooms the one-page view');assert.ok(css('--paper-zoom')<z);
+  assert.equal(wheel(f,{deltaY:100}).defaultPrevented,false,'a plain wheel scrolls instead of zooming when wheel_plain is false');
+  assert.equal(wheel(f,{deltaY:100,ctrlKey:true}).defaultPrevented,true);assert.ok(css('--paper-zoom')<z);
   wheel(f,{deltaY:-1e6,ctrlKey:true});assert.equal(css('--paper-zoom'),Z.max);wheel(f,{deltaY:1e6,ctrlKey:true});assert.equal(css('--paper-zoom'),Z.min);assert.equal(pane.dataset.zoomed,'false','zoomed out is not zoomed in');assert.equal(page.document.documentElement.style.touchAction,'pan-y');
   wheel(f,{deltaY:-800,ctrlKey:true});assert.ok(css('--paper-zoom')>1);f.$('readingMode').value='vertical';f.$('readingMode').dispatchEvent(new f.win.Event('change'));await tick(30);const kept=css('--paper-zoom');
   assert.equal(wheel(f,{deltaY:100}).defaultPrevented,false,'a plain wheel scrolls a continuous column');assert.equal(css('--paper-zoom'),kept);
@@ -541,7 +543,7 @@ test('EPUB wheel zoom scales the sheet around the cursor without reflowing, flag
 });
 
 test('EPUB wheel inside a chapter document is mapped through its frame; a screen sheet and a plain wheel on it do not zoom',async()=>{
- const f=makeDom({bounds:BOX});try{
+ const f=makeDom({bounds:BOX,appearance:{paper:'book'}});try{
   await f.ready();const frame={offsetWidth:400,getBoundingClientRect:()=>({left:100,top:50,width:800,height:600})},css=n=>parseFloat(f.pane.style.getPropertyValue(n)),doc=f.doc,unbound=[];
   f.contentHooks[0]({window:{frameElement:frame,addEventListener(){},removeEventListener(){},getSelection:()=>({toString:()=>''})},document:doc,on:(ev,fn)=>unbound.push(fn),sectionIndex:0});
   const before=f.pane.getBoundingClientRect();wheel(f,{deltaY:-200,ctrlKey:true,clientX:100,clientY:60},doc);
@@ -557,7 +559,7 @@ test('EPUB wheel inside a chapter document is mapped through its frame; a screen
 });
 
 test('EPUB restores a saved zoom and reset-view returns text size, sheet and zoom together, including the zoomed state',async()=>{
- const f=makeDom({bounds:BOX,appearance:{font_size:26,zoom:1.5}});try{
+ const f=makeDom({bounds:BOX,appearance:{paper:'book',font_size:26,zoom:1.5}});try{
   await f.ready();const css=n=>parseFloat(f.pane.style.getPropertyValue(n)),page=f.doc.documentElement;
   assert.equal(css('--paper-zoom'),1.5);assert.equal(f.pane.dataset.zoomed,'true');assert.equal(f.getFont(),'26px');f.contentHooks[0]({window:f.win,document:f.doc,on:()=>{},sectionIndex:0});assert.equal(page.style.touchAction,'pan-x pan-y','a chapter opened while zoomed starts with two-way panning');
   const renders=f.renderCount();f.contentsList.push({document:f.doc});f.$('resetAppearance').click();

@@ -17,7 +17,7 @@ import { toPublicBook } from "./books";
 
 const LOCATION_PROTOCOL = 1;
 
-function readerDefaults(engine: "pdf" | "epub") {
+function readerDefaults(engine: "pdf" | "epub" | "djvu") {
   const r = BOOKBRIDGE_CONFIG.ui.reader;
   if (engine === "epub") {
     return {
@@ -32,7 +32,7 @@ function readerDefaults(engine: "pdf" | "epub") {
   };
 }
 
-function validateReaderStateValues(engine: "pdf" | "epub", values: Record<string, unknown>) {
+function validateReaderStateValues(engine: "pdf" | "epub" | "djvu", values: Record<string, unknown>) {
   const r = BOOKBRIDGE_CONFIG.ui.reader;
   const allowedKeys = engine === "epub" ? new Set(["font_size", "paper", "zoom"]) : new Set(["scale", "paper"]);
   for (const k of Object.keys(values)) {
@@ -441,7 +441,7 @@ export async function handleReaderRoutes(
       const bookId = url.searchParams.get("id");
       const rawEngine = url.searchParams.get("engine");
       const engine = rawEngine === "foliate" ? "epub" : rawEngine;
-      if (!bookId || (engine !== "pdf" && engine !== "epub") || (kind !== "source" && kind !== "output")) {
+      if (!bookId || (engine !== "pdf" && engine !== "epub" && engine !== "djvu") || (kind !== "source" && kind !== "output")) {
         return fail("Неверные параметры состояния читалки.");
       }
       const row = await db
@@ -479,7 +479,7 @@ export async function handleReaderRoutes(
       if (
         (kind !== "source" && kind !== "output") ||
         !bookId ||
-        (engine !== "pdf" && engine !== "epub") ||
+        (engine !== "pdf" && engine !== "epub" && engine !== "djvu") ||
         !writer ||
         !HEX32_RE.test(writer) ||
         seq === null ||

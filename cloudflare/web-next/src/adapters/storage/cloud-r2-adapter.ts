@@ -105,7 +105,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
     const name = file.name || "book";
     const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
     if (!CLOUD_FORMATS.has(ext)) {
-      throw new Error(`Формат .${ext || "?"} пока не поддерживается в облаке. Доступны EPUB, PDF, FB2, TXT и DOCX.`);
+      throw new Error(`Формат .${ext || "?"} не поддерживается в облаке.`);
     }
 
     const [buf, meta] = await Promise.all([file.arrayBuffer(), extractMetadata(file, ext)]);
@@ -129,7 +129,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
       contentType: file.type || "application/octet-stream",
     });
 
-    if (ext === "txt" || ext === "docx") {
+    if (["txt", "docx", "html", "htm", "md"].includes(ext)) {
       const epubBlob = await convertToPreparedEpub(file, ext, {
         title: resolvedTitle,
         author: resolvedAuthor,
@@ -174,8 +174,8 @@ export class CloudR2SyncAdapter implements StorageAdapter {
   }
 
   async ensureReadable(book: BookRecord): Promise<boolean> {
-    if (["epub", "pdf", "fb2", "mobi", "azw3", "cbz"].includes(book.format)) return true;
-    if (book.format !== "txt" && book.format !== "docx") return false;
+    if (["epub", "pdf", "djvu", "djv", "fb2", "mobi", "azw3", "cbz"].includes(book.format)) return true;
+    if (!["txt", "docx", "html", "htm", "md"].includes(book.format)) return false;
     const head = await fetch(`/api/reader/book?id=${encodeURIComponent(book.id)}`, {
       method: "HEAD",
       credentials: "same-origin",

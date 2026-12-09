@@ -298,7 +298,10 @@
       "djv",
       "mobi",
       "azw3",
-      "cbz"
+      "cbz",
+      "html",
+      "htm",
+      "md"
     ],
     "output": [
       "pdf",
@@ -981,6 +984,7 @@
         "progress_book": "{current} / {total}",
         "progress_chapter": "§{section} · {current} / {total}",
         "zoom_reset": "Вернуть обычный масштаб",
+        "zoom_gestures": "Масштаб жестами",
         "download_original": "Скачать оригинал"
       },
       "modes": [
@@ -1035,8 +1039,7 @@
           "enabled": true,
           "label": "PDF.js",
           "formats": [
-            "pdf",
-            "djvu"
+            "pdf"
           ],
           "module": "reader.mjs",
           "scripts": [],
@@ -1050,7 +1053,10 @@
             "epub",
             "fb2",
             "docx",
-            "txt"
+            "txt",
+            "html",
+            "htm",
+            "md"
           ],
           "module": "epub-reader.mjs",
           "scripts": [
@@ -1059,6 +1065,20 @@
           ],
           "source_url": "https://github.com/futurepress/epub.js",
           "reflowable": true
+        },
+        {
+          "id": "djvu",
+          "enabled": true,
+          "label": "DjVu.js",
+          "formats": [
+            "djvu",
+            "djv"
+          ],
+          "module": "djvu-reader.mjs",
+          "scripts": [
+            "djvujs/djvu.js"
+          ],
+          "source_url": "https://github.com/RussCoder/djvujs"
         },
         {
           "id": "foliate",
@@ -1676,7 +1696,7 @@
         "pdf_dblclick_zoom_factor": 1.75
       },
       "paper": {
-        "default": "book",
+        "default": "screen",
         "inset": 16,
         "formats": [
           {
@@ -1730,7 +1750,8 @@
       "zoom": {
         "min": 0.5,
         "max": 3,
-        "wheel_plain": true,
+        "wheel_plain": false,
+        "gestures_enabled": true,
         "wheel_speed": 0.0015,
         "wheel_line_px": 16,
         "hud_ms": 1400,
@@ -2371,6 +2392,7 @@
           "static/reader/foliate-reader.mjs",
           "static/reader/bilingual.mjs",
           "static/reader/reader.mjs",
+          "static/reader/djvu-reader.mjs",
           "static/reader/session.mjs",
           "static/reader/paper.mjs",
           "static/reader/chrome.mjs",
@@ -3264,6 +3286,12 @@
       "max_redirects": 3,
       "rate_limit_per_min": 60
     },
+    "federated": {
+      "adapter_timeout_ms": 12000,
+      "preview_max_chars": 3600,
+      "preview_page_chars": 1100,
+      "preview_max_pdf_pages": 2
+    },
     "adapters": [
       {
         "id": "standard_ebooks",
@@ -3325,6 +3353,36 @@
         ],
         "description": "Открытый каталог изданий и прямых public-domain EPUB/PDF из Internet Archive.",
         "site_url": "https://openlibrary.org"
+      },
+      {
+        "id": "internet_archive",
+        "label": "Internet Archive",
+        "badge": "EPUB · PDF · DjVu",
+        "protocol": "archive",
+        "enabled_by_default": true,
+        "supports_search": true,
+        "languages": [
+          "en",
+          "ru",
+          "de",
+          "fr",
+          "es"
+        ],
+        "description": "Прямой поиск по текстам Internet Archive с выбором формата EPUB, PDF, DjVu и TXT.",
+        "site_url": "https://archive.org"
+      },
+      {
+        "id": "arxiv",
+        "label": "arXiv",
+        "badge": "PDF · Open Access",
+        "protocol": "arxiv",
+        "enabled_by_default": true,
+        "supports_search": true,
+        "languages": [
+          "en"
+        ],
+        "description": "Открытый архив научных статей и препринтов по математике, физике и CS в PDF.",
+        "site_url": "https://arxiv.org"
       },
       {
         "id": "opds",

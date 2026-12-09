@@ -1,7 +1,9 @@
-// Client-side format metadata & FB2/TXT/DOCX -> EPUB assembly (using bundled JSZip).
-// Originals remain untouched; prepared EPUB is cached separately for epub-reader.mjs.
+import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 
-export const CLOUD_FORMATS = new Set(["epub", "pdf", "fb2", "txt", "docx", "mobi", "azw3", "cbz"]);
+// Client-side format metadata & FB2/TXT/DOCX/HTML/Markdown -> EPUB assembly (using bundled JSZip).
+// Originals remain untouched; prepared EPUB is cached separately for reader engines.
+
+export const CLOUD_FORMATS = new Set<string>(BOOKBRIDGE_CONFIG.formats.input);
 
 export interface BookMetadata {
   title: string;
@@ -156,6 +158,34 @@ export async function extractMetadata(file: File | Blob & { name?: string }, for
     }
   }
 
+  if (format === "html" || format === "htm") {
+    try {
+      const raw = await file.text();
+      const doc = new DOMParser().parseFromString(raw, "text/html");
+      const title =
+        doc.querySelector("title")?.textContent?.trim() ||
+        doc.querySelector("h1")?.textContent?.trim();
+      const author = doc.querySelector('meta[name="author" i]')?.getAttribute("content")?.trim() || "";
+      return { title: title || fallbackTitle, author, characters: raw.length };
+    } catch {
+      return { title: fallbackTitle, author: "" };
+    }
+  }
+
+  if (format === "md") {
+    try {
+      const raw = await file.text();
+      const heading = /^#\s+(.+)$/m.exec(raw)?.[1]?.trim();
+      return { title: heading || fallbackTitle, author: "", characters: raw.length };
+    } catch {
+      return { title: fallbackTitle, author: "" };
+    }
+  }
+
+  if (format === "djvu" || format === "djv") {
+    return { title: fallbackTitle, author: "" };
+  }
+
   return { title: fallbackTitle, author: "" };
 }
 
@@ -299,5 +329,138 @@ export async function convertToPreparedEpub(
     });
   }
 
+  if (format === "html" || format === "htm") {
+    const raw = await file.text();
+    const doc = new DOMParser().parseFromString(raw, "text/html");
+    for (const bad of Array.from(doc.querySelectorAll("script,style,iframe,object,embed,form,base,link,meta"))) {
+      bad.remove();
+    }
+    for (const el of Array.from(doc.querySelectorAll("*"))) {
+      for (const attr of Array.from(el.attributes)) {
+        if (/^on/i.test(attr.name) || attr.name === "srcdoc" || attr.name === "srcset") {
+          el.removeAttribute(attr.name);
+        }
+      }
+    }
+    const serialized = new XMLSerializer().serializeToString(doc.body);
+    const inner = serialized.replace(/^<body[^>]*>/i, "").replace(/<\/body>$/i, "").trim();
+    return buildEpubBlob({
+      title: metadata.title,
+      author: metadata.author,
+      chapters: [{ title: metadata.title, html: inner || "<p></p>" }],
+    });
+  }
+
+  if (format === "md") {
+    const raw = await file.text();
+    const chapters = markdownToChapters(raw, metadata.title);
+    return buildEpubBlob({
+      title: metadata.title,
+      author: metadata.author,
+      chapters,
+    });
+  }
+
   return null;
+}
+
+function inlineMdToXhtml(src: string): string {
+  const escaped = escapeXml(src);
+  return escaped
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/__([^_]+)__/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+    .replace(/_([^_]+)_/g, "<em>$1</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>');
+}
+
+function markdownToChapters(raw: string, fallbackTitle: string): Array<{ title: string; html: string }> {
+  const lines = raw.replace(/\r\n?/g, "\n").split("\n");
+  const chapters: Array<{ title: string; html: string }> = [];
+  let currentTitle = fallbackTitle;
+  let blocks: string[] = [];
+  let para: string[] = [];
+  let listItems: string[] = [];
+  let inCode = false;
+  let codeLines: string[] = [];
+
+  const flushPara = () => {
+    if (!para.length) return;
+    blocks.push(`<p>${inlineMdToXhtml(para.join(" "))}</p>`);
+    para = [];
+  };
+  const flushList = () => {
+    if (!listItems.length) return;
+    blocks.push(`<ul>${listItems.map((it) => `<li>${inlineMdToXhtml(it)}</li>`).join("")}</ul>`);
+    listItems = [];
+  };
+
+  for (const line of lines) {
+    if (/^```/.test(line.trim())) {
+      flushPara();
+      flushList();
+      if (inCode) {
+        blocks.push(`<pre><code>${escapeXml(codeLines.join("\n"))}</code></pre>`);
+        codeLines = [];
+        inCode = false;
+      } else {
+        inCode = true;
+      }
+      continue;
+    }
+    if (inCode) {
+      codeLines.push(line);
+      continue;
+    }
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flushPara();
+      flushList();
+      continue;
+    }
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      flushPara();
+      flushList();
+      blocks.push("<hr/>");
+      continue;
+    }
+    const hMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
+    if (hMatch) {
+      flushPara();
+      flushList();
+      const level = hMatch[1].length;
+      const headingText = hMatch[2].replace(/\s+#*$/, "").trim();
+      if (level <= 2 && blocks.length > 0) {
+        chapters.push({ title: currentTitle, html: blocks.join("\n") });
+        blocks = [];
+      }
+      if (level <= 2) currentTitle = headingText;
+      blocks.push(`<h${level}>${inlineMdToXhtml(headingText)}</h${level}>`);
+      continue;
+    }
+    const liMatch = /^(?:[-*+]|\d+\.)\s+(.+)$/.exec(trimmed);
+    if (liMatch) {
+      flushPara();
+      listItems.push(liMatch[1]);
+      continue;
+    }
+    if (trimmed.startsWith(">")) {
+      flushPara();
+      flushList();
+      blocks.push(`<blockquote><p>${inlineMdToXhtml(trimmed.replace(/^>\s*/, ""))}</p></blockquote>`);
+      continue;
+    }
+    flushList();
+    para.push(trimmed);
+  }
+  if (inCode && codeLines.length) {
+    blocks.push(`<pre><code>${escapeXml(codeLines.join("\n"))}</code></pre>`);
+  }
+  flushPara();
+  flushList();
+  if (blocks.length > 0 || chapters.length === 0) {
+    chapters.push({ title: currentTitle, html: blocks.join("\n") || "<p></p>" });
+  }
+  return chapters;
 }

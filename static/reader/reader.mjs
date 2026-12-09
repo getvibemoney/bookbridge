@@ -3,7 +3,7 @@ import {configureReaderPaper} from './paper.mjs';
 import {createReaderZoom} from './zoom.mjs';
 import * as pdfjs from './pdfjs/legacy/build/pdf.mjs';
 import {EventBus,PDFLinkService,PDFFindController,PDFViewer,ScrollMode,SpreadMode} from './pdfjs/legacy/web/pdf_viewer.mjs';
-import {setupReaderUI,createReaderInput,persistReaderPreferences,renderReaderToc,createReaderProgress,configureReaderZoom} from './ui.mjs';
+import {setupReaderUI,createReaderInput,persistReaderPreferences,renderReaderToc,createReaderProgress,configureReaderZoom,isZoomGesturesEnabled} from './ui.mjs';
 const $=id=>document.getElementById(id);
 let L=null;
 try{
@@ -22,7 +22,7 @@ try{
  const hasSpread=spreads.some(s=>s.id===curSpread);
  if(!modes.some(m=>m.id===curMode)||!hasSpread)throw Error(window.BookBridge.message('error_bad_server_response'));
  let savedM=curMode,savedS=curSpread;
- const {mSel,sSel,tocPanel,tocItems,vc}=setupReaderUI({labels:L,modes,spreads,mode:curMode,spread:curSpread,hostActions:cfg.host_actions,onError:err=>{$('message').textContent=err.message||String(err);}});
+ const {mSel,sSel,tocPanel,tocItems,vc}=setupReaderUI({labels:L,modes,spreads,mode:curMode,spread:curSpread,hostActions:cfg.host_actions,zoomConfig:cfg.zoom,onError:err=>{$('message').textContent=err.message||String(err);}});
  pdfjs.GlobalWorkerOptions.workerSrc='/reader/pdfjs/legacy/build/pdf.worker.mjs';
  const eventBus=new EventBus(),linkService=new PDFLinkService({eventBus});
  const findController=new PDFFindController({eventBus,linkService});
@@ -41,8 +41,9 @@ try{
  const progress=createReaderProgress({reader:cfg,navigate:navigatePage,onError:err=>{$('message').textContent=err.message;},preview:previewPage});
  const syncProgress=()=>{if(viewer.pagesCount)progress.update({page:viewer.currentPageNumber,total:viewer.pagesCount});};
  let syncZoom=()=>{};
- eventBus.on('scalechanging',e=>syncZoom(viewer.currentScaleValue||String(e.scale)));
  let ready=false,applying=false,fitted=1,prefetchTimer=0,lastInnerW=innerWidth,lastInnerH=innerHeight;
+ const syncZoomedState=()=>{vc.dataset.zoomed=String(Boolean(fitted&&viewer.currentScale>fitted*N.pdf_swipe_scale_tolerance));};
+ eventBus.on('scalechanging',e=>{syncZoom(viewer.currentScaleValue||String(e.scale));syncZoomedState();});
  const fitScale=()=>paper?.active?'page-fit':cfg.navigation.pdf_fit_by_mode[curMode];
  function applyMode(){
   const m=modes.find(x=>x.id===curMode);
@@ -62,6 +63,7 @@ try{
    viewer.currentScaleValue=typeof saved==='number'?fitScale():saved;fitted=viewer.currentScale;
    if(typeof saved==='number')viewer.currentScale=fitted*saved;
    syncZoom(viewer.currentScaleValue);
+   syncZoomedState();
    if(ready&&page>=1&&page<=viewer.pagesCount&&viewer.currentPageNumber!==page)viewer.currentPageNumber=page;
   }finally{applying=false;}
  }
@@ -92,6 +94,7 @@ try{
  });
  eventBus.on('pagechanging',e=>{
   $('page').value=e.pageNumber;
+  if(curMode==='pages'&&viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance){vc.scrollTop=0;vc.scrollLeft=0;}
   syncProgress();
   if(ready&&!applying)window.dispatchEvent(new CustomEvent(window.BookBridge.events.location,{detail:{location:{type:'pdf_page',value:e.pageNumber-1},caption:L.page+' '+e.pageNumber}}));
   if(kind==='source'&&ready&&!applying)parent.postMessage({type:window.BookBridge.events.position,kind,id,page:e.pageNumber-1},location.origin);
@@ -102,7 +105,7 @@ try{
    if(e.pageNumber>1)doc.getPage(e.pageNumber-1).catch(()=>{});
   },N.pdf_prefetch_delay_ms);
  });
- const [doc,loadedSession]=await Promise.all([pdfjs.getDocument({url,rangeChunkSize:N.pdf_range_chunk_bytes,disableFontFace:true,cMapUrl:'/reader/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/reader/pdfjs/standard_fonts/',wasmUrl:'/reader/pdfjs/wasm/',isEvalSupported:false,enableXfa:false}).promise,sessionPromise]);session=loadedSession;
+ const [doc,loadedSession]=await Promise.all([pdfjs.getDocument({url,rangeChunkSize:N.pdf_range_chunk_bytes,disableFontFace:false,disableAutoFetch:true,disableStream:true,cMapUrl:'/reader/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/reader/pdfjs/standard_fonts/',wasmUrl:'/reader/pdfjs/wasm/',isEvalSupported:false,enableXfa:false}).promise,sessionPromise]);session=loadedSession;
  paper=configureReaderPaper({reader:cfg,session,getSpread:()=>curSpread,onChange:()=>{if(ready)applyMode();},onError:err=>{$('message').textContent=err.message;}});
  syncZoom=configureReaderZoom({label:L.zoom,choices:[['page-fit',L.fit_page],['page-width',L.fit_width],...cfg.navigation.pdf_scales.map(n=>[String(n),Math.round(n*100)+'%'])],value:fitScale(),format:n=>Math.round(Number(n)*100)+'%',change:v=>{viewer.currentScaleValue=v;rememberScale();},resetLabel:L.reset_view,reset:()=>{session.set('scale',null);paper.reset();applyMode();},onError:err=>{$('message').textContent=err.message;}});
 
@@ -120,14 +123,14 @@ try{
   step:dir=>dir<0?viewer.previousPage():viewer.nextPage(),first:()=>{viewer.currentPageNumber=1;},last:()=>{viewer.currentPageNumber=doc.numPages;},zoomIn:()=>{viewer.increaseScale();rememberScale();},zoomOut:()=>{viewer.decreaseScale();rememberScale();},zoomReset:()=>{session.set('scale',null);applyMode();}});
  bindInput(document,['keydown']);bindInput($('readingSurface'),['pointerdown','pointercancel','pointerup','wheel']);
  $('readingSurface').addEventListener('dblclick',e=>{
-  if(curMode!=='pages'||e.target?.closest?.('a,button,input,select,dialog,.selection-menu'))return;
+  if(!isZoomGesturesEnabled()||curMode!=='pages'||e.target?.closest?.('a,button,input,select,dialog,.selection-menu'))return;
   const isFit=viewer.currentScaleValue==='page-fit'||viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance;
   if(isFit){viewer.currentScaleValue='page-width';if(viewer.currentScale<=fitted*N.pdf_dblclick_fit_tolerance)viewer.currentScale=Math.min(N.pdf_zoom_max,fitted*N.pdf_dblclick_zoom_factor);}
   else viewer.currentScaleValue='page-fit';
   rememberScale();
  });
- const zoom=createReaderZoom({reader:cfg,min:cfg.navigation.pdf_zoom_min,max:cfg.navigation.pdf_zoom_max,current:()=>viewer.currentScale,canWheel:()=>curMode==='pages',
-  apply:(value,x,y)=>viewer.updateScale({scaleFactor:value/viewer.currentScale,drawingDelay:cfg.zoom.settle_ms,origin:[x,y]}),settle:rememberScale,reset:()=>{session.set('scale',null);applyMode();}});
+ const zoom=createReaderZoom({reader:cfg,min:cfg.navigation.pdf_zoom_min,max:cfg.navigation.pdf_zoom_max,current:()=>viewer.currentScale,canWheel:()=>curMode==='pages',isEnabled:isZoomGesturesEnabled,
+  apply:(value,x,y)=>{const box=vc.getBoundingClientRect(),origin=Number.isFinite(x)&&Number.isFinite(y)?[x-box.left,y-box.top]:undefined;viewer.updateScale({scaleFactor:value/viewer.currentScale,drawingDelay:Math.min(cfg.zoom.settle_ms,150),origin});syncZoomedState();},settle:rememberScale,reset:()=>{session.set('scale',null);applyMode();}});
  zoom.bind($('readingSurface'));
  try{
   const outline=await doc.getOutline();

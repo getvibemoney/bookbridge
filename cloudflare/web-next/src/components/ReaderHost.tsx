@@ -31,7 +31,7 @@ declare global {
 
 function selectEngineId(format: string): string | null {
   const fmt = format.toLowerCase();
-  const normFmt = fmt === "djv" ? "djvu" : fmt;
+  const normFmt = fmt === "djv" ? "djvu" : fmt === "htm" ? "html" : fmt;
   const engines = BOOKBRIDGE_CONFIG.ui.reader.engines;
   const direct = engines.find((e) => e.enabled && (e.formats as readonly string[]).includes(normFmt));
   if (direct && !("reflowable" in direct && direct.reflowable)) return direct.id;

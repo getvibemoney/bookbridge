@@ -6,7 +6,7 @@ from .settings import DATA,config,atomic_json,digest,file_sha256,is_id
 
 
 def _scope(kind,identity,engine):
-    if engine not in ('pdf','epub'):raise ValueError('Неизвестная читалка.')
+    if engine not in ('pdf','epub','djvu'):raise ValueError('Неизвестная читалка.')
     if kind not in ('source','output') or not is_id(identity):raise ValueError('Неверный адрес книги.')
     if kind=='source':
         jobs.source_directory(identity);meta=jobs.getfile(identity);ready=meta.get('state')=='ready'

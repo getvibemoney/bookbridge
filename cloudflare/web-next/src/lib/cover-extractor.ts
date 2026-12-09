@@ -140,11 +140,21 @@ async function renderPdfCover(file: Blob): Promise<Blob | null> {
     const pdfjsPath = "/reader/pdfjs/legacy/build/pdf.mjs";
     const pdfjs = (await import(/* @vite-ignore */ pdfjsPath)) as {
       GlobalWorkerOptions: { workerSrc: string };
-      getDocument: (src: { data: Uint8Array }) => { promise: Promise<NonNullable<typeof doc>> };
+      getDocument: (src: {
+        data: Uint8Array;
+        disableFontFace?: boolean;
+        isEvalSupported?: boolean;
+        enableXfa?: boolean;
+      }) => { promise: Promise<NonNullable<typeof doc>> };
     };
     pdfjs.GlobalWorkerOptions.workerSrc = "/reader/pdfjs/legacy/build/pdf.worker.mjs";
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const task = pdfjs.getDocument({ data: bytes });
+    const task = pdfjs.getDocument({
+      data: bytes,
+      disableFontFace: false,
+      isEvalSupported: false,
+      enableXfa: false,
+    });
     doc = await Promise.race([
       task.promise,
       new Promise<never>((_, rej) => window.setTimeout(() => rej(new Error("PDF cover timeout")), 10_000)),
@@ -293,6 +303,9 @@ export async function extractCoverBlob(
   } else if (fmt === "pdf") {
     const rendered = await renderPdfCover(file);
     if (rendered) return rendered;
+  } else if (fmt === "djvu" || fmt === "djv") {
+    const rendered = await renderDjvuCover(file);
+    if (rendered) return rendered;
   }
 
   if (raw) {
@@ -311,4 +324,56 @@ export async function extractCoverBlob(
     }
   }
   return null;
+}
+
+async function ensureDjVuGlobal(): Promise<{
+  Document: new (buf: ArrayBuffer) => {
+    getPage: (n: number) => Promise<{ getImageData: () => ImageData }>;
+  };
+} | null> {
+  const w = window as unknown as {
+    DjVu?: {
+      Document: new (buf: ArrayBuffer) => {
+        getPage: (n: number) => Promise<{ getImageData: () => ImageData }>;
+      };
+    };
+  };
+  if (w.DjVu) return w.DjVu;
+  await new Promise<void>((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "/reader/djvujs/djvu.js";
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("Failed to load djvu.js"));
+    document.head.append(s);
+  }).catch(() => {});
+  return w.DjVu || null;
+}
+
+async function renderDjvuCover(file: Blob): Promise<Blob | null> {
+  try {
+    const DjVu = await ensureDjVuGlobal();
+    if (!DjVu) return null;
+    const buf = await file.arrayBuffer();
+    const doc = new DjVu.Document(buf);
+    const page = await doc.getPage(1);
+    const imgData = page.getImageData();
+    if (!imgData?.width || !imgData?.height) return null;
+    const cfg = BOOKBRIDGE_CONFIG.ui.library.cover;
+    const ratio = Math.min(1, cfg.width / imgData.width, cfg.height / imgData.height);
+    const outW = Math.max(1, Math.round(imgData.width * ratio));
+    const outH = Math.max(1, Math.round(imgData.height * ratio));
+    const off = document.createElement("canvas");
+    off.width = imgData.width;
+    off.height = imgData.height;
+    off.getContext("2d")?.putImageData(imgData, 0, 0);
+    const canvas = document.createElement("canvas");
+    canvas.width = outW;
+    canvas.height = outH;
+    canvas.getContext("2d")?.drawImage(off, 0, 0, outW, outH);
+    const blob = await canvasToThumbBlob(canvas);
+    off.width = off.height = canvas.width = canvas.height = 0;
+    return blob;
+  } catch {
+    return null;
+  }
 }

@@ -8,7 +8,7 @@ import re
 LABELS={'mode','spread','fullscreen','exit_fullscreen','toc','empty_toc','opening','error','search','find','download','previous','next','page','smaller','larger','options'}
 LABELS|={'preview_source','preview_full','preview_bilingual','preview_convert','preview_scan'}
 LABELS|={'progress','preview_error','position','zoom','font_size','fit_page','fit_width','pixels','indexing','navigation_unavailable','state_error','save_error','index_cache_error','reset_view','paper','paper_help'}
-LABELS|={'progress_percent','progress_screen','progress_book','progress_chapter','zoom_reset','back'}
+LABELS|={'progress_percent','progress_screen','progress_book','progress_chapter','zoom_reset','zoom_gestures','back'}
 EPUB_LABELS={'section','search_empty','searching','position_reset'}
 MODE_IDS={'pages','vertical','horizontal'}
 SPREAD_IDS={'auto','single','double'}
@@ -73,7 +73,7 @@ def validate_reader(r,input_formats=None):
         elif set(p)!={'id','label','width_mm','height_mm'} or any(type(p.get(k)) not in (int,float) or not 25<=p[k]<=1000 for k in ('width_mm','height_mm')):raise ValueError('Проверьте размеры листа в миллиметрах.')
     if 'screen' not in seen or not isinstance(paper['default'],str) or paper['default'] not in seen or paper['default_fixed'] not in {p['id'] for p in formats if 'ratio' not in p}:raise ValueError('Проверьте исходный формат листа.')
     z=r.get('zoom');views=r.get('progress_views')
-    if not isinstance(z,dict) or set(z)!={'min','max','wheel_plain','wheel_speed','wheel_line_px','hud_ms','settle_ms'} or type(z['wheel_plain']) is not bool or type(z['min']) not in (int,float) or type(z['max']) not in (int,float) or not .1<=z['min']<1<z['max']<=8 or type(z['wheel_speed']) is not float or not 0<z['wheel_speed']<=.02 or any(type(z[k]) is not int or not 1<=z[k]<=10000 for k in ('wheel_line_px','hud_ms','settle_ms')):raise ValueError('Проверьте масштаб листа.')
+    if not isinstance(z,dict) or set(z)!={'min','max','wheel_plain','gestures_enabled','wheel_speed','wheel_line_px','hud_ms','settle_ms'} or type(z['wheel_plain']) is not bool or type(z['gestures_enabled']) is not bool or type(z['min']) not in (int,float) or type(z['max']) not in (int,float) or not .1<=z['min']<1<z['max']<=8 or type(z['wheel_speed']) is not float or not 0<z['wheel_speed']<=.02 or any(type(z[k]) is not int or not 1<=z[k]<=10000 for k in ('wheel_line_px','hud_ms','settle_ms')):raise ValueError('Проверьте масштаб листа.')
     if not isinstance(views,list) or not views or any(not isinstance(v,dict) or set(v)!={'id','label'} or v['id'] not in {'percent','screen','book','chapter'} or not isinstance(v['label'],str) or not v['label'].strip() for v in views) or len({v['id'] for v in views})!=len(views):raise ValueError('Проверьте виды прогресса чтения.')
     actions=r.get('host_actions')
     if not isinstance(actions,list) or len(actions)>8 or any(not isinstance(row,dict) or set(row)!={'id','icon','label'} or any(not isinstance(row[k],str) or not row[k].strip() for k in row) or row['id'] not in HOST_ACTIONS for row in actions) or len({row['id'] for row in actions})!=len(actions):raise ValueError('Проверьте действия панели читалки.')

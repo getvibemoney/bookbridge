@@ -17,16 +17,22 @@ import type {
   StorageUsage,
 } from "./types";
 
-const LOCAL_FORMATS = new Set(["epub", "pdf", "fb2", "txt", "docx", "mobi", "azw3", "cbz"]);
+const LOCAL_FORMATS = new Set<string>(BOOKBRIDGE_CONFIG.formats.input);
+const PREPARED_FORMATS = new Set(["txt", "docx", "html", "htm", "md"]);
 const MIME_BY_FORMAT: Record<string, string> = {
   epub: "application/epub+zip",
   pdf: "application/pdf",
   fb2: "application/xml",
   txt: "text/plain; charset=utf-8",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  html: "text/html; charset=utf-8",
+  htm: "text/html; charset=utf-8",
+  md: "text/markdown; charset=utf-8",
   mobi: "application/x-mobipocket-ebook",
   azw3: "application/vnd.amazon.ebook",
   cbz: "application/vnd.comicbook+zip",
+  djvu: "image/vnd.djvu",
+  djv: "image/vnd.djvu",
 };
 
 interface StoredAnnotation {
@@ -66,7 +72,7 @@ function coverBlobKey(bookId: string): string {
   return `cover-${bookId}`;
 }
 
-function readerDefaults(engine: "pdf" | "epub"): Record<string, unknown> {
+function readerDefaults(engine: "pdf" | "epub" | "djvu"): Record<string, unknown> {
   const r = BOOKBRIDGE_CONFIG.ui.reader;
   if (engine === "epub") {
     return {
@@ -172,7 +178,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
     const name = file.name || "book";
     const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
     if (!LOCAL_FORMATS.has(ext)) {
-      throw new Error(`Формат .${ext || "?"} пока не поддерживается в браузере. Доступны EPUB, PDF, FB2, TXT и DOCX.`);
+      throw new Error(`Формат .${ext || "?"} не поддерживается. Доступны: ${BOOKBRIDGE_CONFIG.formats.input.map((f) => f.toUpperCase()).join(", ")}.`);
     }
 
     const [buf, meta] = await Promise.all([file.arrayBuffer(), extractMetadata(file, ext)]);
@@ -204,7 +210,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
       await idbPut(STORES.BOOKS, restored);
       const hasOrig = await opfsFiles.getFile(origBlobKey(existing.id));
       if (!hasOrig) await opfsFiles.putFile(origBlobKey(existing.id), file);
-      if ((ext === "txt" || ext === "docx") && !(await opfsFiles.getFile(prepBlobKey(existing.id)))) {
+      if (PREPARED_FORMATS.has(ext) && !(await opfsFiles.getFile(prepBlobKey(existing.id)))) {
         const epubBlob = await convertToPreparedEpub(file, ext, { title: restored.title, author: restored.author });
         if (epubBlob) await opfsFiles.putFile(prepBlobKey(existing.id), epubBlob);
       }
@@ -243,7 +249,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
 
     await opfsFiles.putFile(origBlobKey(id), file);
     this.cacheOrigBlob(id, file);
-    if (ext === "txt" || ext === "docx") {
+    if (PREPARED_FORMATS.has(ext)) {
       const epubBlob = await convertToPreparedEpub(file, ext, {
         title: resolvedTitle,
         author: resolvedAuthor,
@@ -285,6 +291,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
       opfsFiles.deleteFile(coverBlobKey(id)),
       idbDelete(STORES.READER_STATE, `source:${id}:epub`).catch(() => {}),
       idbDelete(STORES.READER_STATE, `source:${id}:pdf`).catch(() => {}),
+      idbDelete(STORES.READER_STATE, `source:${id}:djvu`).catch(() => {}),
       idbDelete(STORES.READER_INDEXES, `source:${id}`).catch(() => {}),
     ]);
   }
@@ -306,10 +313,10 @@ export class LocalOpfsAdapter implements StorageAdapter {
   }
 
   async ensureReadable(book: BookRecord): Promise<boolean> {
-    if (["epub", "pdf", "fb2", "mobi", "azw3", "cbz"].includes(book.format)) {
+    if (["epub", "pdf", "djvu", "djv", "fb2", "mobi", "azw3", "cbz"].includes(book.format)) {
       return Boolean(await this.getOriginalBlob(book.id));
     }
-    if (book.format === "txt" || book.format === "docx") {
+    if (PREPARED_FORMATS.has(book.format)) {
       const prep = await this.getPreparedEpubBlob(book.id);
       if (prep) return true;
       const orig = await this.getOriginalBlob(book.id);
@@ -620,7 +627,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
         const kind = (method === "GET" ? url.searchParams.get("kind") : String(body?.kind || "source")) || "source";
         const bookId = (method === "GET" ? url.searchParams.get("id") : String(body?.id || "")) || "";
         const rawEngine = (method === "GET" ? url.searchParams.get("engine") : String(body?.engine || "epub")) || "epub";
-        const engine = (rawEngine === "foliate" ? "epub" : rawEngine) as "pdf" | "epub";
+        const engine = (rawEngine === "foliate" ? "epub" : rawEngine) as "pdf" | "epub" | "djvu";
         const key = `${kind}:${bookId}:${engine}`;
         const defaults = readerDefaults(engine);
         const existing = await idbGet<StoredReaderState>(STORES.READER_STATE, key);

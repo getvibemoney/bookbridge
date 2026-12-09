@@ -4,11 +4,14 @@ import { getStarterCatalogBooks } from "../adapters/catalog/registry";
 import type { CatalogBookEntry } from "../adapters/catalog/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import {
+  ACCEPTED_FILE_EXTENSIONS,
+  FORMAT_FILTERS,
   activeSheetSignal,
   activeTabSignal,
   continueReadingSignal,
   filterChipSignal,
   filteredBooksSignal,
+  formatFilterSignal,
   loadingBooksSignal,
   migratableLocalBooksSignal,
   migrateLocalBooksToCloud,
@@ -107,7 +110,7 @@ export function LibraryView(): JSX.Element {
         id="libraryFiles"
         type="file"
         multiple
-        accept=".epub,.pdf,.fb2,.txt,.docx,.mobi,.azw3,.cbz"
+        accept={ACCEPTED_FILE_EXTENSIONS}
         class="hidden"
         onChange={(e) => {
           const input = e.target as HTMLInputElement;
@@ -205,24 +208,53 @@ export function LibraryView(): JSX.Element {
           </div>
 
           {!trashMode ? (
-            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="tablist" aria-label="Фильтр книг">
-              {chips.map((chip) => {
-                const active = filterChipSignal.value === chip.id;
-                return (
+            <div class="space-y-1.5">
+              <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="tablist" aria-label="Фильтр книг">
+                {chips.map((chip) => {
+                  const active = filterChipSignal.value === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      role="tab"
+                      class="bb-chip"
+                      aria-pressed={active}
+                      onClick={() => {
+                        filterChipSignal.value = chip.id as FilterChip;
+                      }}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div id="libraryFormatFilters" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="group" aria-label="Фильтр по формату">
+                <button
+                  type="button"
+                  class="bb-chip"
+                  data-format-filter="all"
+                  aria-pressed={formatFilterSignal.value === "all"}
+                  onClick={() => {
+                    formatFilterSignal.value = "all";
+                  }}
+                >
+                  Все форматы
+                </button>
+                {FORMAT_FILTERS.map((fmt) => (
                   <button
-                    key={chip.id}
+                    key={fmt.id}
                     type="button"
-                    role="tab"
                     class="bb-chip"
-                    aria-pressed={active}
+                    data-format-filter={fmt.id}
+                    aria-pressed={formatFilterSignal.value === fmt.id}
                     onClick={() => {
-                      filterChipSignal.value = chip.id as FilterChip;
+                      formatFilterSignal.value = fmt.id;
                     }}
                   >
-                    {chip.label}
+                    {fmt.label}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
           ) : (
             <div
@@ -365,8 +397,24 @@ export function LibraryView(): JSX.Element {
                 <p class="text-sm max-w-md mx-auto m-0" style={{ color: "var(--color-muted)" }}>
                   {trashMode
                     ? "Удалённые книги появятся здесь; их можно восстановить в любой момент."
-                    : "Добавьте EPUB, PDF, FB2, TXT или DOCX — книги сразу откроются и сохранятся офлайн на вашем устройстве."}
+                    : "Добавляйте книги в любом популярном формате — всё открывается и сохраняется офлайн на вашем устройстве."}
                 </p>
+                {!trashMode && (
+                  <div id="formatShowcase" class="flex flex-wrap justify-center gap-1.5 max-w-lg mx-auto">
+                    {FORMAT_FILTERS.map((fmt) => (
+                      <span
+                        key={fmt.id}
+                        class="px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                        style={{
+                          background: "color-mix(in srgb, var(--color-muted) 12%, transparent)",
+                          color: "var(--color-muted)",
+                        }}
+                      >
+                        {fmt.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {!trashMode && (
                   <div class="pt-1 flex flex-wrap justify-center gap-2">
                     <button type="button" class="bb-pill-btn bb-pill-btn-primary" onClick={triggerFilePicker}>
@@ -543,7 +591,7 @@ export function LibraryView(): JSX.Element {
           >
             <div class="text-base font-bold">Отпустите файлы, чтобы добавить в библиотеку</div>
             <div class="text-xs mt-1" style={{ color: "var(--color-muted)" }}>
-              EPUB, PDF, FB2, TXT, DOCX
+              {FORMAT_FILTERS.map((f) => f.label).join(" · ")}
             </div>
           </div>
         </div>

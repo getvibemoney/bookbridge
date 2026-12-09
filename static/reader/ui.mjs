@@ -7,9 +7,21 @@ function setupReaderHead({labels:L,actions=[]}){
   if(host)$('readerHost').replaceChildren(...actions.map(row=>{const b=document.createElement('button');b.type='button';b.id='readerHost-'+row.id;window.BookBridge.icon(b,row.icon,row.label);b.onclick=()=>send(row.id);return b;}));
 }
 
-export function setupReaderUI({labels:L,modes,spreads,mode,spread,pageLabel=L.page,hostActions,onError}){
+const ZOOM_GESTURES_KEY='bookbridge-zoom-gestures';
+let zoomGesturesDefault=true;
+export function isZoomGesturesEnabled(){
+  try{const raw=localStorage.getItem(ZOOM_GESTURES_KEY);if(raw==='0')return false;if(raw==='1')return true;}catch{}
+  return zoomGesturesDefault;
+}
+export function setupReaderUI({labels:L,modes,spreads,mode,spread,pageLabel=L.page,hostActions,zoomConfig,onError}){
   const $=id=>document.getElementById(id);
+  if(zoomConfig&&typeof zoomConfig.gestures_enabled==='boolean')zoomGesturesDefault=zoomConfig.gestures_enabled;
   setupReaderHead({labels:L,actions:hostActions});
+  // Disable accidental pinch/ctrl-wheel zoom on reader control chrome.
+  for(const el of [$('readerBar'),$('readerProgress')])el?.addEventListener('wheel',e=>{if(e.ctrlKey)e.preventDefault();},{passive:false});
+  const zg=$('zoomGestures'),zgLabel=$('zoomGesturesLabel');
+  if(zg){zg.checked=isZoomGesturesEnabled();zg.onchange=()=>{try{localStorage.setItem(ZOOM_GESTURES_KEY,zg.checked?'1':'0');}catch{}};}
+  if(zgLabel&&L.zoom_gestures)zgLabel.textContent=L.zoom_gestures;
   // The bar and head swap boxes between desktop and phone layouts, so only a real box reports a height.
   const measure=target=>{const height=target.getBoundingClientRect().height;if(!height)return;
     if(target.id==='readerProgress')document.documentElement.style.setProperty('--reader-progress-height',height+'px');

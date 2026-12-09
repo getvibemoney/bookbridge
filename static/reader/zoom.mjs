@@ -1,5 +1,6 @@
 // Wheel and pinch for both engines; each engine decides what a new scale means.
-export function createReaderZoom({reader,min,max,current,apply,settle,reset,canWheel=()=>true,formatHud=v=>Math.round(v*100)+'%'}){
+const CONTROL_SELECTOR='.reader-bar, .reader-head, .reader-controls, #readerProgress, dialog, .selection-menu, button, input, select';
+export function createReaderZoom({reader,min,max,current,apply,settle,reset,canWheel=()=>true,isEnabled=()=>reader.zoom?.gestures_enabled!==false,formatHud=v=>Math.round(v*100)+'%'}){
   const Z=reader.zoom,staleMs=reader.gestures?.pinch_stale_ms,hud=document.getElementById('zoomHud'),pointers=new Map();let pinch=null,pinched=false,hideTimer,settleTimer,lastTouchAt=0;
   const show=()=>{hud.textContent=formatHud(current());hud.hidden=false;clearTimeout(hideTimer);hideTimer=setTimeout(()=>{hud.hidden=true;},Z.hud_ms);};
   const change=(value,x,y)=>{apply(Math.min(max,Math.max(min,value)),x,y);show();clearTimeout(settleTimer);settleTimer=setTimeout(settle,Z.settle_ms);};
@@ -14,11 +15,12 @@ export function createReaderZoom({reader,min,max,current,apply,settle,reset,canW
     bind(target,frame){
       const handlers={
         wheel(e){
+          if(!isEnabled()||e.target?.closest?.(CONTROL_SELECTOR))return;
           if(!e.ctrlKey&&!(Z.wheel_plain&&canWheel()))return;
           e.preventDefault();const p=place(e,frame);change(current()*Math.exp(-e.deltaY*(e.deltaMode?Z.wheel_line_px:1)*Z.wheel_speed),p.x,p.y);
         },
         pointerdown(e){
-          if(e.pointerType==='mouse')return;
+          if(!isEnabled()||e.pointerType==='mouse'||e.target?.closest?.(CONTROL_SELECTOR))return;
           const now=Date.now();
           if(pointers.size&&staleMs&&now-lastTouchAt>staleMs){pointers.clear();pinch=null;}
           lastTouchAt=now;
@@ -27,6 +29,7 @@ export function createReaderZoom({reader,min,max,current,apply,settle,reset,canW
           if(pointers.size===2){pinch={gap:Math.max(1,gap()),value:current()};pinched=true;}
         },
         pointermove(e){
+          if(!isEnabled()){clearPointers();return;}
           if(!pointers.has(e.pointerId))return;
           lastTouchAt=Date.now();
           pointers.set(e.pointerId,place(e,frame));

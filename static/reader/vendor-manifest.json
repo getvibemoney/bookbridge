@@ -24,5 +24,13 @@
     "bundle": "static/reader/foliate/view.js",
     "sha256": "e0093af921feb03bb58fb51aeedc321fa108a4158d215f6913ecf7925415c945",
     "license": "static/reader/foliate/LICENSE"
+  },
+  {
+    "name": "djvu.js",
+    "version": "0.5.4",
+    "source": "https://github.com/RussCoder/djvujs/releases/tag/L.0.5.4_V.0.10.1",
+    "bundle": "static/reader/djvujs/djvu.js",
+    "sha256": "10a831d62cc7ced39c30c7350a11410402d082a0f0a5b073a88d3d7ca662add3",
+    "license": "static/reader/djvujs/LICENSE"
   }
 ]

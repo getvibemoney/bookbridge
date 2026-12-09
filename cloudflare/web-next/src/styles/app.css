@@ -135,6 +135,15 @@ body[data-view="read"][data-reader-frame="true"] {
   }
 }
 
+#app header,
+#app nav,
+#app button,
+#app a,
+#app .bb-bottom-bar,
+#app .bb-sidebar {
+  touch-action: manipulation;
+}
+
 /* Explicit HIG Control Primitives scoped under #app so legacy components.css cannot override padding/border/colors */
 #app .bb-circle-btn {
   display: inline-flex;

@@ -6,14 +6,15 @@ async function readReaderData(url,reader,message){
 // One per-document persistence queue for both engines; server state is authoritative.
 export async function openReaderSession({kind,id,engine,reader,onError,onSaved=()=>{}}){
   const writer=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
-  const scope={kind,id,engine},url='/api/reader/state',L=reader.labels,key=engine==='epub'?'font_size':'scale',keys=engine==='epub'?[key,'paper','zoom']:[key,'paper'];
-  const defaults={paper:engine==='epub'?reader.paper.default:reader.paper.default_fixed,...(engine==='epub'?{zoom:1}:{}),[key]:engine==='epub'?reader.epub.font_default:reader.navigation.pdf_fit_by_mode[reader.default_mode]};
+  const fixed=engine==='pdf'||engine==='djvu';
+  const scope={kind,id,engine},url='/api/reader/state',L=reader.labels,key=fixed?'scale':'font_size',keys=fixed?[key,'paper']:[key,'paper','zoom'];
+  const defaults={paper:fixed?reader.paper.default_fixed:reader.paper.default,...(fixed?{}:{zoom:1}),[key]:fixed?reader.navigation.pdf_fit_by_mode[reader.default_mode]:reader.epub.font_default};
   let settings={},dirty={},seq=0,timer,inflight=0,applied=0,version=0,overrides=new Set();
   const valid=data=>{
     if(!data||!data.settings||typeof data.settings!=='object'||Array.isArray(data.settings)||!Number.isSafeInteger(data.seq)||data.seq<0||!Array.isArray(data.overrides)||data.overrides.some(k=>!keys.includes(k))||!(data.seq===0&&data.writer===null||typeof data.writer==='string'&&/^[a-f0-9]{32}$/.test(data.writer)))throw Error(L.state_error);
     const v=data.settings;if(Object.keys(v).length!==keys.length||Object.keys(v).some(k=>!keys.includes(k))||!reader.paper.formats.some(p=>p.id===v.paper))throw Error(L.state_error);
-    if(engine==='epub'&&(!Number.isInteger(v.font_size)||v.font_size<reader.epub.font_min||v.font_size>reader.epub.font_max||!(v.zoom>=reader.zoom.min&&v.zoom<=reader.zoom.max)))throw Error(L.state_error);
-    if(engine==='pdf'&&!(['page-fit','page-width'].includes(v.scale)||Number.isFinite(v.scale)&&v.scale>=reader.navigation.pdf_zoom_min&&v.scale<=reader.navigation.pdf_zoom_max))throw Error(L.state_error);
+    if(!fixed&&(!Number.isInteger(v.font_size)||v.font_size<reader.epub.font_min||v.font_size>reader.epub.font_max||!(v.zoom>=reader.zoom.min&&v.zoom<=reader.zoom.max)))throw Error(L.state_error);
+    if(fixed&&!(['page-fit','page-width'].includes(v.scale)||Number.isFinite(v.scale)&&v.scale>=reader.navigation.pdf_zoom_min&&v.scale<=reader.navigation.pdf_zoom_max))throw Error(L.state_error);
     return data;
   };settings={...defaults};
   try{const data=valid(await readReaderData(url+'?'+new URLSearchParams(scope),reader,L.state_error));settings=data.settings;overrides=new Set(data.overrides||[]);if(data.warning)onError(Error(L.state_error));}catch(e){console.warn('Reader state load failed:',e.name);onError(e.name==='AbortError'?Error(L.state_error):e);}

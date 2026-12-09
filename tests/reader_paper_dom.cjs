@@ -80,7 +80,7 @@ test('zoomTo keeps the point under the cursor fixed, centres while the sheet fit
  let now=pane.getBoundingClientRect();assert.ok(Math.abs(now.left+.25*now.width-x)<1e-6&&Math.abs(now.top+.75*now.height-y)<1e-6,'the same page point stays under the cursor');
  assert.ok(surface.scrollLeft!==0||surface.scrollTop!==0);
  paper.zoomTo(1,x,y);now=pane.getBoundingClientRect();assert.ok(Math.abs(now.left+.25*now.width-x)<1e-6,'zooming back out anchors to the same point');assert.ok(Math.abs(css('--paper-left')-(1280-W)/2)<1e-6);
- paper.zoomTo(3,x,y);paper.reset();await Promise.resolve();assert.equal(paper.zoom,1);assert.equal(css('--paper-zoom'),1);assert.deepEqual(writes.at(-1),['paper',null]);assert.equal(f.select.value,'book');
+ paper.zoomTo(3,x,y);paper.reset();await Promise.resolve();assert.equal(paper.zoom,1);assert.equal(css('--paper-zoom'),1);assert.deepEqual(writes.at(-1),['paper',null]);assert.equal(f.select.value,cfg.paper.default);
 }));
 test('saved zoom is applied on first layout; a screen sheet has no fixed box',()=>fixture(async f=>{
  const {paper,css}=f;assert.equal(paper.zoom,1.5);await f.size(1280,720);assert.equal(css('--paper-zoom'),1.5);

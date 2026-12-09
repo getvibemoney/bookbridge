@@ -40,7 +40,7 @@ class ReaderStateTests(unittest.TestCase):
   bad=[('source',self.other,'epub'),('output',self.source,'epub'),('source','../bad','pdf'),('unknown',self.source,'epub'),('source',self.source,None)]
   for args in bad:
    with self.subTest(args=args),self.assertRaises(ValueError):reader_state.get_state(*args)
-  identity=uuid.uuid4().hex;self.make_source(identity,'djvu');self.assertEqual(self.save(1.25,identity=identity,engine='pdf')['settings'],{'paper':self.c['ui']['reader']['paper']['default_fixed'],'scale':1.25})
+  identity=uuid.uuid4().hex;self.make_source(identity,'djvu');self.assertEqual(self.save(1.25,identity=identity,engine='djvu')['settings'],{'paper':self.c['ui']['reader']['paper']['default_fixed'],'scale':1.25})
   folder=jobs.job_dir(self.source);folder.mkdir(parents=True)
   with jobs.connection() as db:db.execute('INSERT INTO jobs VALUES(?,?)',(self.source,json.dumps({'id':self.source,'state':'done','format':'txt'})))
   self.save(24);self.save(30,kind='output');self.assertEqual(reader_state.get_state('source',self.source,'epub')['settings'],{'paper':self.c['ui']['reader']['paper']['default'],'font_size':24,'zoom':1});self.assertEqual(reader_state.get_state('output',self.source,'epub')['settings'],{'paper':self.c['ui']['reader']['paper']['default'],'font_size':30,'zoom':1})
@@ -51,7 +51,7 @@ class ReaderStateTests(unittest.TestCase):
    with self.subTest(value=value),self.assertRaises(ValueError):self.save(value,identity=self.other,engine='pdf')
   for seq in [True,0,-1,2**53]:
    with self.subTest(seq=seq),self.assertRaises(ValueError):self.save(24,seq=seq)
-  self.c['ui']['reader']['engines'][1]['enabled']=False
+  next(e for e in self.c['ui']['reader']['engines'] if e['id']=='epub')['enabled']=False
   with self.assertRaises(ValueError):self.save(24)
  def test_stored_corruption_and_config_changes_use_defaults_with_warning(self):
   self.save(24)

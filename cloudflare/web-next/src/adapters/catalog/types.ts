@@ -1,4 +1,11 @@
-export type CatalogProtocol = "atom" | "gutendex" | "wikisource" | "openlibrary" | "opds";
+export type CatalogProtocol = "atom" | "gutendex" | "wikisource" | "openlibrary" | "archive" | "arxiv" | "opds";
+
+export interface CatalogFormatVariant {
+  format: string;
+  adapterId: string;
+  sourceLabel: string;
+  entry: CatalogBookEntry;
+}
 
 export interface CatalogBookEntry {
   id: string;
@@ -13,14 +20,19 @@ export interface CatalogBookEntry {
   detailUrl?: string;
   sourceLabel?: string;
   license?: string;
+  isbn?: string;
+  year?: number;
   opdsFeedId?: string;
   opdsAuth?: string;
   iaId?: string;
   wikiPage?: string;
+  variants?: CatalogFormatVariant[];
+  sources?: string[];
 }
 
 export interface CatalogSearchOptions {
   lang?: string;
+  format?: string;
   feedId?: string;
   signal?: AbortSignal;
 }

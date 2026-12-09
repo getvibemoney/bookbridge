@@ -33,8 +33,8 @@ test('zoom: a plain wheel zooms only when the config allows it and the engine sa
   wheel(w,target,{deltaY:-100,ctrlKey:true});assert.equal(e.log.apply.length,zooms?2:1,'ctrl does not depend on either');
  }
  // canWheel is read on every wheel, so a mode switch takes effect at once.
- let pages=true;const e=engine({options:{canWheel:()=>pages}}),target=fresh();createReaderZoom(e.options).bind(target);wheel(w,target,{deltaY:-100});pages=false;assert.equal(wheel(w,target,{deltaY:-100}).defaultPrevented,false);assert.equal(e.log.apply.length,1);
- const open=engine(),spare=fresh();createReaderZoom(open.options).bind(spare);assert.equal(wheel(w,spare,{deltaY:-100}).defaultPrevented,true,'without canWheel the view always accepts the wheel');
+ let pages=true;const e=engine({zoom:{wheel_plain:true},options:{canWheel:()=>pages}}),target=fresh();createReaderZoom(e.options).bind(target);wheel(w,target,{deltaY:-100});pages=false;assert.equal(wheel(w,target,{deltaY:-100}).defaultPrevented,false);assert.equal(e.log.apply.length,1);
+ const open=engine({zoom:{wheel_plain:true}}),spare=fresh();createReaderZoom(open.options).bind(spare);assert.equal(wheel(w,spare,{deltaY:-100}).defaultPrevented,true,'without canWheel the view always accepts the wheel');
 }));
 test('zoom: changes are settled once after the gesture goes quiet, and again after the next one',()=>fixture(async({w,d})=>{
  const {createReaderZoom}=await load('zoom.mjs'),e=engine(),Z=e.cfg.zoom,target=d.getElementById('target');createReaderZoom(e.options).bind(target);

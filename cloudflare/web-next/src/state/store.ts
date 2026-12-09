@@ -14,6 +14,27 @@ export type SortBy = "recent" | "added" | "title" | "author" | "progress";
 export type FilterChip = "all" | "reading" | "unread" | "finished" | "translations";
 export type ActiveSheet = null | { type: "add" } | { type: "menu" } | { type: "book"; book: BookRecord };
 
+export const FORMAT_FILTERS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: "epub", label: "EPUB" },
+  { id: "pdf", label: "PDF" },
+  { id: "fb2", label: "FB2" },
+  { id: "txt", label: "TXT" },
+  { id: "docx", label: "DOCX" },
+  { id: "cbz", label: "CBZ" },
+  { id: "mobi", label: "MOBI/AZW3" },
+  { id: "html", label: "HTML" },
+  { id: "md", label: "Markdown" },
+  { id: "djvu", label: "DjVu" },
+].filter((item) => {
+  const input = new Set<string>(BOOKBRIDGE_CONFIG.formats.input);
+  if (item.id === "mobi") return input.has("mobi") || input.has("azw3");
+  if (item.id === "html") return input.has("html") || input.has("htm");
+  if (item.id === "djvu") return input.has("djvu") || input.has("djv");
+  return input.has(item.id);
+});
+
+export const ACCEPTED_FILE_EXTENSIONS = BOOKBRIDGE_CONFIG.formats.input.map((f) => `.${f}`).join(",");
+
 export interface UserInfo {
   id: string;
   name: string;
@@ -41,6 +62,7 @@ export const uploadingSignal = signal<string>("");
 export const importingCatalogIdSignal = signal<string>("");
 export const searchQuerySignal = signal<string>("");
 export const filterChipSignal = signal<FilterChip>("all");
+export const formatFilterSignal = signal<string>("all");
 export const showTrashSignal = signal<boolean>(false);
 export const viewModeSignal = signal<ViewMode>(
   (localStorage.getItem("bookbridge.view") as ViewMode) === "list" ? "list" : "tiles",
@@ -68,6 +90,7 @@ export const trainerRevisionSignal = signal<number>(0);
 export const filteredBooksSignal = computed(() => {
   const query = searchQuerySignal.value.trim().toLowerCase();
   const chip = filterChipSignal.value;
+  const fmtFilter = formatFilterSignal.value;
   const sort = sortBySignal.value;
   const trash = showTrashSignal.value;
   const finishedAt = BOOKBRIDGE_CONFIG.ui.library.finished_at ?? 0.98;
@@ -83,6 +106,16 @@ export const filteredBooksSignal = computed(() => {
     else if (chip === "unread") list = list.filter((b) => b.progress <= 0);
     else if (chip === "finished") list = list.filter((b) => b.progress >= finishedAt);
     else if (chip === "translations") list = list.filter((b) => b.origin === "output" || (b.outputs?.length || 0) > 0);
+  }
+
+  if (fmtFilter !== "all") {
+    list = list.filter((b) => {
+      const f = (b.format || "").toLowerCase();
+      if (fmtFilter === "djvu") return f === "djvu" || f === "djv";
+      if (fmtFilter === "mobi") return f === "mobi" || f === "azw3";
+      if (fmtFilter === "html") return f === "html" || f === "htm";
+      return f === fmtFilter;
+    });
   }
 
   return [...list].sort((a, b) => {
@@ -224,6 +257,7 @@ export async function uploadFilesToLibrary(files: File[]) {
 export async function importCatalogBook(
   entry: CatalogBookEntry,
   openImmediately = false,
+  prefetchedFile?: File,
 ): Promise<BookRecord | null> {
   if (importingCatalogIdSignal.value) return null;
   importingCatalogIdSignal.value = entry.id;
@@ -232,7 +266,9 @@ export async function importCatalogBook(
     const adapter = getCatalogAdapter(entry.adapterId);
     let file: File;
     let bookMeta = { title: entry.title, author: entry.author, coverUrl: entry.coverUrl };
-    if (adapter?.buildFile) {
+    if (prefetchedFile) {
+      file = prefetchedFile;
+    } else if (adapter?.buildFile) {
       file = await adapter.buildFile(entry);
     } else {
       const resolved: CatalogResolvedBook = adapter
@@ -270,7 +306,7 @@ export async function importCatalogBook(
 
 export async function openBookInReader(book: BookRecord) {
   try {
-    const nativeFormats = new Set(["epub", "pdf", "fb2", "mobi", "azw3", "cbz"]);
+    const nativeFormats = new Set(["epub", "pdf", "djvu", "djv", "fb2", "mobi", "azw3", "cbz"]);
     let targetBook = book;
     if (adapterSignal.value.mode === "local" || !nativeFormats.has(book.format)) {
       targetBook = (await adapterSignal.value.getBook(book.id)) || book;
@@ -280,7 +316,8 @@ export async function openBookInReader(book: BookRecord) {
         return;
       }
     }
-    const targetFmt = targetBook.format === "pdf" ? "pdf" : "epub";
+    const rawFmt = targetBook.format.toLowerCase();
+    const targetFmt = rawFmt === "djv" ? "djvu" : rawFmt === "pdf" ? "pdf" : "epub";
     const engine = BOOKBRIDGE_CONFIG.ui.reader.engines.find(
       (e) => e.enabled && (e.formats as readonly string[]).includes(targetFmt),
     );

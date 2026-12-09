@@ -23,6 +23,10 @@ const ACQ_FORMAT_BY_MIME: Record<string, string> = {
   "application/x-mobipocket-ebook": "mobi",
   "application/vnd.amazon.ebook": "azw3",
   "application/vnd.comicbook+zip": "cbz",
+  "image/vnd.djvu": "djvu",
+  "image/x-djvu": "djvu",
+  "text/html": "html",
+  "text/markdown": "md",
 };
 
 function formatFromHref(href: string, mime?: string): string {
@@ -32,7 +36,7 @@ function formatFromHref(href: string, mime?: string): string {
   }
   const m = /\.([a-z0-9]{2,5})(?:$|\?)/i.exec(href);
   const ext = m?.[1]?.toLowerCase() || "";
-  if (["epub", "pdf", "fb2", "txt", "docx", "mobi", "azw3", "cbz"].includes(ext)) return ext;
+  if (["epub", "pdf", "fb2", "txt", "docx", "mobi", "azw3", "cbz", "djvu", "djv", "html", "htm", "md"].includes(ext)) return ext;
   return "epub";
 }
 
@@ -99,7 +103,7 @@ export function parseOpds12Atom(
     const acqLink = links.find((l) => {
       const rel = (l.getAttribute("rel") || "").toLowerCase();
       const mime = (l.getAttribute("type") || "").split(";")[0].trim().toLowerCase();
-      return (rel.includes("acquisition") || rel === "enclosure") && Boolean(ACQ_FORMAT_BY_MIME[mime] || /\.(epub|pdf|fb2|txt|docx|mobi|azw3|cbz)(\?|$)/i.test(l.getAttribute("href") || ""));
+      return (rel.includes("acquisition") || rel === "enclosure") && Boolean(ACQ_FORMAT_BY_MIME[mime] || /\.(epub|pdf|fb2|txt|docx|mobi|azw3|cbz|djvu|djv|html?|md)(\?|$)/i.test(l.getAttribute("href") || ""));
     });
     const href = acqLink?.getAttribute("href");
     if (!title || !href) continue;
@@ -182,7 +186,7 @@ export function parseOpds20Json(
       const rels = Array.isArray(l.rel) ? l.rel : l.rel ? [l.rel] : [];
       const isAcq = rels.some((r) => r.includes("acquisition") || r === "enclosure");
       const mime = (l.type || "").split(";")[0].trim().toLowerCase();
-      return isAcq && Boolean(ACQ_FORMAT_BY_MIME[mime] || /\.(epub|pdf|fb2|txt|docx|mobi|azw3|cbz)(\?|$)/i.test(l.href || ""));
+      return isAcq && Boolean(ACQ_FORMAT_BY_MIME[mime] || /\.(epub|pdf|fb2|txt|docx|mobi|azw3|cbz|djvu|djv|html?|md)(\?|$)/i.test(l.href || ""));
     });
     if (!title || !acq?.href) continue;
     const downloadUrl = resolveRelUrl(acq.href, baseUrl);

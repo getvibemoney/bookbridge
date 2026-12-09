@@ -4,6 +4,7 @@ import type { BookRecord } from "../adapters/storage/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { openAllAnnotationsModal } from "../lib/annotations-bridge";
 import {
+  FORMAT_FILTERS,
   activeSheetSignal,
   activeTabSignal,
   adapterSignal,
@@ -60,7 +61,7 @@ export function LibrarySheets({ onPickFile }: { onPickFile: () => void }): JSX.E
             <div>
               <div class="font-semibold text-sm">Выбрать файл на устройстве</div>
               <div class="text-xs mt-0.5" style={{ color: "var(--color-muted)" }}>
-                EPUB, PDF, FB2, TXT, DOCX — сохранение в {modeSignal.value === "cloud" ? "облако" : "OPFS браузера"}
+                {FORMAT_FILTERS.map((f) => f.label).join(", ")} — сохранение в {modeSignal.value === "cloud" ? "облако" : "OPFS браузера"}
               </div>
             </div>
             <span class="text-sm font-semibold" style={{ color: "var(--color-primary-text)" }}>

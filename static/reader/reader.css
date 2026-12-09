@@ -1,7 +1,7 @@
 /* Engine layout only; buttons, fields, dialogs and sheets use shared components.css. */
 :root { --z-reader-chrome: 25; }
 html, body { height: 100%; background: var(--reader-desk, var(--color-background)); -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
-/* One bar: back and title, book controls, application actions. */
+.reader-bar, .reader-head, .reader-controls, #readerProgress, dialog.reader-dialog, button, select, input[type=range] { touch-action: manipulation; }
 .reader-bar { position: relative; z-index: var(--z-reader-chrome); display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; column-gap: var(--space-2); padding: var(--space-1) max(var(--space-2), env(safe-area-inset-right)) var(--space-1) max(var(--space-2), env(safe-area-inset-left)); padding-top: max(var(--space-1), env(safe-area-inset-top)); background: var(--color-surface); border-bottom: 1px solid var(--color-border); transition: transform var(--reader-chrome-ms,0ms) ease, opacity var(--reader-chrome-ms,0ms) ease, visibility 0s; }
 .reader-head { display: contents; }
 #readerBack { min-width: var(--control-height); min-height: var(--control-height); position: relative; z-index: 2; }
@@ -20,6 +20,8 @@ html[data-reader-embedded=true] :is(#readerBack, .reader-host), html[data-reader
 #pages { flex-shrink: 0; white-space: nowrap; font-size: var(--font-size-caption); color: var(--color-muted); font-variant-numeric: tabular-nums; min-inline-size: 4ch; }
 #readingSurface { position: absolute; top: var(--reader-toolbar-height,3.5rem); inset-inline: 0; bottom: var(--reader-progress-height,2.75rem); overflow: auto; background: var(--reader-desk, var(--color-background)); }
 #readingSurface:focus { outline: none; }
+#readingSurface:has(#viewerContainer[data-paper=screen]:not([data-measure])) { overflow: hidden; }
+html:is([data-reader-engine=epub],[data-reader-engine=foliate]) #readingSurface:has(#viewerContainer[data-paper=screen]:not([data-measure])) { background: var(--color-surface); }
 #viewerContainer { position: absolute; inset: 0; overflow: auto; }
 /* The sheet: page limits stay visible on a desk that follows the reading theme. */
 #viewerContainer[data-paper]:not([data-paper=screen]), #viewerContainer[data-measure] { inset: auto; left: var(--paper-left); top: var(--paper-top); width: var(--paper-width); height: var(--paper-height); background: var(--color-surface); border-radius: var(--radius-sm); box-shadow: var(--shadow-sheet); transform: scale(var(--paper-zoom,1)); transform-origin: 0 0; }
@@ -41,10 +43,20 @@ dialog.reader-dialog { --dialog-width: 32rem; }
 html:not([data-reader-theme="paper"]):not([data-reader-theme="gray"]) .pdfViewer .page canvas { filter: var(--reader-page-filter, none); }
 .pdfViewer .spread .page { margin-inline: var(--space-2) !important; }
 html:is([data-reader-engine=epub],[data-reader-engine=foliate]) #viewerContainer { overflow: hidden; background: var(--color-surface); }
-html[data-reader-engine=pdf] #viewerContainer[data-paper=screen]:not([data-measure]) { inset: var(--space-4) var(--space-2); }
-html[data-reader-engine=pdf] #viewerContainer[data-reading-mode=pages] .pdfViewer { display: flex; flex-direction: column; justify-content: center; min-height: 100%; }
-html[data-reader-engine=pdf] #viewerContainer[data-reading-mode=pages] .pdfViewer .page { margin-block: 0 !important; }
+html:is([data-reader-engine=pdf],[data-reader-engine=djvu]) #viewerContainer[data-paper=screen]:not([data-measure]) { inset: 0; }
+html:is([data-reader-engine=pdf],[data-reader-engine=djvu]) #viewerContainer[data-reading-mode=pages] :is(.pdfViewer, .djvu-stage) { display: flex; flex-direction: column; min-height: 100%; min-width: 100%; width: max-content; box-sizing: border-box; padding: 0; }
+html:is([data-reader-engine=pdf],[data-reader-engine=djvu]) #viewerContainer[data-reading-mode=pages] :is(.pdfViewer .page, .pdfViewer .spread, .djvu-page-wrap, .djvu-spread) { margin: auto !important; }
+.djvu-stage { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-3); min-width: 100%; box-sizing: border-box; }
+#viewerContainer[data-reading-mode=horizontal] .djvu-stage { flex-direction: row; align-items: center; min-height: 100%; width: max-content; }
+.djvu-spread { display: flex; flex-direction: row; align-items: center; gap: var(--space-2); }
+.djvu-page-wrap { position: relative; box-shadow: var(--shadow-sheet); background: var(--color-surface); flex-shrink: 0; overflow: hidden; }
+.djvu-page-canvas { display: block; width: 100%; height: 100%; }
+html:not([data-reader-theme="paper"]):not([data-reader-theme="gray"]) .djvu-page-canvas { filter: var(--reader-page-filter, none); }
+.djvu-text-layer { position: absolute; inset: 0; overflow: hidden; line-height: 1; user-select: text; -webkit-user-select: text; }
+.djvu-text-layer span { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0 0; }
+.djvu-text-layer ::selection { background: color-mix(in srgb, var(--color-primary) 30%, transparent); color: transparent; }
 html:is([data-reader-engine=epub],[data-reader-engine=foliate]) #viewer { position: absolute; inset: var(--sheet-padding-block, 0) var(--sheet-padding, 0); padding: 0; min-width: 0; }
+html[data-reader-engine=foliate] #viewerContainer[data-paper=screen]:not([data-measure]) #viewer { inset: 0; }
 html:is([data-reader-engine=epub],[data-reader-engine=foliate]) #viewerContainer[data-columns="2"]:not([data-reading-mode=vertical])::after { content: ''; position: absolute; left: 50%; top: var(--space-3); bottom: var(--space-3); border-left: 1px solid var(--color-border); pointer-events: none; }
 foliate-view { display: block; width: 100%; height: 100%; }
 #bilingualToggle { min-height: var(--control-height); padding: 0 var(--space-2); border-radius: var(--radius-pill); border: 1px solid var(--color-border); background: transparent; color: var(--color-ink); font-size: var(--font-size-caption); font-weight: 600; white-space: nowrap; }

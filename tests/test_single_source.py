@@ -13,7 +13,7 @@ class SingleSource(unittest.TestCase):
  def test_reader_formats_come_from_config_engines(self):
   c=settings.config();pages=settings.reader_formats(c,False);flow=settings.reader_formats(c,True)
   self.assertEqual(set(pages)|set(flow),set(settings.reader_formats(c)));self.assertFalse(set(pages)&set(flow))
-  c['ui']['reader']['engines'][0]['formats']=['pdf'];self.assertEqual(settings.reader_formats(c,False),('pdf',))
+  c['ui']['reader']['engines']=[e for e in c['ui']['reader']['engines'] if e['id']!='djvu'];c['ui']['reader']['engines'][0]['formats']=['pdf'];self.assertEqual(settings.reader_formats(c,False),('pdf',))
   self.assertFalse(hasattr(library,'LOCATION_FORMATS'))
 
  def test_fresh_start_with_an_empty_data_folder_creates_the_tables(self):

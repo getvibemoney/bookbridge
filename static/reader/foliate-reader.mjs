@@ -11,6 +11,7 @@ import {
   renderReaderToc,
   createReaderProgress,
   configureReaderZoom,
+  isZoomGesturesEnabled,
 } from './ui.mjs';
 import './foliate/view.js';
 
@@ -201,6 +202,7 @@ try {
     spread: curSpread,
     pageLabel: L.section,
     hostActions: cfg.host_actions,
+    zoomConfig: cfg.zoom,
     onError: showErr,
   });
 
@@ -426,6 +428,7 @@ try {
     max: reflowZoom ? EP.font_max : cfg.zoom.max,
     current: () => (reflowZoom ? font : paper?.zoom || 1),
     canWheel: () => (reflowZoom ? false : curMode === 'pages'),
+    isEnabled: isZoomGesturesEnabled,
     formatHud: reflowZoom ? (v) => `${Math.round(v)} ${L.pixels}` : undefined,
     apply: (value, x, y) => {
       if (reflowZoom) {
@@ -739,7 +742,7 @@ try {
     session,
     getSpread: () => curSpread,
     reflow: !fixedLayout,
-    measure: () => (fixedLayout ? 0 : (Number(document.documentElement.dataset.readerMeasure) || 0) * font),
+    measure: () => 0,
     onChange: () => {
       if (!tornDown) applyLayoutAttributes();
     },

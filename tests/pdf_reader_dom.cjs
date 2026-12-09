@@ -336,17 +336,18 @@ test('PDF: a saved multiple follows the screen, buttons and the selector store a
   f.fits['page-fit']=0.8;f.win.dispatchEvent(new f.win.Event('resize'));assert.ok(near(v.currentScale,0.8*5),'the same multiple on a bigger screen');
  }finally{f.dom.window.close();}
 });
-test('PDF opens documents with system-font fallback disabled',async()=>{
- const f=makeDom();try{await f.ready();assert.equal(f.getDocOpts[0].disableFontFace,true);assert.equal(f.getDocOpts[0].isEvalSupported,false);}finally{f.dom.window.close();}
+test('PDF opens documents with native font rendering and fast Range streaming enabled',async()=>{
+ const f=makeDom();try{await f.ready();assert.equal(f.getDocOpts[0].disableFontFace,false);assert.equal(f.getDocOpts[0].disableAutoFetch,true);assert.equal(f.getDocOpts[0].disableStream,true);assert.equal(f.getDocOpts[0].isEvalSupported,false);}finally{f.dom.window.close();}
 });
-test('PDF wheel zoom: ctrl always, plain only in pages mode, anchored at the cursor, saved once settled and reset from the HUD',async()=>{
+test('PDF wheel zoom: ctrl always zooms, plain wheel scrolls, anchored at the cursor, saved once settled and reset from the HUD',async()=>{
  const f=makeDom();f.cfg.zoom.settle_ms=20;try{
   await f.ready();const v=f.viewer(),surface=f.$('readingSurface'),hud=f.$('zoomHud'),wheel=(init)=>{const e=new f.win.WheelEvent('wheel',{bubbles:true,cancelable:true,clientX:300,clientY:200,...init});surface.dispatchEvent(e);return e;};
   const Z=f.cfg.zoom,fit=f.fits['page-fit'];assert.equal(hud.hidden,true);
   let e=wheel({deltaY:-100,ctrlKey:true});assert.equal(e.defaultPrevented,true);assert.equal(v.updates.length,1);assert.ok(near(v.updates[0].scaleFactor,Math.exp(100*Z.wheel_speed)));assert.deepEqual(v.updates[0].origin,[300,200]);assert.equal(v.updates[0].drawingDelay,Z.settle_ms);
   const after=Math.round(fit*Math.exp(100*Z.wheel_speed)*100)/100;assert.equal(v.currentScale,after);assert.equal(hud.hidden,false);assert.equal(hud.textContent,Math.round(after*100)+'%');
   await tick(60);await flush(f);assert.ok(near(saves(f).at(-1).changes.scale,after/fit),'the settled zoom is stored as a multiple of the fitted page');
-  e=wheel({deltaY:50});assert.equal(e.defaultPrevented,true,'a plain wheel zooms the single-page view');assert.equal(v.updates.length,2);assert.ok(v.currentScale<after);
+  e=wheel({deltaY:50});assert.equal(e.defaultPrevented,false,'plain wheel does not zoom when wheel_plain is false');assert.equal(v.updates.length,1);
+  e=wheel({deltaY:50,ctrlKey:true});assert.equal(e.defaultPrevented,true);assert.equal(v.updates.length,2);assert.ok(v.currentScale<after);
   e=wheel({deltaY:1e6,ctrlKey:true});assert.equal(v.currentScale,f.cfg.navigation.pdf_zoom_min,'never below the configured limit');e=wheel({deltaY:-1e6,ctrlKey:true});assert.equal(v.currentScale,f.cfg.navigation.pdf_zoom_max);
   f.$('readingMode').value='vertical';f.$('readingMode').dispatchEvent(new f.win.Event('change'));await tick();const n=v.updates.length;
   e=wheel({deltaY:-100});assert.equal(e.defaultPrevented,false,'a plain wheel scrolls a continuous document');assert.equal(v.updates.length,n);e=wheel({deltaY:-100,ctrlKey:true});assert.equal(e.defaultPrevented,true);assert.equal(v.updates.length,n+1);

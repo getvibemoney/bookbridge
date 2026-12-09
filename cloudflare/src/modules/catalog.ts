@@ -12,8 +12,11 @@ const BLOCKED_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa", ".l
 
 const ALLOWED_CONTENT_TYPES = new Set([
   "application/atom+xml",
+  "application/rss+xml",
   "application/xml",
   "text/xml",
+  "text/html",
+  "text/markdown",
   "application/xhtml+xml",
   "application/opensearchdescription+xml",
   "application/opds+json",
@@ -31,6 +34,8 @@ const ALLOWED_CONTENT_TYPES = new Set([
   "application/x-mobipocket-ebook",
   "application/vnd.amazon.ebook",
   "application/vnd.comicbook+zip",
+  "image/vnd.djvu",
+  "image/x-djvu",
   "image/jpeg",
   "image/png",
   "image/webp",
@@ -38,7 +43,7 @@ const ALLOWED_CONTENT_TYPES = new Set([
   "image/avif",
 ]);
 
-const BOOK_EXT_RE = /\.(?:epub|pdf|fb2|txt|docx|mobi|azw3|cbz|epub3\.images|epub\.images)(?:$|\?)/i;
+const BOOK_EXT_RE = /\.(?:epub|pdf|fb2|txt|docx|mobi|azw3|cbz|djvu|djv|html?|md|epub3\.images|epub\.images)(?:$|\?)/i;
 const BASIC_AUTH_RE = /^Basic [A-Za-z0-9+/=]{1,512}$/;
 
 const RATE_WINDOW_MS = 60_000;
@@ -146,7 +151,7 @@ function isAllowedResponseType(mime: string, finalUrl: URL, disposition: string 
   if (ALLOWED_CONTENT_TYPES.has(mime)) return true;
   if (mime === "application/octet-stream" || mime === "binary/octet-stream") {
     if (BOOK_EXT_RE.test(finalUrl.pathname + finalUrl.search)) return true;
-    if (disposition && /\.(?:epub|pdf|fb2|txt|docx)["';\s]*$/i.test(disposition)) return true;
+    if (disposition && /\.(?:epub|pdf|fb2|txt|docx|mobi|azw3|cbz|djvu|djv|html?|md)["';\s]*$/i.test(disposition)) return true;
   }
   return false;
 }
