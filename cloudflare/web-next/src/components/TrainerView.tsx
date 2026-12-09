@@ -1,0 +1,82 @@
+import type { JSX } from "preact";
+import { useEffect, useRef } from "preact/hooks";
+import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
+import { adapterSignal, openBookInReader, refreshBooks, showToast } from "../state/store";
+
+interface TrainerMountHandle {
+  show?: () => Promise<void>;
+}
+
+export function TrainerView(): JSX.Element {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const mode = adapterSignal.value.mode;
+
+  useEffect(() => {
+    let active = true;
+    const el = mountRef.current;
+    if (!el) return;
+    el.replaceChildren();
+
+    const ctx = {
+      api: (path: string, body?: unknown, opts?: { method?: string }) =>
+        adapterSignal.value.apiJson(path, body, opts),
+      node: (tag: string, text?: string, cls?: string) => {
+        const n = document.createElement(tag);
+        if (text !== undefined) n.textContent = text;
+        if (cls) n.className = cls;
+        return n;
+      },
+      toast: showToast,
+      copy: (key: string, vars?: Record<string, unknown>) =>
+        (window as unknown as { BookBridge?: { message?: (k: string, v?: Record<string, unknown>) => string } })
+          .BookBridge?.message?.(key, vars) ?? key,
+      icon:
+        (window as unknown as { BookBridge?: { icon?: (el: HTMLElement, name: string, label?: string) => HTMLElement } })
+          .BookBridge?.icon ||
+        ((node: HTMLElement, _: string, title?: string) => {
+          if (title) node.title = title;
+          return node;
+        }),
+      dialog: (window as unknown as { BookBridge?: { dialog?: unknown } }).BookBridge?.dialog,
+      config: () => BOOKBRIDGE_CONFIG,
+      openBook: (b: { id: string }) => {
+        void adapterSignal.value.getBook(b.id).then((book) => {
+          if (book) void openBookInReader(book);
+        });
+      },
+      refreshLibrary: () => refreshBooks(),
+      slot: (id: string) => document.querySelector(`[data-plugin-slot="${id}"]`),
+    };
+
+    const trainerModPath = "/plugins/trainer.mjs";
+    import(/* @vite-ignore */ trainerModPath)
+      .then((m) => m.mount(el, ctx) as TrainerMountHandle)
+      .then((handle) => {
+        if (active) return handle?.show?.();
+      })
+      .catch((err) => {
+        if (active) showToast(err instanceof Error ? err.message : String(err));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [mode]);
+
+  return (
+    <div class="pb-24 lg:pb-10">
+      <header
+        class="sticky top-0 z-20 glass-bar px-4 lg:px-8 pt-[max(0.65rem,env(safe-area-inset-top,0px))] pb-2.5 border-b flex items-center justify-between gap-2"
+        style={{ borderColor: "var(--color-border)" }}
+      >
+        <h1 class="m-0 text-[22px] sm:text-2xl font-bold tracking-tight leading-none">Тренажёр</h1>
+        <span class="text-xs font-medium" style={{ color: "var(--color-muted)" }}>
+          FSRS · {mode === "cloud" ? "Синхронизация" : "Локально"}
+        </span>
+      </header>
+      <div class="max-w-4xl mx-auto px-4 lg:px-8 pt-4">
+        <div id="trainerMount" ref={mountRef} />
+      </div>
+    </div>
+  );
+}

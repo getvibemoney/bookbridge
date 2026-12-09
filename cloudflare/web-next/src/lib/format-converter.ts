@@ -1,23 +1,54 @@
 // Client-side format metadata & FB2/TXT/DOCX -> EPUB assembly (using bundled JSZip).
-// Originals remain untouched in R2; prepared EPUB is cached separately for epub-reader.mjs.
+// Originals remain untouched; prepared EPUB is cached separately for epub-reader.mjs.
 
-let jszipPromise = null;
+export const CLOUD_FORMATS = new Set(["epub", "pdf", "fb2", "txt", "docx"]);
 
-export async function getJSZip() {
+export interface BookMetadata {
+  title: string;
+  author: string;
+  pages?: number | null;
+  characters?: number | null;
+}
+
+declare global {
+  interface Window {
+    JSZip?: {
+      new (): JSZipInstance;
+      loadAsync(data: Blob | ArrayBuffer | Uint8Array): Promise<JSZipInstance>;
+    };
+  }
+}
+
+interface JSZipEntry {
+  async(type: "string"): Promise<string>;
+}
+
+interface JSZipInstance {
+  file(name: string): JSZipEntry | null;
+  file(name: string, data: string, opts?: { compression?: string }): void;
+  generateAsync(opts: { type: "blob"; mimeType: string }): Promise<Blob>;
+}
+
+let jszipPromise: Promise<NonNullable<Window["JSZip"]>> | null = null;
+
+export async function getJSZip(): Promise<NonNullable<Window["JSZip"]>> {
   if (window.JSZip) return window.JSZip;
   if (!jszipPromise) {
     jszipPromise = new Promise((resolve, reject) => {
       const s = document.createElement("script");
       s.src = "/reader/jszip/dist/jszip.min.js";
       s.onload = () => (window.JSZip ? resolve(window.JSZip) : reject(new Error("JSZip unavailable")));
-      s.onerror = () => reject(new Error("Failed to load JSZip"));
+      s.onerror = () => {
+        jszipPromise = null;
+        reject(new Error("Failed to load JSZip"));
+      };
       document.head.append(s);
     });
   }
   return jszipPromise;
 }
 
-function escapeXml(value) {
+function escapeXml(value: string): string {
   return String(value || "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -25,12 +56,23 @@ function escapeXml(value) {
     .replaceAll('"', "&quot;");
 }
 
-function stripExt(name) {
+export function stripExtension(name: string): string {
   return String(name || "book").replace(/\.[^.]+$/, "") || "Book";
 }
 
-export async function extractMetadata(file, format) {
-  const fallbackTitle = stripExt(file.name);
+export async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", buffer);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function randomHex32(): string {
+  return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function extractMetadata(file: File | Blob & { name?: string }, format: string): Promise<BookMetadata> {
+  const fileName = "name" in file && typeof file.name === "string" ? file.name : "book";
+  const fallbackTitle = stripExtension(fileName);
+
   if (format === "epub") {
     try {
       const JSZip = await getJSZip();
@@ -51,6 +93,7 @@ export async function extractMetadata(file, format) {
       // Fallback to filename.
     }
   }
+
   if (format === "fb2") {
     try {
       const text = await file.text();
@@ -64,6 +107,7 @@ export async function extractMetadata(file, format) {
       // Fallback.
     }
   }
+
   if (format === "docx") {
     try {
       const JSZip = await getJSZip();
@@ -79,10 +123,30 @@ export async function extractMetadata(file, format) {
       // Fallback.
     }
   }
+
+  if (format === "txt") {
+    try {
+      const text = await file.text();
+      return { title: fallbackTitle, author: "", characters: text.length };
+    } catch {
+      return { title: fallbackTitle, author: "" };
+    }
+  }
+
   return { title: fallbackTitle, author: "" };
 }
 
-async function buildEpubBlob({ title, author, chapters, lang = "ru" }) {
+async function buildEpubBlob({
+  title,
+  author,
+  chapters,
+  lang = "ru",
+}: {
+  title: string;
+  author: string;
+  chapters: Array<{ title: string; html: string }>;
+  lang?: string;
+}): Promise<Blob> {
   const JSZip = await getJSZip();
   const zip = new JSZip();
   zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
@@ -101,7 +165,7 @@ async function buildEpubBlob({ title, author, chapters, lang = "ru" }) {
 
   zip.file(
     "OEBPS/content.opf",
-    `<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">${uid}</dc:identifier><dc:title>${escapeXml(title)}</dc:title>${author ? `<dc:creator>${escapeXml(author)}</dc:creator>` : ""}<dc:language>${escapeXml(lang)}</dc:language><meta property="dcterms:modified">${modified}</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${manifestItems}</manifest><spine>${spineItems}</spine></package>`,
+    `<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">${uid}</dc:identifier><dc:title>${escapeXml(title)}</dc:title>${author ? `<dc:creator>${escapeXml(author)}</dc:creator>` : ""}<dc:language>${escapeXml(lang)}</dc:language><meta property="dcterms:modified">${modified}</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${manifestItems}</manifest><spine>${spineItems}</spine></package>`,
   );
 
   const navLinks = safeChapters
@@ -109,7 +173,7 @@ async function buildEpubBlob({ title, author, chapters, lang = "ru" }) {
     .join("");
   zip.file(
     "OEBPS/nav.xhtml",
-    `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>${escapeXml(title)}</title></head><body><nav epub:type="toc"><ol>${navLinks}</ol></nav></body></html>`,
+    `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/ops"><head><title>${escapeXml(title)}</title></head><body><nav epub:type="toc"><ol>${navLinks}</ol></nav></body></html>`,
   );
 
   for (const [i, ch] of safeChapters.entries()) {
@@ -122,14 +186,18 @@ async function buildEpubBlob({ title, author, chapters, lang = "ru" }) {
   return zip.generateAsync({ type: "blob", mimeType: "application/epub+zip" });
 }
 
-export async function convertToPreparedEpub(file, format, metadata) {
+export async function convertToPreparedEpub(
+  file: Blob,
+  format: string,
+  metadata: BookMetadata,
+): Promise<Blob | null> {
   if (format === "txt") {
     const text = await file.text();
     const paras = text
       .split(/\r?\n\s*\r?\n+/)
       .map((p) => p.trim())
       .filter(Boolean);
-    const html = paras.map((p) => `<p>${escapeXml(p).replaceAll("\n", "<br/>")}</p>`).join("\n");
+    const html = paras.map((p) => `<p>${escapeXml(p).replaceAll("\n", "<br/>")}</p>`).join("\n") || "<p></p>";
     return buildEpubBlob({
       title: metadata.title,
       author: metadata.author,
@@ -145,7 +213,7 @@ export async function convertToPreparedEpub(file, format, metadata) {
       const heading = sec.querySelector(":scope > title")?.textContent?.trim() || `Раздел ${idx + 1}`;
       const ps = [...sec.querySelectorAll("p, v, subtitle")];
       const body = ps.map((p) => `<p>${escapeXml(p.textContent?.trim() || "")}</p>`).join("\n");
-      return { title: heading, html: `<h2>${escapeXml(heading)}</h2>\n${body}` };
+      return { title: heading, html: `<h2>${escapeXml(heading)}</h2>\n${body || "<p></p>"}` };
     });
     return buildEpubBlob({ title: metadata.title, author: metadata.author, chapters });
   }
@@ -157,13 +225,14 @@ export async function convertToPreparedEpub(file, format, metadata) {
     if (!docXml) throw new Error("Не найден word/document.xml");
     const xml = new DOMParser().parseFromString(docXml, "application/xml");
     const paras = [...xml.getElementsByTagNameNS("*", "p")];
-    const html = paras
-      .map((p) => {
-        const text = [...p.getElementsByTagNameNS("*", "t")].map((t) => t.textContent || "").join("").trim();
-        return text ? `<p>${escapeXml(text)}</p>` : "";
-      })
-      .filter(Boolean)
-      .join("\n");
+    const html =
+      paras
+        .map((p) => {
+          const text = [...p.getElementsByTagNameNS("*", "t")].map((t) => t.textContent || "").join("").trim();
+          return text ? `<p>${escapeXml(text)}</p>` : "";
+        })
+        .filter(Boolean)
+        .join("\n") || "<p></p>";
     return buildEpubBlob({
       title: metadata.title,
       author: metadata.author,

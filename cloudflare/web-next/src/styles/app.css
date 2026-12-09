@@ -1,0 +1,427 @@
+@import "tailwindcss";
+
+/* SSOT Theme Mapping: every color, spacing, radius, and font points to /theme.css generated from config.json */
+@theme {
+  --color-primary: var(--color-primary);
+  --color-on-primary: var(--color-on-primary);
+  --color-primary-text: var(--color-primary-text);
+  --color-primary-hover: var(--color-primary-hover);
+  --color-primary-soft: var(--color-primary-soft);
+  --color-background: var(--color-background);
+  --color-surface: var(--color-surface);
+  --color-surface-subtle: var(--color-surface-subtle);
+  --color-ink: var(--color-ink);
+  --color-muted: var(--color-muted);
+  --color-border: var(--color-border);
+  --color-success: var(--color-success);
+  --color-danger: var(--color-danger);
+  --color-danger-soft: var(--color-danger-soft);
+  --color-danger-border: var(--color-danger-border);
+  --color-backdrop: var(--color-backdrop);
+
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-pill: var(--radius-pill);
+
+  --font-sans: var(--font-family);
+  --font-book: var(--font-family-book);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
+  background: var(--color-background);
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  overflow-x: clip;
+  background: var(--color-background);
+  color: var(--color-ink);
+  font-family: var(--font-family);
+  -webkit-tap-highlight-color: transparent;
+}
+
+body[data-view="read"][data-reader-frame="true"] {
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.glass-bar {
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  background: color-mix(in srgb, var(--color-surface) 84%, transparent);
+}
+
+/* Responsive shell navigation (never collides with legacy .hidden in components.css) */
+#app .bb-sidebar {
+  display: none;
+}
+#app .bb-bottom-bar {
+  display: grid;
+}
+#app .bb-mobile-only {
+  display: block;
+}
+@media (min-width: 64rem) {
+  #app .bb-sidebar {
+    display: flex;
+  }
+  #app .bb-bottom-bar,
+  #app .bb-mobile-only {
+    display: none;
+  }
+}
+
+#app .bb-hide-compact {
+  display: none;
+}
+#app .bb-show-compact {
+  display: inline;
+}
+@media (min-width: 40rem) {
+  #app .bb-hide-compact {
+    display: inline;
+  }
+  #app .bb-show-compact {
+    display: none;
+  }
+}
+
+/* Apple Books 3D Cover Geometry */
+.book-cover-3d {
+  aspect-ratio: 2 / 3;
+  border-radius: 3px var(--radius-sm) var(--radius-sm) 3px;
+  position: relative;
+  overflow: hidden;
+  box-shadow:
+    inset 3px 0 0 rgba(255, 255, 255, 0.22),
+    inset 6px 0 10px rgba(0, 0, 0, 0.18),
+    0 6px 16px rgba(0, 0, 0, 0.14),
+    0 1px 2px rgba(0, 0, 0, 0.1);
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.18s ease;
+}
+.book-cover-3d::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.2) 0%,
+    rgba(255, 255, 255, 0.16) 4%,
+    transparent 10%,
+    transparent 96%,
+    rgba(0, 0, 0, 0.08) 100%
+  );
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .bb-book-card:hover .book-cover-3d {
+    transform: translateY(-2px);
+    box-shadow:
+      inset 3px 0 0 rgba(255, 255, 255, 0.26),
+      inset 6px 0 10px rgba(0, 0, 0, 0.2),
+      0 12px 24px rgba(0, 0, 0, 0.18),
+      0 2px 4px rgba(0, 0, 0, 0.1);
+  }
+}
+
+/* Explicit HIG Control Primitives scoped under #app so legacy components.css cannot override padding/border/colors */
+#app .bb-circle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+#app .bb-circle-btn-primary {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-on-primary);
+}
+#app .bb-circle-btn-primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+  color: var(--color-on-primary-hover);
+}
+#app .bb-circle-btn-subtle {
+  background: color-mix(in srgb, var(--color-muted) 12%, transparent);
+  border-color: transparent;
+  color: var(--color-ink);
+}
+#app .bb-circle-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-muted);
+}
+#app .bb-circle-btn-ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-muted) 12%, transparent);
+  color: var(--color-ink);
+}
+
+#app .bb-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+#app .bb-pill-btn-primary {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-on-primary);
+}
+#app .bb-pill-btn-primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+  color: var(--color-on-primary-hover);
+}
+#app .bb-pill-btn-soft {
+  background: var(--color-primary-soft);
+  border-color: transparent;
+  color: var(--color-primary-text);
+}
+
+#app .bb-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--color-muted) 11%, transparent);
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#app .bb-chip[aria-pressed="true"] {
+  background: var(--color-ink);
+  color: var(--color-surface);
+}
+@media (pointer: coarse) {
+  #app .bb-chip {
+    min-height: 44px;
+  }
+}
+
+#app input.bb-search-input {
+  width: 100%;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 36px 0 38px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: max(16px, var(--font-size-small));
+}
+#app input.bb-search-input:focus {
+  outline: none;
+  border-color: var(--color-primary);
+}
+
+#app button.bb-cover-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-ink);
+  text-align: start;
+  font-weight: 400;
+  cursor: pointer;
+}
+#app button.bb-cover-btn:hover:not(:disabled) {
+  background: transparent;
+}
+
+#app button.bb-tab-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 48px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#app button.bb-tab-btn[aria-current="page"] {
+  color: var(--color-primary-text);
+}
+#app button.bb-tab-btn:hover:not(:disabled) {
+  background: transparent;
+}
+
+#app button.bb-sidebar-btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-ink);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+#app button.bb-sidebar-btn[aria-current="page"] {
+  background: var(--color-primary-soft);
+  color: var(--color-primary-text);
+}
+#app button.bb-sidebar-btn:hover:not(:disabled):not([aria-current="page"]) {
+  background: color-mix(in srgb, var(--color-muted) 10%, transparent);
+}
+
+#app button.bb-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary-text);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+#app button.bb-link-btn:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
+
+#app button.bb-list-row-btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-ink);
+  text-align: start;
+  font-weight: 400;
+  cursor: pointer;
+}
+#app button.bb-list-row-btn:hover:not(:disabled) {
+  background: var(--color-surface-subtle);
+}
+
+#app button.bb-sheet-row-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 0;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-size: var(--font-size-base);
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+}
+#app button.bb-sheet-row-btn:hover:not(:disabled) {
+  background: var(--color-surface-subtle);
+}
+
+#app button.bb-seg-btn {
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 0 12px;
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#app input.bb-field-input,
+#app select.bb-field-select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-background);
+  color: var(--color-ink);
+  font-size: max(16px, var(--font-size-small));
+}
+#app select.bb-field-select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-inline-end: 32px;
+}
+
+@keyframes sheetUp {
+  from {
+    transform: translateY(20px);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+.bb-sheet-anim {
+  animation: sheetUp 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .book-cover-3d,
+  .bb-sheet-anim {
+    transition: none;
+    animation: none;
+  }
+}

@@ -6,7 +6,7 @@
   "scripts": {
     "build:assets": "node scripts/build-assets.mjs",
     "types": "wrangler types",
-    "typecheck": "npm run build:assets && npm run types && tsc --noEmit",
+    "typecheck": "npm run build:assets && npm run types && tsc --noEmit && tsc -p web-next/tsconfig.json --noEmit",
     "dev": "npm run build:assets && wrangler dev",
     "deploy": "npm run build:assets && wrangler deploy",
     "db:create": "wrangler d1 create bookbridge-db",
@@ -14,12 +14,18 @@
     "db:migrate:remote": "wrangler d1 migrations apply bookbridge-db --remote"
   },
   "dependencies": {
+    "@preact/signals": "^2.11.4",
     "better-auth": "^1.2.0",
-    "drizzle-orm": "^0.45.2"
+    "drizzle-orm": "^0.45.2",
+    "preact": "^11.3.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.0.0",
+    "@preact/preset-vite": "^2.10.6",
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.8.0",
+    "vite": "^8.4.2",
     "wrangler": "^4.0.0"
   }
 }

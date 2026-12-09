@@ -1,0 +1,361 @@
+import { computed, signal } from "@preact/signals";
+import { CloudR2SyncAdapter } from "../adapters/storage/cloud-r2-adapter";
+import { LocalOpfsAdapter } from "../adapters/storage/local-opfs-adapter";
+import type { AiConfigState, AppearanceState, BookRecord, StorageAdapter, StorageUsage } from "../adapters/storage/types";
+import { APPEARANCE_TOKENS, BOOKBRIDGE_CONFIG } from "../generated/ssot";
+import { createCloudSync, type CloudSyncHandle } from "../lib/cloud-sync";
+
+export type AppTab = "library" | "catalog" | "trainer" | "settings";
+export type ViewMode = "tiles" | "list";
+export type SortBy = "recent" | "added" | "title" | "author" | "progress";
+export type FilterChip = "all" | "reading" | "unread" | "finished" | "translations";
+export type ActiveSheet = null | { type: "add" } | { type: "menu" } | { type: "book"; book: BookRecord };
+
+export interface UserInfo {
+  id: string;
+  name: string;
+  email: string;
+  role?: string;
+}
+
+export const localAdapter = new LocalOpfsAdapter();
+let cloudAdapter: CloudR2SyncAdapter | null = null;
+let syncHandle: CloudSyncHandle | null = null;
+let toastTimer = 0;
+
+export const adapterSignal = signal<StorageAdapter>(localAdapter);
+export const userSignal = signal<UserInfo | null>(null);
+export const modeSignal = signal<"local" | "cloud">("local");
+export const syncStatusSignal = signal<{ state: "local" | "online" | "offline" | "reconnecting"; label: string }>({
+  state: "local",
+  label: "Локально · Офлайн",
+});
+export const activeTabSignal = signal<AppTab>("library");
+export const readingBookSignal = signal<BookRecord | null>(null);
+export const booksSignal = signal<BookRecord[]>([]);
+export const loadingBooksSignal = signal<boolean>(true);
+export const uploadingSignal = signal<string>("");
+export const searchQuerySignal = signal<string>("");
+export const filterChipSignal = signal<FilterChip>("all");
+export const showTrashSignal = signal<boolean>(false);
+export const viewModeSignal = signal<ViewMode>(
+  (localStorage.getItem("bookbridge.view") as ViewMode) === "list" ? "list" : "tiles",
+);
+export const sortBySignal = signal<SortBy>(
+  (["recent", "added", "title", "author", "progress"].includes(localStorage.getItem("bookbridge.sort") || "")
+    ? (localStorage.getItem("bookbridge.sort") as SortBy)
+    : "recent"),
+);
+export const storageUsageSignal = signal<StorageUsage>({
+  kind: "opfs",
+  usedBytes: 0,
+  quotaBytes: 512 * 1024 * 1024,
+  label: "Локально (OPFS)",
+});
+export const migratableLocalBooksSignal = signal<number>(0);
+export const migratingSignal = signal<string>("");
+export const appearanceSignal = signal<AppearanceState | null>(null);
+export const aiConfigSignal = signal<AiConfigState | null>(null);
+export const toastSignal = signal<string>("");
+export const activeSheetSignal = signal<ActiveSheet>(null);
+export const annotationsModalSignal = signal<{ openBook?: (book: BookRecord) => void } | null>(null);
+
+export const filteredBooksSignal = computed(() => {
+  const query = searchQuerySignal.value.trim().toLowerCase();
+  const chip = filterChipSignal.value;
+  const sort = sortBySignal.value;
+  const trash = showTrashSignal.value;
+  const finishedAt = BOOKBRIDGE_CONFIG.ui.library.finished_at ?? 0.98;
+
+  let list = booksSignal.value.filter((b) => Boolean(b.trashed) === trash);
+
+  if (query) {
+    list = list.filter((b) => `${b.title} ${b.author} ${b.name}`.toLowerCase().includes(query));
+  }
+
+  if (!trash) {
+    if (chip === "reading") list = list.filter((b) => b.progress > 0 && b.progress < finishedAt);
+    else if (chip === "unread") list = list.filter((b) => b.progress <= 0);
+    else if (chip === "finished") list = list.filter((b) => b.progress >= finishedAt);
+    else if (chip === "translations") list = list.filter((b) => b.origin === "output" || (b.outputs?.length || 0) > 0);
+  }
+
+  return [...list].sort((a, b) => {
+    if (sort === "added") return b.added - a.added;
+    if (sort === "title") return (a.title || a.name).localeCompare(b.title || b.name, "ru");
+    if (sort === "author") return (a.author || "яяя").localeCompare(b.author || "яяя", "ru");
+    if (sort === "progress") return b.progress - a.progress;
+    return (b.opened || b.added) - (a.opened || a.added);
+  });
+});
+
+export const continueReadingSignal = computed(() => {
+  if (showTrashSignal.value) return [];
+  const finishedAt = BOOKBRIDGE_CONFIG.ui.library.finished_at ?? 0.98;
+  return booksSignal.value
+    .filter((b) => !b.trashed && b.progress > 0 && b.progress < finishedAt)
+    .sort((a, b) => (b.opened || b.added) - (a.opened || a.added))
+    .slice(0, BOOKBRIDGE_CONFIG.ui.library.continue_count || 6);
+});
+
+export function showToast(msg: string) {
+  toastSignal.value = msg;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastSignal.value = "";
+  }, BOOKBRIDGE_CONFIG.ui.toast_ms || 3600);
+}
+
+export function setViewMode(next: ViewMode) {
+  viewModeSignal.value = next;
+  try {
+    localStorage.setItem("bookbridge.view", next);
+  } catch {
+    // Ignore storage quota.
+  }
+}
+
+export function setSortBy(next: SortBy) {
+  sortBySignal.value = next;
+  try {
+    localStorage.setItem("bookbridge.sort", next);
+  } catch {
+    // Ignore storage quota.
+  }
+}
+
+export function applyAppearanceTokens(tokens: Record<string, string> | undefined) {
+  if (!tokens) return;
+  const root = document.documentElement.style;
+  for (const [k, v] of Object.entries(tokens)) {
+    if (typeof v === "string") root.setProperty(`--${k}`, v);
+  }
+}
+
+export function resolveThemeTokens(themeId: string): Record<string, string> | undefined {
+  if (themeId === "auto") {
+    const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+    const addon = BOOKBRIDGE_CONFIG.ui.reader.addons.find((a) => a.id === "appearance");
+    const targetId = dark ? addon?.auto_themes?.dark || "night" : addon?.auto_themes?.light || "paper";
+    return APPEARANCE_TOKENS[targetId];
+  }
+  return APPEARANCE_TOKENS[themeId];
+}
+
+export async function refreshBooks() {
+  loadingBooksSignal.value = true;
+  try {
+    const [books, usage] = await Promise.all([
+      adapterSignal.value.listBooks({ trash: showTrashSignal.value }),
+      adapterSignal.value.getStorageUsage(),
+    ]);
+    booksSignal.value = books;
+    storageUsageSignal.value = usage;
+  } finally {
+    loadingBooksSignal.value = false;
+  }
+}
+
+export async function uploadFilesToLibrary(files: File[]) {
+  if (!files.length) return;
+  let added = 0;
+  let lastError = "";
+  for (const [idx, file] of files.entries()) {
+    uploadingSignal.value = `Добавляю ${idx + 1} из ${files.length}: ${file.name}`;
+    try {
+      await adapterSignal.value.addFile(file);
+      added++;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  uploadingSignal.value = "";
+  await refreshBooks();
+  if (lastError && added === 0) {
+    showToast(lastError);
+  } else if (lastError) {
+    showToast(`Добавлено: ${added}. Ошибка: ${lastError}`);
+  } else if (added === 1) {
+    showToast(`Добавлена книга «${files[0].name.replace(/\.[^.]+$/, "")}»`);
+  } else if (added > 1) {
+    showToast(`Добавлено книг: ${added}`);
+  }
+}
+
+export async function openBookInReader(book: BookRecord) {
+  try {
+    const fresh = (await adapterSignal.value.getBook(book.id)) || book;
+    const readable = await adapterSignal.value.ensureReadable(fresh);
+    if (!readable) {
+      showToast(`Формат .${fresh.format} доступен для скачивания, но не открывается в читалке.`);
+      return;
+    }
+    const targetFmt = fresh.format === "pdf" ? "pdf" : "epub";
+    const engine = BOOKBRIDGE_CONFIG.ui.reader.engines.find(
+      (e) => e.enabled && (e.formats as readonly string[]).includes(targetFmt),
+    );
+    if (!engine) {
+      showToast("Движок чтения для этого формата недоступен.");
+      return;
+    }
+    readingBookSignal.value = fresh;
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : String(err));
+  }
+}
+
+export async function migrateLocalBooksToCloud() {
+  if (!cloudAdapter || modeSignal.value !== "cloud") return;
+  try {
+    migratingSignal.value = "Подготовка переноса…";
+    const count = await cloudAdapter.migrateFromLocal(localAdapter, (done, total, title) => {
+      migratingSignal.value = `Перенос ${done + 1} из ${total}: ${title}`;
+    });
+    migratingSignal.value = "";
+    migratableLocalBooksSignal.value = 0;
+    await refreshBooks();
+    showToast(`Перенесено в облако: ${count}`);
+  } catch (err) {
+    migratingSignal.value = "";
+    showToast(err instanceof Error ? err.message : String(err));
+  }
+}
+
+export async function signOutCloud() {
+  try {
+    await fetch("/api/auth/sign-out", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+  } catch {
+    // Ignore network failure on sign-out.
+  }
+  if (navigator.serviceWorker?.controller) {
+    navigator.serviceWorker.controller.postMessage({ type: "clear-user-cache" });
+  }
+  syncHandle?.destroy();
+  syncHandle = null;
+  cloudAdapter = null;
+  userSignal.value = null;
+  modeSignal.value = "local";
+  adapterSignal.value = localAdapter;
+  syncStatusSignal.value = { state: "local", label: "Локально · Офлайн" };
+  migratableLocalBooksSignal.value = 0;
+  readingBookSignal.value = null;
+  await bootstrapAppearanceAndAi();
+  await refreshBooks();
+  showToast("Вы переключились в локальный режим.");
+}
+
+async function bootstrapAppearanceAndAi() {
+  const [appearance, ai] = await Promise.all([
+    adapterSignal.value.getAppearance().catch(() => null),
+    adapterSignal.value.getAiConfig().catch(() => null),
+  ]);
+  if (appearance) {
+    appearanceSignal.value = appearance;
+    const themeId = String(appearance.values?.theme || "paper");
+    if (themeId !== "auto") {
+      applyAppearanceTokens(resolveThemeTokens(themeId));
+    }
+  }
+  if (ai) aiConfigSignal.value = ai;
+}
+
+export async function bootstrapApp() {
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+
+  let sessionUser: UserInfo | null = null;
+  if (navigator.onLine !== false) {
+    try {
+      // Better Auth returns HTTP 200 null when signed out (zero 401 noise in console).
+      const sessResp = await fetch("/api/auth/get-session", { credentials: "same-origin" });
+      if (sessResp.ok) {
+        const sessData = (await sessResp.json().catch(() => null)) as { user?: UserInfo } | null;
+        if (sessData?.user?.id) {
+          const meResp = await fetch("/api/me", { credentials: "same-origin" });
+          if (meResp.ok) {
+            const meData = (await meResp.json().catch(() => null)) as { user?: UserInfo } | null;
+            sessionUser = meData?.user || sessData.user;
+          }
+        }
+      }
+    } catch {
+      sessionUser = null;
+    }
+  }
+
+  if (!sessionUser) {
+    userSignal.value = null;
+    modeSignal.value = "local";
+    adapterSignal.value = localAdapter;
+    syncStatusSignal.value = { state: "local", label: "Локально · Офлайн" };
+    await bootstrapAppearanceAndAi();
+    await refreshBooks();
+    return;
+  }
+
+  userSignal.value = sessionUser;
+  modeSignal.value = "cloud";
+  cloudAdapter = new CloudR2SyncAdapter({
+    onAuthExpired: () => {
+      location.assign("/cabinet");
+    },
+  });
+  adapterSignal.value = cloudAdapter;
+  syncStatusSignal.value = { state: "online", label: "Облако · Online" };
+
+  let syncCursor = 0;
+  try {
+    const status = await cloudAdapter.apiJson<{
+      storage: { usedBytes: number; quotaBytes: number };
+      syncCursor: number;
+    }>("/api/cloud/status");
+    cloudAdapter.setQuota(status.storage.usedBytes, status.storage.quotaBytes);
+    syncCursor = status.syncCursor || 0;
+  } catch {
+    // Offline fallback while signed in.
+  }
+
+  await bootstrapAppearanceAndAi();
+  await refreshBooks();
+
+  cloudAdapter
+    .countMigratableLocalBooks(localAdapter)
+    .then((pending) => {
+      migratableLocalBooksSignal.value = pending.length;
+    })
+    .catch(() => {});
+
+  syncHandle?.destroy();
+  syncHandle = createCloudSync({
+    userId: sessionUser.id,
+    initialSeq: syncCursor,
+    onStatus: (state, label) => {
+      syncStatusSignal.value = { state, label };
+    },
+    onDelta: async (changes) => {
+      if (changes.books?.length || changes.readingStates?.length) {
+        await refreshBooks().catch(() => {});
+      }
+      if (changes.appearanceChanged) {
+        const appearance = await cloudAdapter?.getAppearance().catch(() => null);
+        if (appearance) {
+          appearanceSignal.value = appearance;
+          const themeId = String(appearance.values?.theme || "paper");
+          if (themeId !== "auto") applyAppearanceTokens(resolveThemeTokens(themeId));
+        }
+      }
+      const frame = document.getElementById("readerFrame") as HTMLIFrameElement | null;
+      if (frame?.contentWindow && (changes.annotations?.length || changes.bookmarks?.length)) {
+        const evName = (window as unknown as { BookBridge?: { events?: { annotations?: string } } }).BookBridge?.events
+          ?.annotations;
+        if (evName) frame.contentWindow.dispatchEvent(new CustomEvent(evName));
+      }
+    },
+  });
+}

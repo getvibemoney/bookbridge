@@ -9,6 +9,8 @@
  * Mirrors bookbridge/design.py, bookbridge/ui.py, and bookbridge/reader_state.py
  * without duplicating config values or violating static/ source ownership.
  */
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +20,8 @@ const CF_ROOT = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(CF_ROOT, "..");
 const STATIC_DIR = path.join(REPO_ROOT, "static");
 const WEB_DIR = path.join(CF_ROOT, "web");
+const WEB_NEXT_DIR = path.join(CF_ROOT, "web-next");
+const WEB_NEXT_GENERATED = path.join(WEB_NEXT_DIR, "src", "generated");
 const ASSETS_DIR = path.join(CF_ROOT, ".assets");
 const GENERATED_DIR = path.join(CF_ROOT, "src", "generated");
 
@@ -269,17 +273,38 @@ function copyStaticTree(srcDir, dstDir, relBase = "") {
       fs.writeFileSync(dstPath, transformCss(css, CONFIG), "utf8");
     } else if (rel === "reader/index.html") {
       const html = fs.readFileSync(srcPath, "utf8");
-      fs.writeFileSync(dstPath, renderTemplate(html, CONFIG), "utf8");
+      const rendered = renderTemplate(html, CONFIG).replace(
+        '<script src="/app.js" defer></script>',
+        '<script src="/cloud/local-api-bridge.js"></script><script src="/app.js" defer></script>',
+      );
+      fs.writeFileSync(dstPath, rendered, "utf8");
     } else {
       fs.copyFileSync(srcPath, dstPath);
     }
   }
 }
 
+function listAssetUrls(dir, urlPrefix) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".") || entry.name.endsWith(".map")) continue;
+    const abs = path.join(dir, entry.name);
+    const url = `${urlPrefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      out.push(...listAssetUrls(abs, url));
+    } else {
+      out.push(url);
+    }
+  }
+  return out;
+}
+
 function main() {
   fs.rmSync(ASSETS_DIR, { recursive: true, force: true });
   fs.mkdirSync(ASSETS_DIR, { recursive: true });
   fs.mkdirSync(GENERATED_DIR, { recursive: true });
+  fs.mkdirSync(WEB_NEXT_GENERATED, { recursive: true });
 
   // 1. Shared BookBridge static assets + reader + trainer + components
   copyStaticTree(STATIC_DIR, ASSETS_DIR);
@@ -297,35 +322,7 @@ function main() {
   fs.writeFileSync(path.join(ASSETS_DIR, "icon.svg"), renderIconSvg(CONFIG), "utf8");
   fs.writeFileSync(path.join(ASSETS_DIR, ".assetsignore"), "*.map\n.DS_Store\n", "utf8");
 
-  // 3. Cloud Workspace frontend (cloudflare/web -> .assets/cloud + root PWA files)
-  if (fs.existsSync(WEB_DIR)) {
-    const cloudAssetsDir = path.join(ASSETS_DIR, "cloud");
-    fs.mkdirSync(cloudAssetsDir, { recursive: true });
-    for (const entry of fs.readdirSync(WEB_DIR, { withFileTypes: true })) {
-      if (!entry.isFile()) continue;
-      const src = path.join(WEB_DIR, entry.name);
-      if (entry.name === "manifest.webmanifest") {
-        const raw = fs.readFileSync(src, "utf8");
-        const rendered = raw
-          .replaceAll("{{app.name}}", CONFIG.app.name)
-          .replaceAll("{{theme.primary}}", tok["color-primary"])
-          .replaceAll("{{theme.background}}", tok["color-background"]);
-        fs.writeFileSync(path.join(ASSETS_DIR, "manifest.webmanifest"), rendered, "utf8");
-      } else if (entry.name === "cloud-sw.js") {
-        fs.copyFileSync(src, path.join(ASSETS_DIR, "sw.js"));
-      } else if (entry.name === "index.html") {
-        const html = fs.readFileSync(src, "utf8");
-        fs.writeFileSync(path.join(cloudAssetsDir, "index.html"), renderTemplate(html, CONFIG), "utf8");
-      } else if (entry.name.endsWith(".css")) {
-        const css = fs.readFileSync(src, "utf8");
-        fs.writeFileSync(path.join(cloudAssetsDir, entry.name), transformCss(css, CONFIG), "utf8");
-      } else {
-        fs.copyFileSync(src, path.join(cloudAssetsDir, entry.name));
-      }
-    }
-  }
-
-  // 4. Typed SSOT config export for Cloudflare Worker
+  // 3. Typed SSOT config export for Cloudflare Worker and web-next Preact UI
   const coverInk = tok["color-surface"] || "#ffffff";
   const workerConfig = {
     app: CONFIG.app,
@@ -344,6 +341,7 @@ function main() {
       quick_translation: CONFIG.ui.quick_translation,
       copy: CONFIG.ui.copy,
       theme: CONFIG.ui.theme,
+      toast_ms: CONFIG.ui.toast_ms,
     },
   };
   const tokensOut = appearanceTokens(CONFIG);
@@ -352,8 +350,111 @@ function main() {
     `export const BOOKBRIDGE_CONFIG = ${JSON.stringify(workerConfig, null, 2)} as const;\n` +
     `export const APPEARANCE_TOKENS: Record<string, Record<string, string>> = ${JSON.stringify(tokensOut, null, 2)};\n`;
   fs.writeFileSync(path.join(GENERATED_DIR, "config.ts"), ts, "utf8");
+  fs.writeFileSync(path.join(WEB_NEXT_GENERATED, "ssot.ts"), ts, "utf8");
 
-  console.log("build-assets: generated .assets/ and src/generated/config.ts");
+  // 4. Build Preact + Signals + Tailwind CSS v4 frontend (cloudflare/web-next -> .assets/cloud)
+  const viteBin = path.join(CF_ROOT, "node_modules", ".bin", process.platform === "win32" ? "vite.cmd" : "vite");
+  execFileSync(viteBin, ["build", "--config", path.join(WEB_NEXT_DIR, "vite.config.ts")], {
+    cwd: CF_ROOT,
+    stdio: "inherit",
+  });
+
+  const cloudAssetsDir = path.join(ASSETS_DIR, "cloud");
+  const builtIndexPath = path.join(cloudAssetsDir, "index.html");
+  if (fs.existsSync(builtIndexPath)) {
+    const sharedHeadTags = [
+      '<link rel="icon" href="/icon.svg">',
+      '<link rel="manifest" href="/manifest.webmanifest">',
+      '<link rel="stylesheet" href="/theme.css">',
+      '<link rel="stylesheet" href="/components.css">',
+      '<link rel="stylesheet" href="/plugins/trainer.css">',
+      '<script defer src="/ui-data.js"></script>',
+      '<script defer src="/app.js"></script>',
+    ].join("\n  ");
+    const html = fs.readFileSync(builtIndexPath, "utf8").replace("</head>", `  ${sharedHeadTags}\n</head>`);
+    fs.writeFileSync(builtIndexPath, renderTemplate(html, CONFIG), "utf8");
+  }
+
+  // 5. Cabinet script, manifest, and precache Service Worker
+  const cabinetSrc = path.join(WEB_DIR, "cabinet.mjs");
+  if (fs.existsSync(cabinetSrc)) {
+    fs.copyFileSync(cabinetSrc, path.join(cloudAssetsDir, "cabinet.mjs"));
+  }
+  const manifestSrc = path.join(WEB_DIR, "manifest.webmanifest");
+  if (fs.existsSync(manifestSrc)) {
+    const raw = fs.readFileSync(manifestSrc, "utf8");
+    const rendered = raw
+      .replaceAll("{{app.name}}", CONFIG.app.name)
+      .replaceAll("{{theme.primary}}", tok["color-primary"])
+      .replaceAll("{{theme.background}}", tok["color-background"]);
+    fs.writeFileSync(path.join(ASSETS_DIR, "manifest.webmanifest"), rendered, "utf8");
+  }
+  const swSrc = path.join(WEB_DIR, "cloud-sw.js");
+  if (fs.existsSync(swSrc)) {
+    const precacheSet = new Set([
+      "/",
+      "/theme.css",
+      "/components.css",
+      "/style.css",
+      "/ui-data.js",
+      "/app.js",
+      "/sheets-loader.mjs",
+      "/sheets.mjs",
+      "/icon.svg",
+      "/manifest.webmanifest",
+      "/plugins/trainer.mjs",
+      "/plugins/trainer.css",
+      "/reader/index.html",
+      "/reader/loader.mjs",
+      "/reader/reader.css",
+      "/reader/reader.mjs",
+      "/reader/epub-reader.mjs",
+      "/reader/ui.mjs",
+      "/reader/session.mjs",
+      "/reader/appearance.mjs",
+      "/reader/anchors.mjs",
+      "/reader/annotations.mjs",
+      "/reader/annotation-manager.mjs",
+      "/reader/backdrops.mjs",
+      "/reader/book-export.mjs",
+      "/reader/bookmarks.mjs",
+      "/reader/chrome.mjs",
+      "/reader/footnotes.mjs",
+      "/reader/navigation.mjs",
+      "/reader/overview.mjs",
+      "/reader/page-preview.mjs",
+      "/reader/paper.mjs",
+      "/reader/positions.mjs",
+      "/reader/reader-fonts.mjs",
+      "/reader/selection.mjs",
+      "/reader/selection-panel.mjs",
+      "/reader/trainer-capture.mjs",
+      "/reader/zoom.mjs",
+      "/reader/anchor-letters.mjs",
+      "/reader/jszip/dist/jszip.min.js",
+      "/reader/epubjs/dist/epub.min.js",
+      "/reader/pdfjs/legacy/build/pdf.mjs",
+      "/reader/pdfjs/legacy/build/pdf.worker.mjs",
+      "/reader/pdfjs/legacy/web/pdf_viewer.mjs",
+      "/reader/pdfjs/legacy/web/pdf_viewer.css",
+      ...listAssetUrls(path.join(cloudAssetsDir, "assets"), "/cloud/assets"),
+      "/cloud/local-api-bridge.js",
+    ]);
+    const precacheList = [...precacheSet].filter((url) => fs.existsSync(path.join(ASSETS_DIR, url.slice(1))) || url === "/");
+    const hash = crypto
+      .createHash("sha256")
+      .update(JSON.stringify(precacheList))
+      .update(fs.existsSync(builtIndexPath) ? fs.readFileSync(builtIndexPath) : "")
+      .digest("hex")
+      .slice(0, 12);
+    const swRendered = fs
+      .readFileSync(swSrc, "utf8")
+      .replaceAll("{{CACHE_VERSION}}", hash)
+      .replace("{{PRECACHE_JSON}}", JSON.stringify(precacheList));
+    fs.writeFileSync(path.join(ASSETS_DIR, "sw.js"), swRendered, "utf8");
+  }
+
+  console.log("build-assets: generated .assets/ (with Preact+Tailwind v4 bundle) and src/generated/config.ts");
 }
 
 main();

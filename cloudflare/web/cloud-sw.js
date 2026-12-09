@@ -1,7 +1,7 @@
-// BookBridge Cloud Service Worker — caches static shell assets; never caches authenticated user files or /api/.
+// BookBridge Cloud Service Worker — caches static shell & reader assets; never caches /api/, /cabinet, or user files.
 
-const CACHE_NAME = "bookbridge-cloud-v2";
-const PRECACHE = ["/theme.css", "/components.css", "/style.css", "/cloud/cloud.css", "/ui-data.js", "/app.js", "/icon.svg"];
+const CACHE_NAME = "bookbridge-cloud-{{CACHE_VERSION}}";
+const PRECACHE = {{PRECACHE_JSON}};
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -35,7 +35,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first for HTML documents and /cloud/ scripts; cache-first fallback offline.
+  // Network-first for HTML documents and /; cache-first fallback offline.
   if (request.mode === "navigate" || url.pathname === "/") {
     event.respondWith(
       fetch(request)
@@ -46,17 +46,27 @@ self.addEventListener("fetch", (event) => {
           }
           return resp;
         })
-        .catch(() => caches.match(request).then((hit) => hit || caches.match("/"))),
+        .catch(() => caches.match(request, { ignoreSearch: true }).then((hit) => hit || caches.match("/"))),
     );
     return;
   }
 
+  // Static shell, Preact chunks, reader assets & plugins: cache-first with background fill.
   event.respondWith(
-    caches.match(request).then(
+    caches.match(request, { ignoreSearch: url.pathname === "/reader/index.html" }).then(
       (cached) =>
         cached ||
         fetch(request).then((resp) => {
-          if (resp.ok && (url.pathname.startsWith("/reader/") || url.pathname.endsWith(".css") || url.pathname.endsWith(".mjs") || url.pathname.endsWith(".js") || url.pathname.endsWith(".svg"))) {
+          if (
+            resp.ok &&
+            (url.pathname.startsWith("/cloud/") ||
+              url.pathname.startsWith("/reader/") ||
+              url.pathname.startsWith("/plugins/") ||
+              url.pathname.endsWith(".css") ||
+              url.pathname.endsWith(".mjs") ||
+              url.pathname.endsWith(".js") ||
+              url.pathname.endsWith(".svg"))
+          ) {
             const copy = resp.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
           }

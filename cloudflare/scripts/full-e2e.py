@@ -171,7 +171,7 @@ def main():
 
     # 1. Workspace HTML & Health checks
     status, html = user_a.call("GET", "/")
-    check("workspace root 200", status == 200 and b"guestGate" in html, f"{status}")
+    check("workspace root 200 (no guestGate)", status == 200 and b'id="app"' in html and b"guestGate" not in html, f"{status}")
     status, health = user_a.call("GET", "/api/health")
     check("health ok", status == 200 and health.get("ok") is True and health.get("db") is True, f"{status} {health}")
 
