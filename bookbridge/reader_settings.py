@@ -31,7 +31,14 @@ def validate_appearance(a):
         if contrast(row['ink'],row['surface'])<4.5 or contrast(row['muted'],row['surface'])<3:raise ValueError('Контраст темы чтения слишком низкий.')
     if any(not isinstance(row.get('stack'),str) or not re.fullmatch(r'[A-Za-z0-9 ,"-]+',row['stack']) or type(row.get('force')) is not bool for row in a['fonts']):raise ValueError('Проверьте шрифты чтения.')
     if any(type(row.get('line_height')) not in (int,float) or not 1<=row['line_height']<=2.5 for row in a['spacings']):raise ValueError('Проверьте междустрочные интервалы.')
-    if any(type(row.get('measure_em')) not in (int,float) or not 20<=row['measure_em']<=45 for row in a['margins']):raise ValueError('Проверьте поля текста.')
+    for row in a['margins']:
+        if type(row.get('measure_em')) not in (int,float) or not 20<=row['measure_em']<=45:raise ValueError('Проверьте поля текста.')
+        if 'gap_pct' in row and (type(row['gap_pct']) not in (int,float) or not 2<=row['gap_pct']<=20):raise ValueError('Проверьте поля текста.')
+        if 'padding_px' in row and (type(row['padding_px']) is not int or not 0<=row['padding_px']<=64):raise ValueError('Проверьте поля текста.')
+    if 'brightness' in a:
+        b=a['brightness']
+        if not isinstance(b,dict) or any(type(b.get(k)) not in (int,float) for k in ('min','max','default','step')) or not (0.2<=b['min']<b['default']<=b['max']<=1.0 and 0.01<=b['step']<=0.5):
+            raise ValueError('Проверьте диапазон яркости.')
 
 
 def validate_reader(r,input_formats=None):

@@ -1,6 +1,6 @@
 // Optional reading appearance. Themes reach every engine through shared tokens;
 // typography reaches only chapters of engines that declare themselves reflowable.
-const installed=new WeakSet(),STYLE='bookbridge-appearance';
+const installed=new WeakSet(),STYLE='bookbridge-appearance',BRIGHTNESS_KEY='bookbridge-reader-brightness',TAP_LOCK_KEY='bookbridge-tap-zones-locked';
 const KEEP=':not(code):not(pre):not(kbd):not(samp):not(tt)';
 
 export function chapterCss({theme,font,spacing,align,hyphens,fixed=false}){
@@ -25,6 +25,12 @@ export async function install({addon,reader}){
   const catalog={theme:addon.themes,get font(){return [...addon.fonts,...(custom?.rows()||[])];},spacing:addon.spacings,margin:addon.margins,align:addon.aligns};
   const pick=(key,value)=>catalog[key].find(row=>row.id===value);
   const defaults={...addon.defaults,anchors:anchors?.default_enabled===true};
+  const brightCfg=addon.brightness||{min:0.35,max:1,default:1,step:0.05};
+  const clampBright=v=>Math.max(brightCfg.min,Math.min(brightCfg.max,Math.round(Number(v)*100)/100));
+  let brightness=brightCfg.default;
+  try{const sb=localStorage.getItem(BRIGHTNESS_KEY);if(sb!==null&&Number.isFinite(Number(sb)))brightness=clampBright(Number(sb));}catch{}
+  const applyBrightness=v=>{brightness=clampBright(v);root.style.setProperty('--reader-brightness',String(brightness));try{localStorage.setItem(BRIGHTNESS_KEY,String(brightness));}catch{}};
+  applyBrightness(brightness);
   const scheme=window.matchMedia?.('(prefers-color-scheme: dark)');
   let overrides={},values={...defaults},tokens={},failed=false;
   const control=new AbortController(),deadline=setTimeout(()=>control.abort(),reader.navigation.state_timeout_ms);
@@ -50,7 +56,12 @@ export async function install({addon,reader}){
     for(const [name,value] of Object.entries(tokens[row.id]||{}))root.style.setProperty('--'+name,value);
     root.style.setProperty('--reader-page-filter',row.page_filter);root.style.setProperty('--reader-desk',row.desk);root.style.colorScheme=row.dark?'dark':'light';
     root.dataset.readerTheme=row.id;root.dataset.readerDark=String(row.dark);
-    if(reflowable)root.dataset.readerMeasure=String(pick('margin',values.margin).measure_em);
+    if(reflowable){
+      const mRow=pick('margin',values.margin);
+      root.dataset.readerMeasure=String(mRow.measure_em);
+      if(mRow.gap_pct)root.dataset.readerMarginGap=String(mRow.gap_pct);
+      if(Number.isInteger(mRow.padding_px))root.dataset.readerMarginPad=String(mRow.padding_px);
+    }
     if(anchors)root.dataset.readerAnchors=String(values.anchors===true);
     for(const [doc,fixed] of chapters){if(doc.defaultView)style(doc,fixed);else chapters.delete(doc);}
   }
@@ -78,7 +89,13 @@ export async function install({addon,reader}){
     if(value===defaults[key])delete overrides[key];else overrides[key]=value;
     values={...values,[key]:value};paint();sync();announce(key!=='theme');save();
   }
-  function sync(){for(const {key,node}of groups)for(const b of node.children)b.setAttribute('aria-pressed',String(b.dataset.value===values[key]));hyphens.checked=values.hyphens;anchorBox.checked=values.anchors===true;}
+  const sliderSyncs=[];
+  function sync(){
+    for(const {key,node}of groups)for(const b of node.children)b.setAttribute('aria-pressed',String(b.dataset.value===values[key]));
+    hyphens.checked=values.hyphens;anchorBox.checked=values.anchors===true;
+    if(tapLockBox){let locked=false;try{locked=localStorage.getItem(TAP_LOCK_KEY)==='1';}catch{}tapLockBox.checked=locked;}
+    for(const fn of sliderSyncs)fn();
+  }
   function section(label,control){const row=make('div',null,'reader-setting');row.setAttribute('role','group');row.setAttribute('aria-label',label);row.append(make('span',label,'reader-setting-label'),control);return row;}
   function choices(key,label,decorate){
     const node=make('div',null,'reader-choices');
@@ -86,23 +103,117 @@ export async function install({addon,reader}){
     fill();groups.push({key,node,fill});return section(label,node);
   }
   const swatch=(b,row)=>{b.classList.add('reader-swatch');if(row.id!=='auto'){b.style.setProperty('--swatch-surface',row.surface);b.style.setProperty('--swatch-ink',row.ink);}};
+
+  // Vertical visual swipe sliders grid (Размер / Поля / Строки / Яркость).
+  const vSliders=make('div',null,'reader-vsliders');vSliders.setAttribute('role','group');vSliders.setAttribute('aria-label',L.open);
+  function makeVSlider({id,iconText,iconName,label,disabled=false,getRatio,setRatio,stepBy}){
+    const card=make('div',null,'reader-vslider-card');if(disabled)card.dataset.disabled='true';
+    const track=make('div',null,'reader-vslider-track');track.id=id;
+    track.setAttribute('role','slider');track.setAttribute('aria-label',label);track.tabIndex=disabled?-1:0;
+    track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax','100');
+    const fill=make('div',null,'reader-vslider-fill');
+    const glyph=make('span',iconText||'','reader-vslider-icon');
+    if(iconName&&window.BookBridge.icon){try{const b=make('span');window.BookBridge.icon(b,iconName,label);b.classList.remove('icon-button');glyph.replaceChildren(...b.childNodes);}catch{}}
+    track.append(fill,glyph);
+    const caption=make('span',label,'reader-vslider-label');
+    card.append(track,caption);
+    const updateVisual=()=>{
+      const r=Math.max(0,Math.min(1,getRatio()));
+      fill.style.height=`${Math.round(r*100)}%`;
+      track.setAttribute('aria-valuenow',String(Math.round(r*100)));
+    };
+    sliderSyncs.push(updateVisual);
+    if(!disabled){
+      const applyFromY=clientY=>{
+        const rect=track.getBoundingClientRect();
+        if(!rect.height)return;
+        const r=Math.max(0,Math.min(1,(rect.bottom-clientY)/rect.height));
+        setRatio(r);updateVisual();
+      };
+      track.addEventListener('pointerdown',e=>{e.preventDefault();try{track.setPointerCapture(e.pointerId);}catch{}applyFromY(e.clientY);});
+      track.addEventListener('pointermove',e=>{if(e.buttons>0||e.pointerType==='touch')applyFromY(e.clientY);});
+      track.addEventListener('keydown',e=>{
+        if(e.key==='ArrowUp'||e.key==='ArrowRight'){e.preventDefault();stepBy(1);updateVisual();}
+        else if(e.key==='ArrowDown'||e.key==='ArrowLeft'){e.preventDefault();stepBy(-1);updateVisual();}
+      });
+    }
+    vSliders.append(card);
+    return updateVisual;
+  }
+
   // Size stays owned by the engine: this row presses the same buttons as the book options dialog.
   const size=make('div',null,'reader-zoom'),value=make('output');
-  const readSize=()=>{value.textContent=document.getElementById('zoom')?.selectedOptions?.[0]?.textContent||'';for(const [b,id]of steps)b.disabled=!!document.getElementById(id)?.disabled;};
+  const readSize=()=>{value.textContent=document.getElementById('zoom')?.selectedOptions?.[0]?.textContent||'';for(const [b,id]of steps)b.disabled=!!document.getElementById(id)?.disabled;for(const fn of sliderSyncs)fn();};
   const steps=[['smaller','minus'],['larger','plus']].map(([id,name])=>{const b=icon(name,reader.labels[id]);b.onclick=()=>{document.getElementById(id)?.click();readSize();};return [b,id];});
   size.append(steps[0][0],value,steps[1][0]);
+
+  const zoomRatio=()=>{
+    const sel=document.getElementById('zoom');if(!sel||sel.options.length<2)return 0.5;
+    const idx=Math.max(0,sel.selectedIndex);return idx/Math.max(1,sel.options.length-1);
+  };
+  let lastZoomTrigger=0;
+  makeVSlider({
+    id:'vsliderSize',iconText:'Aa',label:L.size,
+    getRatio:zoomRatio,
+    setRatio:r=>{
+      const sel=document.getElementById('zoom');if(!sel||sel.options.length<2)return;
+      const now=Date.now();if(now-lastZoomTrigger<50)return;lastZoomTrigger=now;
+      const idx=Math.max(0,Math.min(sel.options.length-1,Math.round(r*(sel.options.length-1))));
+      if(sel.selectedIndex!==idx){sel.selectedIndex=idx;sel.dispatchEvent(new Event('change'));readSize();}
+    },
+    stepBy:d=>{document.getElementById(d>0?'larger':'smaller')?.click();readSize();},
+  });
+  const mRows=catalog.margin,sRows=catalog.spacing;
+  makeVSlider({
+    id:'vsliderMargin',iconName:'notes',label:L.margin,disabled:!reflowable,
+    getRatio:()=>Math.max(0,mRows.findIndex(r=>r.id===values.margin))/Math.max(1,mRows.length-1),
+    setRatio:r=>{if(reflowable)change('margin',mRows[Math.round(r*(mRows.length-1))].id);},
+    stepBy:d=>{if(reflowable){const i=Math.max(0,Math.min(mRows.length-1,mRows.findIndex(r=>r.id===values.margin)+d));change('margin',mRows[i].id);}},
+  });
+  makeVSlider({
+    id:'vsliderSpacing',iconName:'toc',label:L.spacing,disabled:!reflowable,
+    getRatio:()=>Math.max(0,sRows.findIndex(r=>r.id===values.spacing))/Math.max(1,sRows.length-1),
+    setRatio:r=>{if(reflowable)change('spacing',sRows[Math.round(r*(sRows.length-1))].id);},
+    stepBy:d=>{if(reflowable){const i=Math.max(0,Math.min(sRows.length-1,sRows.findIndex(r=>r.id===values.spacing)+d));change('spacing',sRows[i].id);}},
+  });
+  makeVSlider({
+    id:'vsliderBrightness',iconName:'brightness',label:L.brightness||'Яркость',
+    getRatio:()=>(brightness-brightCfg.min)/Math.max(0.05,brightCfg.max-brightCfg.min),
+    setRatio:r=>applyBrightness(brightCfg.min+r*(brightCfg.max-brightCfg.min)),
+    stepBy:d=>applyBrightness(brightness+d*brightCfg.step),
+  });
+
+  const tapLockBox=make('input');tapLockBox.id='tapZonesLock';tapLockBox.type='checkbox';
+  tapLockBox.onchange=()=>{
+    try{localStorage.setItem(TAP_LOCK_KEY,tapLockBox.checked?'1':'0');}catch{}
+    root.dataset.tapZonesLocked=tapLockBox.checked?'true':'false';
+  };
+  const tapLockRow=make('label',null,'reader-check');tapLockRow.append(tapLockBox,make('span',L.tap_zones_lock||'Отключить поля и кнопки навигации'));
   const hyphens=make('input');hyphens.type='checkbox';hyphens.onchange=()=>change('hyphens',hyphens.checked);
   const hyphenRow=make('label',null,'reader-check');hyphenRow.append(hyphens,make('span',L.hyphens));
   const anchorBox=make('input');anchorBox.type='checkbox';anchorBox.onchange=()=>change('anchors',anchorBox.checked);
   const anchorRow=make('label',null,'reader-check');anchorRow.append(anchorBox,make('span',anchors?.labels.toggle));
   const reset=make('button',L.reset,'quiet');reset.type='button';
-  reset.onclick=()=>{overrides={};values={...defaults};paint();sync();announce(true);save();};
+  reset.onclick=()=>{overrides={};values={...defaults};applyBrightness(brightCfg.default);paint();sync();announce(true);save();};
   // The sheet format stays owned by the shared paper control: this row only presses it.
   const paperSelect=document.getElementById('paperFormat'),sheet=make('div',null,'reader-choices'),syncSheet=()=>{for(const b of sheet.children)b.setAttribute('aria-pressed',String(b.dataset.value===paperSelect?.value));};
   for(const row of reader.paper.formats.filter(p=>reflowable||!p.ratio)){const b=make('button',row.label);b.type='button';b.dataset.value=row.id;b.onclick=()=>{paperSelect.value=row.id;paperSelect.dispatchEvent(new Event('change'));syncSheet();};sheet.append(b);}
-  body.append(status,choices('theme',L.theme,swatch),section(L.size,size),section(L.sheet,sheet));
+
+  // Quick action tiles (Смена страниц / Вид и поиск)
+  const modeTile=make('button',L.page_turn||'Смена страниц');modeTile.type='button';modeTile.className='reader-quick-tile';
+  modeTile.onclick=()=>{
+    const sel=document.getElementById('readingMode');if(!sel||sel.options.length<2)return;
+    sel.selectedIndex=(sel.selectedIndex+1)%sel.options.length;sel.dispatchEvent(new Event('change'));
+    modeTile.textContent=`${L.page_turn||'Смена страниц'}: ${sel.selectedOptions[0]?.textContent||''}`;
+  };
+  const moreTile=make('button',reader.labels.options||'Ещё');moreTile.type='button';moreTile.className='reader-quick-tile';
+  moreTile.onclick=()=>{dialog.close();document.getElementById('readerOptions')?.showModal();};
+  const quickTiles=make('div',null,'reader-quick-tiles');quickTiles.append(modeTile,moreTile);
+
+  body.append(status,choices('theme',L.theme,swatch));
+  if(reflowable)body.append(choices('font',L.font));
+  body.append(tapLockRow,vSliders,section(L.size,size),quickTiles,section(L.sheet,sheet));
   if(reflowable){
-    body.append(choices('font',L.font));
     if(custom)body.append(custom.panel({select:id=>change('font',id??defaults.font),current:()=>values.font,refresh(){groups.find(g=>g.key==='font').fill();sync();}}));
     body.append(choices('spacing',L.spacing),choices('margin',L.margin),choices('align',L.align),hyphenRow);
     if(anchors)body.append(anchorRow,make('p',anchors.labels.hint,'reader-setting-hint'));
@@ -110,7 +221,8 @@ export async function install({addon,reader}){
   body.append(reset);document.body.append(dialog);
 
   const open=icon('type',L.open);open.id='appearanceToggle';open.setAttribute('aria-haspopup','dialog');open.setAttribute('aria-controls','readerAppearance');
-  open.onclick=()=>{sync();readSize();syncSheet();dialog.showModal();};
+  open.dataset.tabLabel=L.open;
+  open.onclick=()=>{sync();readSize();syncSheet();const sel=document.getElementById('readingMode');if(sel?.selectedOptions?.[0])modeTile.textContent=`${L.page_turn||'Смена страниц'}: ${sel.selectedOptions[0].textContent}`;dialog.showModal();};
   document.querySelector('.reader-controls-gap')?.after(open);
   sync();
 }

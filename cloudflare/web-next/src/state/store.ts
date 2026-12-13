@@ -8,11 +8,16 @@ import type { AiConfigState, AppearanceState, BookRecord, StorageAdapter, Storag
 import { APPEARANCE_TOKENS, BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { createCloudSync, type CloudSyncHandle } from "../lib/cloud-sync";
 
-export type AppTab = "library" | "catalog" | "trainer" | "settings";
+export type AppTab = "library" | "trainer" | "settings";
+export type LibrarySubTab = "books" | "catalog";
 export type ViewMode = "tiles" | "list";
 export type SortBy = "recent" | "added" | "title" | "author" | "progress";
 export type FilterChip = "all" | "reading" | "unread" | "finished" | "translations";
-export type ActiveSheet = null | { type: "add" } | { type: "menu" } | { type: "book"; book: BookRecord };
+export type ActiveSheet = null | { type: "add" } | { type: "menu" } | { type: "filters" } | { type: "book"; book: BookRecord };
+export interface ToastAction {
+  label: string;
+  run: () => void | Promise<void>;
+}
 
 export const FORMAT_FILTERS: ReadonlyArray<{ id: string; label: string }> = [
   { id: "epub", label: "EPUB" },
@@ -55,6 +60,7 @@ export const syncStatusSignal = signal<{ state: "local" | "online" | "offline" |
   label: "Локально · Офлайн",
 });
 export const activeTabSignal = signal<AppTab>("library");
+export const librarySubTabSignal = signal<LibrarySubTab>("books");
 export const readingBookSignal = signal<BookRecord | null>(null);
 export const booksSignal = signal<BookRecord[]>([]);
 export const loadingBooksSignal = signal<boolean>(true);
@@ -65,7 +71,7 @@ export const filterChipSignal = signal<FilterChip>("all");
 export const formatFilterSignal = signal<string>("all");
 export const showTrashSignal = signal<boolean>(false);
 export const viewModeSignal = signal<ViewMode>(
-  (localStorage.getItem("bookbridge.view") as ViewMode) === "list" ? "list" : "tiles",
+  localStorage.getItem("bookbridge.view") === "tiles" ? "tiles" : "list",
 );
 export const sortBySignal = signal<SortBy>(
   (["recent", "added", "title", "author", "progress"].includes(localStorage.getItem("bookbridge.sort") || "")
@@ -83,6 +89,8 @@ export const migratingSignal = signal<string>("");
 export const appearanceSignal = signal<AppearanceState | null>(null);
 export const aiConfigSignal = signal<AiConfigState | null>(null);
 export const toastSignal = signal<string>("");
+export const toastActionSignal = signal<ToastAction | null>(null);
+export const quickDarkSignal = signal<boolean>(false);
 export const activeSheetSignal = signal<ActiveSheet>(null);
 export const annotationsModalSignal = signal<{ openBook?: (book: BookRecord) => void } | null>(null);
 export const trainerRevisionSignal = signal<number>(0);
@@ -136,12 +144,33 @@ export const continueReadingSignal = computed(() => {
     .slice(0, BOOKBRIDGE_CONFIG.ui.library.continue_count || 6);
 });
 
-export function showToast(msg: string) {
+export function showToast(msg: string, action?: ToastAction | null) {
   toastSignal.value = msg;
+  toastActionSignal.value = action ?? null;
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => {
     toastSignal.value = "";
-  }, BOOKBRIDGE_CONFIG.ui.toast_ms || 3600);
+    toastActionSignal.value = null;
+  }, action ? 5200 : BOOKBRIDGE_CONFIG.ui.toast_ms || 3600);
+}
+
+export function openCatalogTab() {
+  activeTabSignal.value = "library";
+  librarySubTabSignal.value = "catalog";
+}
+
+export async function toggleQuickTheme() {
+  const nextDark = !quickDarkSignal.value;
+  quickDarkSignal.value = nextDark;
+  const targetTheme = nextDark ? "night" : "paper";
+  applyAppearanceTokens(resolveThemeTokens(targetTheme));
+  try {
+    const saved = await adapterSignal.value.saveAppearance({ theme: targetTheme });
+    appearanceSignal.value = saved;
+    (window as unknown as { __BOOKBRIDGE_APPEARANCE__?: AppearanceState }).__BOOKBRIDGE_APPEARANCE__ = saved;
+  } catch {
+    // Keep visual theme applied locally even if remote save is unavailable offline.
+  }
 }
 
 export function setViewMode(next: ViewMode) {
@@ -292,6 +321,7 @@ export async function importCatalogBook(
     showToast(`Добавлена книга «${book.title}»`);
     if (openImmediately) {
       activeTabSignal.value = "library";
+      librarySubTabSignal.value = "books";
       await openBookInReader(book);
     }
     return book;
@@ -325,6 +355,8 @@ export async function openBookInReader(book: BookRecord) {
       showToast("Движок чтения для этого формата недоступен.");
       return;
     }
+    toastSignal.value = "";
+    toastActionSignal.value = null;
     readingBookSignal.value = targetBook;
   } catch (err) {
     showToast(err instanceof Error ? err.message : String(err));
@@ -387,6 +419,9 @@ async function bootstrapAppearanceAndAi() {
     const themeId = String(appearance.values?.theme || "paper");
     if (themeId !== "auto") {
       applyAppearanceTokens(resolveThemeTokens(themeId));
+      quickDarkSignal.value = themeId === "night" || themeId === "dusk" || themeId === "night-red";
+    } else {
+      quickDarkSignal.value = Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
     }
   }
   if (ai) aiConfigSignal.value = ai;

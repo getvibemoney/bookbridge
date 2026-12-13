@@ -16,24 +16,28 @@ const debounce = (f, wait, immediate) => {
 
 const lerp = (min, max, x) => x * (max - min) + min
 const easeOutQuad = x => 1 - (1 - x) * (1 - x)
-const animate = (a, b, duration, ease, render) => new Promise(resolve => {
-    let start
+const animate = (a, b, duration, ease, render, onCancel) => new Promise(resolve => {
+    let start, rafId = 0, settled = false
+    const finish = () => {
+        if (settled) return
+        settled = true
+        if (rafId) cancelAnimationFrame(rafId)
+        onCancel?.(null)
+        render(lerp(a, b, 1))
+        resolve()
+    }
+    if (document.hidden || duration <= 0) return finish()
+    onCancel?.(finish)
     const step = now => {
-        if (document.hidden) {
-            render(lerp(a, b, 1))
-            return resolve()
-        }
+        if (settled) return
+        if (document.hidden) return finish()
         start ??= now
         const fraction = Math.min(1, (now - start) / duration)
         render(lerp(a, b, ease(fraction)))
-        if (fraction < 1) requestAnimationFrame(step)
-        else resolve()
+        if (fraction < 1) rafId = requestAnimationFrame(step)
+        else finish()
     }
-    if (document.hidden) {
-        render(lerp(a, b, 1))
-        return resolve()
-    }
-    requestAnimationFrame(step)
+    rafId = requestAnimationFrame(step)
 })
 
 // collapsed range doesn't return client rects sometimes (or always?)
@@ -317,6 +321,7 @@ class View {
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
             'column-width': `${Math.trunc(columnWidth)}px`,
+            'column-count': 'auto',
             'column-gap': `${gap}px`,
             'column-fill': 'auto',
             ...(vertical
@@ -334,9 +339,11 @@ class View {
             '-webkit-line-box-contain': 'block glyphs replaced',
         })
         setStylesImportant(doc.body, {
+            'box-sizing': 'border-box',
             'max-height': 'none',
             'max-width': 'none',
             'margin': '0',
+            'padding': '0',
         })
         this.setImageSize()
         this.expand()
@@ -377,7 +384,7 @@ class View {
             const contentStart = this.#vertical ? 0
                 : this.#rtl ? rootRect.right - contentRect.right : contentRect.left - rootRect.left
             const contentSize = contentStart + contentRect[side]
-            const pageCount = Math.ceil(contentSize / this.#size)
+            const pageCount = Math.max(1, Math.ceil(contentSize / this.#size))
             const expandedSize = pageCount * this.#size
             this.#element.style.padding = '0'
             this.#iframe.style[side] = `${expandedSize}px`
@@ -446,6 +453,8 @@ export class Paginator extends HTMLElement {
     #index = -1
     #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
     #justAnchored = false
+    #pageSize = 0
+    #animCancel = null
     #locked = false // while true, prevent any further navigation
     #styles
     #styleMap = new WeakMap()
@@ -693,9 +702,9 @@ export class Paginator extends HTMLElement {
         this.#background.style.background = background
 
         const rawBox = this.#container.getBoundingClientRect()
-        const width = Math.floor(rawBox.width)
-        const height = Math.floor(rawBox.height)
-        const size = vertical ? height : width
+        const rawW = Math.floor(rawBox.width)
+        const rawH = Math.floor(rawBox.height)
+        const rawSize = vertical ? rawH : rawW
 
         const style = getComputedStyle(this.#top)
         const maxInlineSize = parseFloat(style.getPropertyValue('--_max-inline-size'))
@@ -704,27 +713,13 @@ export class Paginator extends HTMLElement {
         this.#margin = margin
 
         const g = parseFloat(style.getPropertyValue('--_gap')) / 100
-        // The gap will be a percentage of the #container, not the whole view.
-        // This means the outer padding will be bigger than the column gap. Let
-        // `a` be the gap percentage. The actual percentage for the column gap
-        // will be (1 - a) * a. Let us call this `b`.
-        //
-        // To make them the same, we start by shrinking the outer padding
-        // setting to `b`, but keep the column gap setting the same at `a`. Then
-        // the actual size for the column gap will be (1 - b) * a. Repeating the
-        // process again and again, we get the sequence
-        //     x₁ = (1 - b) * a
-        //     x₂ = (1 - x₁) * a
-        //     ...
-        // which converges to x = (1 - x) * a. Solving for x, x = a / (1 + a).
-        // So to make the spacing even, we must shrink the outer padding with
-        //     f(x) = x / (1 + x).
-        // But we want to keep the outer padding, and make the inner gap bigger.
-        // So we apply the inverse, f⁻¹ = -x / (x - 1) to the column gap.
-        const gap = Math.round(-g / (g - 1) * size)
+        // Integer even gap >= 16px guarantees column stride === #pageSize with zero subpixel drift.
+        const rawGap = Math.max(16, Math.round(-g / (g - 1) * rawSize))
+        const gap = rawGap - (rawGap % 2)
 
         const flow = this.getAttribute('flow')
         if (flow === 'scrolled') {
+            this.#pageSize = 0
             // FIXME: vertical-rl only, not -lr
             this.setAttribute('dir', vertical ? 'rtl' : 'ltr')
             this.#top.style.padding = '0'
@@ -738,12 +733,16 @@ export class Paginator extends HTMLElement {
             return { flow, margin, gap, columnWidth }
         }
 
-        const divisor = Math.min(maxColumnCount, Math.ceil(size / maxInlineSize))
-        const columnWidth = (size / divisor) - gap
+        const divisor = Math.min(maxColumnCount, Math.ceil(rawSize / maxInlineSize))
+        const columnWidth = Math.max(1, Math.floor(rawSize / divisor) - gap)
+        const pageSize = (columnWidth + gap) * divisor
+        this.#pageSize = pageSize
+        const width = vertical ? rawW : pageSize
+        const height = vertical ? pageSize : rawH
         this.setAttribute('dir', rtl ? 'rtl' : 'ltr')
 
         const marginalDivisor = vertical
-            ? Math.min(2, Math.ceil(width / maxInlineSize))
+            ? Math.min(2, Math.ceil(rawW / maxInlineSize))
             : divisor
         const marginalStyle = {
             gridTemplateColumns: `repeat(${marginalDivisor}, 1fr)`,
@@ -783,6 +782,7 @@ export class Paginator extends HTMLElement {
             : scrolled ? 'height' : 'width'
     }
     get size() {
+        if (!this.scrolled && this.#pageSize > 0) return this.#pageSize
         return this.#container.getBoundingClientRect()[this.sideProp]
     }
     get viewSize() {
@@ -919,6 +919,7 @@ export class Paginator extends HTMLElement {
         if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) return animate(
             element[scrollProp], offset, this.hasAttribute('animation-ms') ? Number(this.getAttribute('animation-ms')) : 220, easeOutQuad,
             x => element[scrollProp] = x,
+            fn => { this.#animCancel = fn },
         ).then(() => {
             this.#scrollBounds = [offset, this.atStart ? 0 : size, this.atEnd ? 0 : size]
             this.#afterScroll(reason)
@@ -1076,6 +1077,10 @@ export class Paginator extends HTMLElement {
             if (this.sections[index]?.linear !== 'no') return index
     }
     async #turnPage(dir, distance) {
+        if (this.#animCancel) {
+            this.#animCancel()
+            this.#locked = false
+        }
         if (this.#locked) return
         this.#locked = true
         try {
@@ -1085,7 +1090,8 @@ export class Paginator extends HTMLElement {
                 index: this.#adjacentIndex(dir),
                 anchor: prev ? () => 1 : () => 0,
             })
-            if (shouldGo || !this.hasAttribute('animated')) await wait(this.hasAttribute('lock-ms') ? Number(this.getAttribute('lock-ms')) : 80)
+            const lockMs = this.hasAttribute('lock-ms') ? Number(this.getAttribute('lock-ms')) : 80
+            if ((shouldGo || !this.hasAttribute('animated')) && lockMs > 0) await wait(lockMs)
         } finally {
             this.#locked = false
         }

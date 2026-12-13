@@ -500,3 +500,83 @@ test('Phase 5 format-converter.ts: HTML and Markdown convert cleanly to valid EP
     win.close();
   }
 });
+
+test('Phase 6 navigation.mjs: synchronous 0ms touch edge turns and tap-zones lock', async () => {
+  const dom = new JSDOM(
+    '<nav></nav><button id="previous"></button><button id="next"></button><main id="readingSurface"><div id="viewerContainer"><p id="text">Hello touch</p></div></main>',
+    { runScripts: 'outside-only', url: 'http://127.0.0.1:8765/reader/index.html' },
+  );
+  const w = dom.window;
+  const d = w.document;
+  w.eval(fs.readFileSync(path.join(ROOT, 'static/app.js'), 'utf8'));
+  const prevGlobals = { window: global.window, document: global.document, parent: global.parent, location: global.location, localStorage: global.localStorage };
+  Object.assign(global, { window: w, document: d, parent: w, location: w.location, localStorage: w.localStorage });
+  let prevCount = 0;
+  let nextCount = 0;
+  d.getElementById('previous').onclick = () => prevCount++;
+  d.getElementById('next').onclick = () => nextCount++;
+  d.getElementById('readingSurface').getBoundingClientRect = () => ({ left: 0, width: 400 });
+
+  try {
+    const readerCfg = structuredClone(config.ui.reader);
+    const addon = readerCfg.addons.find((a) => a.id === 'navigation');
+    const navMod = await import(pathToFileURL(path.join(ROOT, 'static/reader/navigation.mjs')).href);
+    await navMod.install({ addon, reader: readerCfg });
+
+    const target = d.getElementById('text');
+    const touchTap = (x) => {
+      for (const type of ['pointerdown', 'pointerup']) {
+        const e = new w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 100, button: 0 });
+        Object.defineProperties(e, { pointerType: { value: 'touch' }, pointerId: { value: 1 }, isPrimary: { value: true } });
+        target.dispatchEvent(e);
+      }
+    };
+
+    // Rapid 3 consecutive right-edge taps must turn synchronously (0ms delay -> immediately 3)
+    touchTap(370);
+    touchTap(370);
+    touchTap(370);
+    assert.equal(nextCount, 3, 'rapid touch taps must turn synchronously without waiting for dblclick');
+
+    // Left edge tap at 25% (within edge_fraction=0.3) turns back immediately
+    touchTap(100);
+    assert.equal(prevCount, 1);
+
+    // Center tap at 50% does not turn
+    touchTap(200);
+    assert.equal(nextCount, 3);
+    assert.equal(prevCount, 1);
+
+    // Enabling tap zone lock prevents edge turns
+    navMod.setTapZonesLocked(true);
+    touchTap(370);
+    assert.equal(nextCount, 3, 'locked tap zones must ignore edge taps');
+    navMod.setTapZonesLocked(false);
+    touchTap(370);
+    assert.equal(nextCount, 4);
+  } finally {
+    for (const [k, v] of Object.entries(prevGlobals)) {
+      if (v === undefined) delete global[k];
+      else global[k] = v;
+    }
+    w.close();
+  }
+});
+
+test('Phase 6 appearance.mjs & paginator.js: 4 vertical swipe sliders + integer #pageSize + build-assets SW byte hash', () => {
+  const pagSrc = fs.readFileSync(path.join(ROOT, 'static/reader/foliate/paginator.js'), 'utf8');
+  assert.match(pagSrc, /#pageSize\s*=\s*0/, 'paginator must maintain integer #pageSize');
+  assert.match(pagSrc, /#animCancel\s*=\s*null/, 'paginator must support interruptible animation');
+  assert.match(pagSrc, /column-count['"]?\s*:\s*['"]auto['"]/, 'paginator must reset column-count to auto');
+  assert.match(pagSrc, /'padding'\s*:\s*'0'/, 'paginator must reset body padding to 0');
+
+  const appSrc = fs.readFileSync(path.join(ROOT, 'static/reader/appearance.mjs'), 'utf8');
+  for (const id of ['vsliderSize', 'vsliderMargin', 'vsliderSpacing', 'vsliderBrightness']) {
+    assert.ok(appSrc.includes(id), `appearance.mjs must mount vertical slider ${id}`);
+  }
+  assert.ok(appSrc.includes('--reader-brightness'), 'brightness slider must update --reader-brightness');
+  assert.ok(appSrc.includes('readerMarginGap'), 'margin slider must sync readerMarginGap for foliate-reader');
+
+  const buildSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/scripts/build-assets.mjs'), 'utf8');
+  assert.match(buildSrc, /hashObj\.update\(url\)\.update\(fs\.readFileSync\(diskPath\)\)/, 'SW hash must hash all asset file bytes');
+});

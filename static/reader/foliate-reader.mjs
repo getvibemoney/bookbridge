@@ -310,12 +310,13 @@ try {
     const c = themeColors();
     const px = font * (paper?.scale || 1);
     const rules = [
-      `html, body { background: ${c.surface} !important; color: ${c.ink} !important; overflow-wrap: break-word; }`,
+      `html, body { background: ${c.surface} !important; color: ${c.ink} !important; overflow-wrap: break-word; -webkit-touch-callout: none; }`,
       ...(fixedLayout
         ? []
         : [
             `html { font-size: ${px}px !important; }`,
             `body { font-size: 1em; }`,
+            `body, body > * { max-width: 100% !important; box-sizing: border-box !important; }`,
             `img, svg { max-width: 100%; height: auto; }`,
             `table img { max-width: 100% !important; }`,
             `pre { white-space: pre-wrap; }`,
@@ -351,8 +352,11 @@ try {
     }
 
     const measureEm = Number(document.documentElement.dataset.readerMeasure) || 32;
-    const maxInline = Math.max(360, Math.round(measureEm * font * (paper?.scale || 1)));
+    const rawInline = Math.round(measureEm * font * (paper?.scale || 1));
+    const maxInline = innerWidth < 400 ? Math.min(innerWidth, Math.max(240, rawInline)) : Math.max(360, rawInline);
     const compact = innerWidth < cfg.spread_min_width;
+    const gapPct = Number(document.documentElement.dataset.readerMarginGap) || (compact ? 7 : 5);
+    const padPx = Number(document.documentElement.dataset.readerMarginPad) || (compact ? 18 : 24);
     view.renderer.setAttribute('no-touch-drag', '');
     view.renderer.setAttribute('animated', '');
     view.renderer.setAttribute('animation-ms', String(G.page_turn_animation_ms));
@@ -360,9 +364,10 @@ try {
     view.renderer.setAttribute('flow', curMode === 'vertical' ? 'scrolled' : 'paginated');
     view.renderer.setAttribute('max-column-count', twoCols && curMode !== 'vertical' ? '2' : '1');
     view.renderer.setAttribute('max-inline-size', `${maxInline}px`);
-    view.renderer.setAttribute('gap', compact ? '4%' : '5%');
-    view.renderer.setAttribute('margin', compact ? '16px' : '24px');
+    view.renderer.setAttribute('gap', `${gapPct}%`);
+    view.renderer.setAttribute('margin', `${padPx}px`);
     applyRendererStyles();
+    syncTouch();
   }
 
   const progress = createReaderProgress({
@@ -412,7 +417,12 @@ try {
     });
   }
 
-  const touchAction = () => (!fixedLayout ? 'pan-y' : (paper?.zoom || 1) > 1 ? 'pan-x pan-y' : 'pan-y');
+  const touchAction = () =>
+    curMode === 'vertical'
+      ? 'pan-y'
+      : !fixedLayout || (paper?.zoom || 1) <= N.pdf_swipe_scale_tolerance
+        ? 'none'
+        : 'pan-x pan-y';
   const syncTouch = () => {
     vc.dataset.zoomed = String(fixedLayout && (paper?.zoom || 1) > 1);
     for (const { doc } of view.renderer?.getContents?.() || []) {
@@ -645,6 +655,7 @@ try {
 
     let tapStart = null;
     let longPressTimer = 0;
+    let lastPointerType = 'mouse';
     const clearLongPress = () => {
       clearTimeout(longPressTimer);
       longPressTimer = 0;
@@ -652,6 +663,7 @@ try {
 
     const onPointerDown = (ev) => {
       clearLongPress();
+      lastPointerType = ev.pointerType || 'mouse';
       if (ev.button !== 0 && ev.pointerType === 'mouse') {
         tapStart = null;
         return;
@@ -670,6 +682,7 @@ try {
         longPressTimer = setTimeout(() => {
           if (!tapStart || tapStart.id !== ev.pointerId) return;
           if (String(win?.getSelection?.() || '').trim()) return;
+          if (window.__bbLastTurnAt && Date.now() - window.__bbLastTurnAt < 350) return;
           emitWordLookup(ev.clientX, ev.clientY);
         }, G.long_press_ms);
       }
@@ -688,9 +701,21 @@ try {
     };
 
     const onDblClick = (ev) => {
+      if (lastPointerType !== 'mouse') return;
       if (ev.target?.closest?.('a,button,input,select,textarea,[contenteditable]')) return;
+      const box = $('readingSurface')?.getBoundingClientRect();
+      if (box && box.width > 0) {
+        const gx = ev.clientX + (frame?.getBoundingClientRect().left || 0) - box.left;
+        if (gx <= box.width * G.edge_fraction || gx >= box.width * (1 - G.edge_fraction)) return;
+      }
       emitWordLookup(ev.clientX, ev.clientY);
     };
+
+    const onRelocateCancel = () => {
+      clearLongPress();
+      tapStart = null;
+    };
+    view.addEventListener('relocate', onRelocateCancel);
 
     doc.addEventListener('selectionchange', onSelect);
     win?.addEventListener('mouseup', onSelect);
@@ -706,6 +731,7 @@ try {
       clearTimeout(selEmitTimer);
       unbindInput();
       unbindZoom();
+      view.removeEventListener('relocate', onRelocateCancel);
       doc.removeEventListener('selectionchange', onSelect);
       win?.removeEventListener('mouseup', onSelect);
       win?.removeEventListener('touchend', onSelect);

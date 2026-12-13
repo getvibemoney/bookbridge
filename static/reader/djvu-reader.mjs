@@ -300,6 +300,8 @@ try {
     wrap.style.height = `${cssH}px`;
     const canvas = document.createElement('canvas');
     canvas.className = 'djvu-page-canvas';
+    canvas.width = 0;
+    canvas.height = 0;
     const textLayer = document.createElement('div');
     textLayer.className = 'djvu-text-layer';
     wrap.append(canvas, textLayer);
@@ -316,6 +318,7 @@ try {
       .then((imageData) => {
         if (tornDown || gen !== renderGen || !wrap.isConnected) return;
         drawImageToCanvas(canvas, imageData);
+        wrap.dataset.rendered = '1';
         const s = pageSize(n);
         const cssW = Math.max(1, Math.round(s.width * currentScale));
         const cssH = Math.max(1, Math.round(s.height * currentScale));

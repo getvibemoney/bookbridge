@@ -453,12 +453,16 @@ function main() {
       "/cloud/local-api-bridge.js",
     ]);
     const precacheList = [...precacheSet].filter((url) => fs.existsSync(path.join(ASSETS_DIR, url.slice(1))) || url === "/");
-    const hash = crypto
-      .createHash("sha256")
-      .update(JSON.stringify(precacheList))
-      .update(fs.existsSync(builtIndexPath) ? fs.readFileSync(builtIndexPath) : "")
-      .digest("hex")
-      .slice(0, 12);
+    const hashObj = crypto.createHash("sha256").update(JSON.stringify(precacheList));
+    if (fs.existsSync(builtIndexPath)) hashObj.update(fs.readFileSync(builtIndexPath));
+    for (const url of precacheList) {
+      if (url === "/") continue;
+      const diskPath = path.join(ASSETS_DIR, url.slice(1));
+      if (fs.existsSync(diskPath) && fs.statSync(diskPath).isFile()) {
+        hashObj.update(url).update(fs.readFileSync(diskPath));
+      }
+    }
+    const hash = hashObj.digest("hex").slice(0, 12);
     const swRendered = fs
       .readFileSync(swSrc, "utf8")
       .replaceAll("{{CACHE_VERSION}}", hash)

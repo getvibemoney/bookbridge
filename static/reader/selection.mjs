@@ -57,6 +57,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   function update(detail){
     const text=typeof detail?.text==='string'?detail.text.trim():'';
     if(!text){hide();current=null;if(message?.textContent===ownError)message.textContent='';return;}
+    if(window.__bbLastTurnAt&&Date.now()-window.__bbLastTurnAt<280){clear(detail);return;}
     if(text.length>selectionLimit){hide();current=null;error(window.BookBridge.text(L,'too_long',{count:selectionLimit}));return;}
     current={...detail,text};current.anchor=detail.range&&detail.root?anchorRange(detail.root,detail.range,detail.scope):null;
     trackContent(current.frame?current.root?.ownerDocument.defaultView:null);

@@ -19,7 +19,8 @@
     fullscreen:'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6',restore:'M9 3v6H3M15 3v6h6M21 15h-6v6M3 15h6v6',type:'m2 19 5-14 5 14M4 14h6M15 10h5v9M20 14h-3a2.5 2.5 0 0 0 0 5h3',
     previous:'m14 6-6 6 6 6',next:'m10 6 6 6-6 6',close:'m6 6 12 12M6 18 18 6',
     library:'M3 4c4-1 7 0 9 2 2-2 5-3 9-2v15c-4-1-7 0-9 2-2-2-5-3-9-2ZM12 6v15',bookmark:'M6 3h12v18l-6-4-6 4Z',undo:'m9 7-5 5 5 5M4 12h10a6 6 0 0 1 6 6',notes:'M5 3h14v18H5ZM8 7h8M8 11h8M8 15h5',settings:'M4 6h16M4 12h16M4 18h16M9 4v4M15 10v4M8 16v4',
-    cards:'M4 8h13v12H4ZM8 4h12v12M8 11h5M8 15h3',plus:'M12 5v14M5 12h14',minus:'M5 12h14',folder:'M3 6h6l2 2h10v11H3Z',sort:'M4 7h10M4 12h7M4 17h4M17 6v12m-3-3 3 3 3-3',speaker:'M4 10v4h4l5 4V6l-5 4ZM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11',check:'m5 12 5 5 9-10',phone:'M7 2h10v20H7ZM11 18h2',trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',upload:'M12 21V9m-5 5 5-5 5 5M4 8V3h16v5'
+    cards:'M4 8h13v12H4ZM8 4h12v12M8 11h5M8 15h3',plus:'M12 5v14M5 12h14',minus:'M5 12h14',folder:'M3 6h6l2 2h10v11H3Z',sort:'M4 7h10M4 12h7M4 17h4M17 6v12m-3-3 3 3 3-3',speaker:'M4 10v4h4l5 4V6l-5 4ZM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11',check:'m5 12 5 5 9-10',phone:'M7 2h10v20H7ZM11 18h2',trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',upload:'M12 21V9m-5 5 5-5 5 5M4 8V3h16v5',
+    search:'M11 4a7 7 0 1 0 4.9 11.9L20 20',brightness:'M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8'
   };
   function icon(node,name,label){
     if(!Object.hasOwn(icons,name))throw Error('Unknown UI icon: '+name);

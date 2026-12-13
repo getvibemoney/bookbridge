@@ -1438,19 +1438,31 @@
             {
               "id": "narrow",
               "label": "Узкие",
-              "measure_em": 36
+              "measure_em": 36,
+              "gap_pct": 4,
+              "padding_px": 14
             },
             {
               "id": "normal",
               "label": "Обычные",
-              "measure_em": 32
+              "measure_em": 32,
+              "gap_pct": 7,
+              "padding_px": 22
             },
             {
               "id": "wide",
               "label": "Широкие",
-              "measure_em": 28
+              "measure_em": 28,
+              "gap_pct": 11,
+              "padding_px": 30
             }
           ],
+          "brightness": {
+            "min": 0.35,
+            "max": 1.0,
+            "default": 1.0,
+            "step": 0.05
+          },
           "aligns": [
             {
               "id": "book",
@@ -1472,8 +1484,14 @@
             "size": "Размер",
             "spacing": "Интервал",
             "margin": "Поля",
+            "brightness": "Яркость",
             "align": "Выравнивание",
             "hyphens": "Переносы слов",
+            "tap_zones_lock": "Отключить поля и кнопки навигации",
+            "page_turn": "Смена страниц",
+            "contents": "Содержание",
+            "saved_notes": "Сохранено",
+            "search_placeholder": "Текст или номер страницы",
             "reset": "Сбросить оформление",
             "error": "Не удалось сохранить оформление.",
             "fixed_hint": "Страницы PDF и DjVu сохраняют исходную вёрстку: меняется только тема. Тёмные темы инвертируют и иллюстрации. Свои шрифты и опорные буквы здесь недоступны: они работают в EPUB, FB2, DOCX и TXT.",
@@ -1640,22 +1658,22 @@
       ],
       "bookmark_label_max_chars": 120,
       "gestures": {
-        "edge_fraction": 0.22,
+        "edge_fraction": 0.3,
         "max_move_px": 10,
         "max_tap_ms": 300,
         "double_click_ms": 280,
-        "swipe_min_px": 60,
+        "swipe_min_px": 32,
         "swipe_max_ms": 600,
-        "swipe_axis_ratio": 1.5,
+        "swipe_axis_ratio": 1.2,
         "wheel_turn_ms": 120,
-        "touch_turn_ms": 15,
-        "long_press_ms": 380,
+        "touch_turn_ms": 0,
+        "long_press_ms": 420,
         "selection_debounce_ms": 180,
         "context_chars": 400,
         "resize_jitter_px": 100,
         "pinch_stale_ms": 1500,
-        "page_turn_animation_ms": 160,
-        "page_turn_lock_ms": 40
+        "page_turn_animation_ms": 140,
+        "page_turn_lock_ms": 0
       },
       "navigation": {
         "preview_delay_ms": 80,

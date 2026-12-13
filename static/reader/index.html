@@ -16,6 +16,7 @@
   <button id="readerBack" class="icon-button" data-icon="previous" type="button"></button>
   <div class="reader-title"><strong id="readerTitle"></strong><small id="readerMeta"></small></div>
   <div id="readerHost" class="reader-host"></div>
+  <button id="readerHeadBookmark" class="icon-button" data-icon="bookmark" type="button" hidden></button>
 </header>
 <nav class="reader-controls">
   <button id="previous" class="icon-button" data-icon="previous" type="button" aria-label="{{reader.labels.previous}}">‹</button>
@@ -24,6 +25,7 @@
   <button id="next" class="icon-button" data-icon="next" type="button" aria-label="{{reader.labels.next}}">›</button>
   <span class="reader-controls-gap"></span>
   <button id="tocToggle" class="icon-button" data-icon="toc" type="button" aria-label="{{reader.labels.toc}}" aria-controls="tocPanel" aria-haspopup="dialog"></button>
+  <button id="searchToggle" class="icon-button" data-icon="search" type="button" aria-label="{{reader.labels.search}}" aria-controls="readerSearchPanel" aria-haspopup="dialog"></button>
   <button id="optionsToggle" class="icon-button" data-icon="grid" type="button" aria-label="{{reader.labels.options}}" aria-controls="readerOptions" aria-haspopup="dialog"></button>
   <button id="fullscreen" class="icon-button" data-icon="fullscreen" type="button" aria-label="{{reader.labels.fullscreen}}"></button>
 </nav>
@@ -32,8 +34,20 @@
 <main id="readingSurface"><div id="viewerContainer">
   <div id="viewer" class="pdfViewer"></div>
 </div></main>
+<div id="readerBrightnessDimmer" aria-hidden="true"></div>
 <button id="zoomHud" type="button" hidden></button>
 <footer id="readerProgress"><button id="progressStatus" type="button"></button><input id="progress" type="range" min="0" max="1" value="0" disabled><aside id="progressPreview"><div></div><output></output></aside></footer>
+<dialog id="readerSearchPanel" class="reader-search-dialog" aria-labelledby="readerSearchTitle">
+  <header class="dialog-head"><h2 id="readerSearchTitle">{{reader.labels.search}}</h2><button id="searchPanelClose" data-dialog-close class="quiet" type="button" aria-label="{{copy.close}}" data-icon="close"></button></header>
+  <div class="dialog-content">
+    <div class="reader-search">
+      <input id="quickSearchInput" type="search" aria-label="{{reader.labels.search}}">
+      <button id="quickSearchGo" type="button">{{reader.labels.find}}</button>
+    </div>
+    <button id="quickPageJump" class="primary" type="button" hidden></button>
+    <div id="quickSearchResults"></div>
+  </div>
+</dialog>
 <dialog id="readerOptions" class="reader-dialog" aria-labelledby="readerOptionsTitle">
   <header class="dialog-head"><h2 id="readerOptionsTitle">{{reader.labels.options}}</h2><button id="optionsClose" data-dialog-close class="quiet" type="button" aria-label="{{copy.close}}" data-icon="close"></button></header>
   <div class="dialog-content">

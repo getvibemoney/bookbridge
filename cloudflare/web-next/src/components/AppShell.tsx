@@ -6,12 +6,12 @@ import {
   readingBookSignal,
   storageUsageSignal,
   syncStatusSignal,
+  toastActionSignal,
   toastSignal,
   userSignal,
   type AppTab,
 } from "../state/store";
-import { CatalogView } from "./CatalogView";
-import { IconCatalog, IconLibrary, IconSettings, IconTrainer } from "./Icons";
+import { IconLibrary, IconSettings, IconTrainer } from "./Icons";
 import { LibraryView } from "./LibraryView";
 import { ReaderHost } from "./ReaderHost";
 import { SettingsView } from "./SettingsView";
@@ -19,7 +19,6 @@ import { TrainerView } from "./TrainerView";
 
 const NAV_ITEMS: Array<{ id: AppTab; label: string; Icon: (props: { class?: string }) => JSX.Element }> = [
   { id: "library", label: "Библиотека", Icon: IconLibrary },
-  { id: "catalog", label: "Каталог", Icon: IconCatalog },
   { id: "trainer", label: "Тренажёр", Icon: IconTrainer },
   { id: "settings", label: "Настройки", Icon: IconSettings },
 ];
@@ -32,22 +31,41 @@ export function AppShell(): JSX.Element {
   const usage = storageUsageSignal.value;
   const user = userSignal.value;
   const toast = toastSignal.value;
+  const toastAction = toastActionSignal.value;
+
+  const toastBanner = toast && (
+    <div
+      id="toast"
+      role="status"
+      aria-live="polite"
+      class="fixed bottom-22 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-xs font-semibold shadow-lg max-w-[92vw] flex items-center gap-3"
+      style={{ background: "var(--color-ink)", color: "var(--color-surface)" }}
+    >
+      <span class="truncate">{toast}</span>
+      {toastAction && (
+        <button
+          id="toastActionBtn"
+          type="button"
+          class="font-bold underline shrink-0 cursor-pointer border-0 bg-transparent p-0 text-xs"
+          style={{ color: "var(--color-primary-soft)" }}
+          onClick={() => {
+            const act = toastAction.run;
+            toastSignal.value = "";
+            toastActionSignal.value = null;
+            void act();
+          }}
+        >
+          {toastAction.label}
+        </button>
+      )}
+    </div>
+  );
 
   if (readingBook) {
     return (
       <>
         <ReaderHost book={readingBook} />
-        {toast && (
-          <div
-            id="toast"
-            role="status"
-            aria-live="polite"
-            class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full text-xs font-semibold shadow-lg max-w-[90vw] truncate"
-            style={{ background: "var(--color-ink)", color: "var(--color-surface)" }}
-          >
-            {toast}
-          </div>
-        )}
+        {toastBanner}
       </>
     );
   }
@@ -124,15 +142,14 @@ export function AppShell(): JSX.Element {
       {/* Main Active Screen */}
       <main class="flex-1 min-w-0">
         {activeTab === "library" && <LibraryView />}
-        {activeTab === "catalog" && <CatalogView />}
         {activeTab === "trainer" && <TrainerView />}
         {activeTab === "settings" && <SettingsView />}
       </main>
 
-      {/* Mobile & Tablet Bottom Tab Bar (< 64rem / lg) */}
+      {/* Mobile & Tablet Floating Glass Capsule Dock (<= 3 icons) */}
       <nav
         id="bottomTabBar"
-        class="bb-bottom-bar glass-bar fixed bottom-0 inset-x-0 z-30 border-t grid-cols-4 gap-1 px-2 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom,0px))]"
+        class="bb-bottom-bar glass-bar fixed bottom-2.5 inset-x-4 z-30 border rounded-full grid-cols-3 gap-1 p-1 shadow-lg mb-[env(safe-area-inset-bottom,0px)]"
         style={{ borderColor: "var(--color-border)" }}
         aria-label="Главная навигация"
       >
@@ -156,17 +173,7 @@ export function AppShell(): JSX.Element {
       </nav>
 
       {/* Toast */}
-      {toast && (
-        <div
-          id="toast"
-          role="status"
-          aria-live="polite"
-          class="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full text-xs font-semibold shadow-lg max-w-[90vw] truncate"
-          style={{ background: "var(--color-ink)", color: "var(--color-surface)" }}
-        >
-          {toast}
-        </div>
-      )}
+      {toastBanner}
     </div>
   );
 }

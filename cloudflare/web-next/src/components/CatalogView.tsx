@@ -17,6 +17,7 @@ import {
   activeTabSignal,
   importCatalogBook,
   importingCatalogIdSignal,
+  librarySubTabSignal,
   showToast,
 } from "../state/store";
 import { BookCover } from "./BookCover";
@@ -299,7 +300,7 @@ export function CatalogBookSheet({
   );
 }
 
-export function CatalogView(): JSX.Element {
+export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): JSX.Element {
   const allAdapters = getAllCatalogAdapters();
   const [enabledIds, setEnabledIds] = useState<Set<string>>(
     () => new Set(allAdapters.filter((a) => a.enabledByDefault).map((a) => a.id)),
@@ -315,6 +316,7 @@ export function CatalogView(): JSX.Element {
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [selectedBook, setSelectedBook] = useState<CatalogBookEntry | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState<boolean>(false);
+  const [filtersOpen, setFiltersOpen] = useState<boolean>(!embedded);
 
   const [opdsFeeds, setOpdsFeeds] = useState<CustomOpdsFeed[]>([]);
   const [selectedFeedId, setSelectedFeedId] = useState<string>("");
@@ -481,59 +483,93 @@ export function CatalogView(): JSX.Element {
   });
 
   return (
-    <div class="pb-24 lg:pb-10">
-      <header
-        class="sticky top-0 z-20 glass-bar px-4 lg:px-8 pt-[max(0.65rem,env(safe-area-inset-top,0px))] pb-2.5 border-b flex items-center justify-between gap-2"
-        style={{ borderColor: "var(--color-border)" }}
-      >
-        <div class="min-w-0">
-          <h1 class="m-0 text-[22px] sm:text-2xl font-bold tracking-tight leading-none">Каталог</h1>
-        </div>
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button
-            id="catalogSourcesBtn"
-            type="button"
-            class="bb-pill-btn bb-pill-btn-soft"
-            onClick={() => setSourcesOpen(true)}
-          >
-            Источники
-          </button>
-          <button
-            type="button"
-            class="bb-pill-btn"
-            onClick={() => {
-              activeTabSignal.value = "library";
-            }}
-          >
-            К полке
-          </button>
-        </div>
-      </header>
-
-      <div class="max-w-6xl mx-auto px-4 lg:px-8 pt-3 space-y-3">
-        {/* 1-row Federated Search Bar */}
-        <form class="flex gap-2" onSubmit={onSubmitSearch}>
-          <div class="relative flex-1 flex items-center min-w-0">
-            <span class="absolute left-3 pointer-events-none" style={{ color: "var(--color-muted)" }}>
-              <IconSearch />
-            </span>
-            <input
-              id="catalogSearch"
-              type="search"
-              class="bb-search-input"
-              placeholder="Единый поиск по всем открытым библиотекам…"
-              aria-label="Поиск по каталогу"
-              value={queryInput}
-              onInput={(e) => {
-                const v = (e.target as HTMLInputElement).value;
-                setQueryInput(v);
-                if (!v.trim()) setActiveQuery("");
-              }}
-            />
+    <div class={embedded ? "space-y-3" : "pb-24 lg:pb-10"}>
+      {!embedded && (
+        <header
+          class="sticky top-0 z-20 glass-bar px-4 lg:px-8 pt-[max(0.65rem,env(safe-area-inset-top,0px))] pb-2.5 border-b flex items-center justify-between gap-2"
+          style={{ borderColor: "var(--color-border)" }}
+        >
+          <div class="min-w-0">
+            <h1 class="m-0 text-[22px] sm:text-2xl font-bold tracking-tight leading-none">Каталог</h1>
           </div>
-          <button id="catalogSearchSubmit" type="submit" class="bb-pill-btn bb-pill-btn-primary shrink-0">
-            Найти
-          </button>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              id="catalogSourcesBtn"
+              type="button"
+              class="bb-pill-btn bb-pill-btn-soft"
+              onClick={() => setSourcesOpen(true)}
+            >
+              Источники
+            </button>
+            <button
+              type="button"
+              class="bb-pill-btn"
+              onClick={() => {
+                activeTabSignal.value = "library";
+                librarySubTabSignal.value = "books";
+              }}
+            >
+              К полке
+            </button>
+          </div>
+        </header>
+      )}
+
+      <div class={embedded ? "space-y-3" : "max-w-6xl mx-auto px-4 lg:px-8 pt-3 space-y-3"}>
+        {typeof navigator !== "undefined" && navigator.onLine === false && (
+          <div
+            class="px-3 py-2 rounded-[var(--radius-md)] text-xs font-medium"
+            style={{ background: "var(--color-primary-soft)", color: "var(--color-primary-text)" }}
+          >
+            Вы офлайн: показана встроенная классика; живой поиск заработает при подключении к сети.
+          </div>
+        )}
+        {/* 1-row Federated Search Bar + Compact Source/Filter Buttons */}
+        <form class="flex flex-wrap sm:flex-nowrap gap-2 items-center" onSubmit={onSubmitSearch}>
+          <div class="flex flex-1 min-w-[220px] gap-2 items-center">
+            <div class="relative flex-1 flex items-center min-w-0">
+              <span class="absolute left-3 pointer-events-none" style={{ color: "var(--color-muted)" }}>
+                <IconSearch />
+              </span>
+              <input
+                id="catalogSearch"
+                type="search"
+                class="bb-search-input"
+                placeholder="Поиск по открытым библиотекам…"
+                aria-label="Поиск по каталогу"
+                value={queryInput}
+                onInput={(e) => {
+                  const v = (e.target as HTMLInputElement).value;
+                  setQueryInput(v);
+                  if (!v.trim()) setActiveQuery("");
+                }}
+              />
+            </div>
+            <button id="catalogSearchSubmit" type="submit" class="bb-pill-btn bb-pill-btn-primary shrink-0">
+              Найти
+            </button>
+          </div>
+          {embedded && (
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                id="catalogSourcesBtn"
+                type="button"
+                class="bb-pill-btn bb-pill-btn-soft shrink-0"
+                onClick={() => setSourcesOpen(true)}
+              >
+                Источники
+              </button>
+              <button
+                id="catalogFiltersToggle"
+                type="button"
+                class="bb-pill-btn shrink-0"
+                aria-expanded={filtersOpen}
+                onClick={() => setFiltersOpen((v) => !v)}
+              >
+                Фильтры
+              </button>
+            </div>
+          )}
         </form>
 
         {/* Source Chips */}
@@ -563,46 +599,48 @@ export function CatalogView(): JSX.Element {
           ))}
         </div>
 
-        {/* Format & Language Filter Chips */}
-        <div class="space-y-1.5">
-          <div id="catalogFormatFilters" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="group" aria-label="Формат книг">
-            <button
-              type="button"
-              class="bb-chip"
-              data-catalog-format="all"
-              aria-pressed={formatFilter === "all"}
-              onClick={() => setFormatFilter("all")}
-            >
-              Все форматы
-            </button>
-            {FORMAT_FILTERS.map((fmt) => (
+        {/* Collapsible Format & Language Filter Chips */}
+        {filtersOpen && (
+          <div class="space-y-1.5">
+            <div id="catalogFormatFilters" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="group" aria-label="Формат книг">
               <button
-                key={fmt.id}
                 type="button"
                 class="bb-chip"
-                data-catalog-format={fmt.id}
-                aria-pressed={formatFilter === fmt.id}
-                onClick={() => setFormatFilter(fmt.id)}
+                data-catalog-format="all"
+                aria-pressed={formatFilter === "all"}
+                onClick={() => setFormatFilter("all")}
               >
-                {fmt.label}
+                Все форматы
               </button>
-            ))}
-          </div>
+              {FORMAT_FILTERS.map((fmt) => (
+                <button
+                  key={fmt.id}
+                  type="button"
+                  class="bb-chip"
+                  data-catalog-format={fmt.id}
+                  aria-pressed={formatFilter === fmt.id}
+                  onClick={() => setFormatFilter(fmt.id)}
+                >
+                  {fmt.label}
+                </button>
+              ))}
+            </div>
 
-          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="group" aria-label="Язык книг">
-            {LANG_FILTERS.map((l) => (
-              <button
-                key={l.id}
-                type="button"
-                class="bb-chip"
-                aria-pressed={langFilter === l.id}
-                onClick={() => setLangFilter(l.id)}
-              >
-                {l.label}
-              </button>
-            ))}
+            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="group" aria-label="Язык книг">
+              {LANG_FILTERS.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  class="bb-chip"
+                  aria-pressed={langFilter === l.id}
+                  onClick={() => setLangFilter(l.id)}
+                >
+                  {l.label}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Progressive Federated Streaming Status Pills */}
         {streamStatuses.length > 0 && (

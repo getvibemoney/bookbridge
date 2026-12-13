@@ -6,9 +6,11 @@ import { openAllAnnotationsModal } from "../lib/annotations-bridge";
 import {
   FORMAT_FILTERS,
   activeSheetSignal,
-  activeTabSignal,
   adapterSignal,
+  filterChipSignal,
+  formatFilterSignal,
   modeSignal,
+  openCatalogTab,
   refreshBooks,
   setSortBy,
   setViewMode,
@@ -16,6 +18,7 @@ import {
   showTrashSignal,
   sortBySignal,
   viewModeSignal,
+  type FilterChip,
   type SortBy,
 } from "../state/store";
 import { BottomSheet } from "./BottomSheet";
@@ -45,7 +48,7 @@ export function LibrarySheets({ onPickFile }: { onPickFile: () => void }): JSX.E
 
   if (sheet.type === "add") {
     return (
-      <BottomSheet open title="Добавить книгу" onClose={close}>
+      <BottomSheet open title="Как загружать книги" onClose={close}>
         <div
           class="rounded-[var(--radius-lg)] border overflow-hidden divide-y"
           style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
@@ -59,13 +62,13 @@ export function LibrarySheets({ onPickFile }: { onPickFile: () => void }): JSX.E
             }}
           >
             <div>
-              <div class="font-semibold text-sm">Выбрать файл на устройстве</div>
+              <div class="font-semibold text-sm">Из файлов или браузера</div>
               <div class="text-xs mt-0.5" style={{ color: "var(--color-muted)" }}>
-                {FORMAT_FILTERS.map((f) => f.label).join(", ")} — сохранение в {modeSignal.value === "cloud" ? "облако" : "OPFS браузера"}
+                Сохранение в {modeSignal.value === "cloud" ? "облако BookBridge" : "OPFS вашего устройства (офлайн)"}
               </div>
             </div>
             <span class="text-sm font-semibold" style={{ color: "var(--color-primary-text)" }}>
-              Открыть
+              Выбрать
             </span>
           </button>
           <button
@@ -73,32 +76,113 @@ export function LibrarySheets({ onPickFile }: { onPickFile: () => void }): JSX.E
             class="bb-sheet-row-btn"
             onClick={() => {
               close();
-              activeTabSignal.value = "catalog";
+              openCatalogTab();
             }}
           >
             <div>
-              <div class="font-semibold text-sm">Открытые библиотеки (Каталог)</div>
+              <div class="font-semibold text-sm">Открытый каталог и OPDS</div>
               <div class="text-xs mt-0.5" style={{ color: "var(--color-muted)" }}>
-                Классика и OPDS-ленты в общественном достоянии
+                Project Gutenberg, Standard Ebooks, Викитека, arXiv, Internet Archive
               </div>
             </div>
             <span class="text-sm font-semibold" style={{ color: "var(--color-primary-text)" }}>
               Каталог →
             </span>
           </button>
+          <a
+            href="/cabinet"
+            class="bb-sheet-row-btn no-underline"
+          >
+            <div>
+              <div class="font-semibold text-sm">Из облака BookBridge</div>
+              <div class="text-xs mt-0.5" style={{ color: "var(--color-muted)" }}>
+                Синхронизация книг и заметок между устройствами
+              </div>
+            </div>
+            <span class="text-sm font-semibold" style={{ color: "var(--color-primary-text)" }}>
+              Кабинет →
+            </span>
+          </a>
+        </div>
+        <div class="pt-1 space-y-1">
+          <div class="text-xs font-medium" style={{ color: "var(--color-muted)" }}>
+            Поддерживаемые форматы:
+          </div>
+          <div class="text-sm font-bold tracking-wide">
+            {FORMAT_FILTERS.map((f) => `.${f.id}`).join(" · ")}
+          </div>
         </div>
       </BottomSheet>
     );
   }
 
-  if (sheet.type === "menu") {
+  if (sheet.type === "menu" || sheet.type === "filters") {
     const view = viewModeSignal.value;
     const sort = sortBySignal.value;
     const trash = showTrashSignal.value;
     const sorts = BOOKBRIDGE_CONFIG.ui.library.sorts;
+    const chips = BOOKBRIDGE_CONFIG.ui.library.filters;
 
     return (
-      <BottomSheet open title="Вид и сортировка" onClose={close}>
+      <BottomSheet open title="Фильтры и вид" onClose={close}>
+        {!trash && (
+          <>
+            <div class="space-y-2">
+              <div class="text-xs font-semibold px-1" style={{ color: "var(--color-muted)" }}>
+                Статус чтения
+              </div>
+              <div class="flex flex-wrap gap-1.5" role="group" aria-label="Статус чтения">
+                {chips.map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    class="bb-chip"
+                    aria-pressed={filterChipSignal.value === chip.id}
+                    onClick={() => {
+                      filterChipSignal.value = chip.id as FilterChip;
+                    }}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div class="space-y-2">
+              <div class="text-xs font-semibold px-1" style={{ color: "var(--color-muted)" }}>
+                Формат книг
+              </div>
+              <div id="libraryFormatFilters" class="flex flex-wrap gap-1.5" role="group" aria-label="Фильтр по формату">
+                <button
+                  type="button"
+                  class="bb-chip"
+                  data-format-filter="all"
+                  aria-pressed={formatFilterSignal.value === "all"}
+                  onClick={() => {
+                    formatFilterSignal.value = "all";
+                  }}
+                >
+                  Все форматы
+                </button>
+                {FORMAT_FILTERS.map((fmt) => (
+                  <button
+                    key={fmt.id}
+                    type="button"
+                    class="bb-chip"
+                    data-format-filter={fmt.id}
+                    aria-pressed={formatFilterSignal.value === fmt.id}
+                    onClick={() => {
+                      formatFilterSignal.value = fmt.id;
+                    }}
+                  >
+                    {fmt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+
         <div class="space-y-2">
           <div class="text-xs font-semibold px-1" style={{ color: "var(--color-muted)" }}>
             Вид полки
@@ -107,7 +191,7 @@ export function LibrarySheets({ onPickFile }: { onPickFile: () => void }): JSX.E
             class="grid grid-cols-2 gap-1 p-1 rounded-[var(--radius-md)]"
             style={{ background: "color-mix(in srgb, var(--color-muted) 12%, transparent)" }}
           >
-            {(["tiles", "list"] as const).map((v) => (
+            {(["list", "tiles"] as const).map((v) => (
               <button
                 key={v}
                 type="button"
@@ -236,10 +320,21 @@ function ManageBookSheet({ book, onClose }: { book: BookRecord; onClose: () => v
   const handleTrashToggle = async () => {
     setBusy(true);
     try {
-      await adapterSignal.value.setTrashed(book.id, !book.trashed);
+      const nextTrashed = !book.trashed;
+      await adapterSignal.value.setTrashed(book.id, nextTrashed);
       await refreshBooks();
-      showToast(book.trashed ? "Книга восстановлена." : "Книга перемещена в корзину.");
       onClose();
+      if (nextTrashed) {
+        showToast("Удалена 1 книга", {
+          label: "Вернуть",
+          run: async () => {
+            await adapterSignal.value.setTrashed(book.id, false);
+            await refreshBooks();
+          },
+        });
+      } else {
+        showToast("Книга восстановлена.");
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {

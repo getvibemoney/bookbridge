@@ -17,6 +17,24 @@ export function setupReaderUI({labels:L,modes,spreads,mode,spread,pageLabel=L.pa
   const $=id=>document.getElementById(id);
   if(zoomConfig&&typeof zoomConfig.gestures_enabled==='boolean')zoomGesturesDefault=zoomConfig.gestures_enabled;
   setupReaderHead({labels:L,actions:hostActions});
+  // Sync optional top-right floating bookmark button with #quickBookmark mounted by bookmarks.mjs.
+  const headBm=$('readerHeadBookmark'),navControls=document.querySelector('.reader-controls');
+  if(headBm&&navControls){
+    const syncHeadBookmark=()=>{
+      const q=$('quickBookmark');
+      headBm.hidden=!q;
+      if(!q)return;
+      headBm.disabled=q.disabled;
+      headBm.setAttribute('aria-pressed',q.getAttribute('aria-pressed')||'false');
+      headBm.setAttribute('aria-label',q.getAttribute('aria-label')||'');
+      headBm.title=q.title||'';
+      window.BookBridge.icon(headBm,'bookmark',q.getAttribute('aria-label')||'');
+    };
+    headBm.onclick=()=>$('quickBookmark')?.click();
+    const bmObserver=new MutationObserver(syncHeadBookmark);
+    bmObserver.observe(navControls,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','aria-pressed','aria-label','hidden']});
+    syncHeadBookmark();
+  }
   // Disable accidental pinch/ctrl-wheel zoom on reader control chrome.
   for(const el of [$('readerBar'),$('readerProgress')])el?.addEventListener('wheel',e=>{if(e.ctrlKey)e.preventDefault();},{passive:false});
   const zg=$('zoomGestures'),zgLabel=$('zoomGesturesLabel');
@@ -48,12 +66,125 @@ export function setupReaderUI({labels:L,modes,spreads,mode,spread,pageLabel=L.pa
   fs.onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();updateFullscreen();}catch(e){onError(e);}};
   document.addEventListener('fullscreenchange',updateFullscreen);
   for(const [id,label,target] of [['optionsToggle',L.options,'readerOptions'],['tocToggle',L.toc,'tocPanel']]){
-    window.BookBridge.icon($(id),id==='optionsToggle'?'grid':'toc',label);$(id).onclick=()=>{const host=$(id).closest('dialog');if(host?.open)host.close();$(target).showModal();};
+    window.BookBridge.icon($(id),id==='optionsToggle'?'grid':'toc',label);
+    if(id==='tocToggle')$(id).dataset.tabLabel=L.toc;
+    $(id).onclick=()=>{const host=$(id).closest('dialog');if(host?.open)host.close();$(target).showModal();};
+  }
+  const searchBtn=$('searchToggle'),searchPanel=$('readerSearchPanel');
+  if(searchBtn&&searchPanel){
+    window.BookBridge.icon(searchBtn,'search',L.find||L.search);
+    searchBtn.dataset.tabLabel=L.find||L.search;
+    searchBtn.onclick=()=>{
+      const host=searchBtn.closest('dialog');if(host?.open)host.close();
+      searchPanel.showModal();
+      setTimeout(()=>$('quickSearchInput')?.focus(),40);
+    };
+    $('searchPanelClose').onclick=()=>searchPanel.close();
+    const qIn=$('quickSearchInput'),qGo=$('quickSearchGo'),qJump=$('quickPageJump'),qRes=$('quickSearchResults');
+    if($('readerSearchTitle'))$('readerSearchTitle').textContent=L.search;
+    if(qGo)qGo.textContent=L.find;
+    if(qIn){
+      qIn.placeholder=L.search;
+      qIn.setAttribute('aria-label',L.search);
+      const syncJump=()=>{
+        const raw=qIn.value.trim(),num=Number(raw),max=Number($('page')?.max)||0;
+        if(Number.isInteger(num)&&num>=1&&(!max||num<=max)){
+          qJump.textContent=window.BookBridge.text(L,'position',{unit:pageLabel,current:num,total:max||'?'});
+          qJump.hidden=false;
+          qJump.onclick=()=>{
+            $('page').value=String(num);
+            $('page').dispatchEvent(new Event('change'));
+            searchPanel.close();
+          };
+        }else{
+          qJump.hidden=true;
+        }
+      };
+      const triggerFind=()=>{
+        syncJump();
+        const raw=qIn.value.trim();
+        if(!raw)return;
+        if(!qJump.hidden){
+          qJump.click();
+          return;
+        }
+        const origSearch=$('search'),origFind=$('find');
+        if(origSearch&&origFind){
+          origSearch.value=raw;
+          origFind.click();
+        }
+      };
+      qIn.addEventListener('input',syncJump);
+      qIn.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();triggerFind();}});
+      if(qGo)qGo.onclick=triggerFind;
+    }
+    const syncResults=()=>{
+      const src=$('searchResults');
+      if(!src||!qRes)return;
+      if(!src.childElementCount){
+        qRes.textContent=src.textContent||'';
+        return;
+      }
+      qRes.replaceChildren(...[...src.querySelectorAll('button')].map(orig=>{
+        const clone=document.createElement('button');
+        clone.type='button';
+        clone.textContent=orig.textContent;
+        clone.onclick=()=>{orig.click();searchPanel.close();};
+        return clone;
+      }));
+    };
+    const obs=new MutationObserver(()=>{syncResults();});
+    const optsDlg=$('readerOptions');
+    if(optsDlg)obs.observe(optsDlg,{childList:true,subtree:true,characterData:true});
   }
   for(const [id,target] of [['optionsClose','readerOptions'],['tocClose','tocPanel']]){
     window.BookBridge.icon($(id),'close',window.BookBridge.message('close'));$(id).onclick=()=>$(target).close();
   }
   $('tocTitle').textContent=L.toc;$('readingModeLabel').textContent=L.mode;$('spreadModeLabel').textContent=L.spread;
+  // Enhance #tocPanel lazily once with Book Summary + 3 Hub Cards (Оглавление / Сохранено / Закладки).
+  if(tocPanel&&!tocPanel.querySelector('.toc-hub-header')){
+    const dlgContent=tocPanel.querySelector('.dialog-content');
+    const hubHead=document.createElement('div');hubHead.className='toc-hub-header';
+    const bookMeta=document.createElement('div');bookMeta.className='toc-hub-book';
+    const bTitle=document.createElement('strong');bTitle.textContent=$('readerTitle')?.textContent||'';
+    const bSub=document.createElement('small');bSub.textContent=$('readerMeta')?.textContent||'';
+    const progRow=document.createElement('div');progRow.className='toc-hub-progress';
+    const progBar=document.createElement('div');progBar.className='toc-hub-track';
+    const progFill=document.createElement('span');progFill.className='toc-hub-fill';
+    const progPct=document.createElement('output');progPct.className='toc-hub-pct';
+    progBar.append(progFill);progRow.append(progBar,progPct);
+    bookMeta.append(bTitle,bSub,progRow);
+    const cards=document.createElement('div');cards.className='toc-hub-cards';
+    const mkCard=(id,iconName,text,onClick)=>{
+      const btn=document.createElement('button');btn.type='button';btn.className='toc-hub-card';btn.dataset.hub=id;
+      const ic=document.createElement('span');window.BookBridge.icon(ic,iconName,text);ic.classList.remove('icon-button');
+      const lb=document.createElement('span');lb.textContent=text;
+      btn.append(ic,lb);btn.onclick=onClick;return btn;
+    };
+    const cardToc=mkCard('toc','toc',L.toc,()=>tocItems.scrollIntoView({behavior:'smooth',block:'start'}));
+    cardToc.setAttribute('aria-pressed','true');
+    const cardNotes=mkCard('notes','notes',L.saved_notes||'Сохранено',()=>{
+      const notesBtn=document.querySelector('#readerOptions .reader-tool[data-icon="notes"]');
+      if(notesBtn){tocPanel.close();notesBtn.click();}
+    });
+    const cardBookmarks=mkCard('bookmarks','bookmark',L.bookmarks||'Закладки',()=>{
+      const bmBtn=document.querySelector('#readerOptions .reader-tool[data-icon="bookmark"]');
+      if(bmBtn){tocPanel.close();bmBtn.click();}
+    });
+    cards.append(cardToc,cardNotes,cardBookmarks);
+    hubHead.append(bookMeta,cards);
+    dlgContent?.prepend(hubHead);
+    const syncHub=()=>{
+      bTitle.textContent=$('readerTitle')?.textContent||'';
+      bSub.textContent=$('readerMeta')?.textContent||'';
+      const pctStr=$('progress')?.style?.getPropertyValue('--reader-progress-position')||'0%';
+      progFill.style.width=pctStr;
+      progPct.textContent=$('progressStatus')?.textContent||pctStr;
+      cardNotes.hidden=!document.querySelector('#readerOptions .reader-tool[data-icon="notes"]');
+      cardBookmarks.hidden=!document.querySelector('#readerOptions .reader-tool[data-icon="bookmark"]');
+    };
+    $('tocToggle')?.addEventListener('click',syncHub);
+  }
   return {mSel,sSel,tocPanel,tocItems,vc,footnoteItems:document.getElementById('footnoteItems'),footnotesSection:document.getElementById('footnotesSection'),footnotesTitle:document.getElementById('footnotesTitle')};
 }
 
@@ -142,13 +273,14 @@ export function createReaderInput({gestures,canTurn,canSwipe,canWheel=()=>false,
     },
     pointerdown(e){
       if(e.pointerType!=='touch'||!e.isPrimary||!canSwipe()||start){start=null;return;}
+      if(e.target?.closest?.('a,button,input,select,textarea,dialog,.selection-menu,.reader-bar,#readerProgress')){start=null;return;}
       start={id:e.pointerId,x:e.clientX,y:e.clientY,time:Date.now()};
     },
     // One gesture turns one page, however long its inertia lasts: only a pause ends it.
     wheel(e){
       if(e.ctrlKey||!canWheel())return;
       e.preventDefault();const now=Date.now(),rested=now-wheeled>gestures.wheel_turn_ms,delta=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;wheeled=now;
-      if(rested&&delta)step(delta<0?-1:1);
+      if(rested&&delta){if(typeof window!=='undefined')window.__bbLastTurnAt=now;step(delta<0?-1:1);}
     },
     pointercancel(){start=null;},
     pointerup(e){
@@ -156,6 +288,7 @@ export function createReaderInput({gestures,canTurn,canSwipe,canWheel=()=>false,
       if(!previous||e.pointerId!==previous.id||e.pointerType!=='touch'||!canSwipe()||hasSelection())return;
       const dx=e.clientX-previous.x,dy=e.clientY-previous.y;
       if(Math.abs(dx)<gestures.swipe_min_px||Math.abs(dx)<=Math.abs(dy)*gestures.swipe_axis_ratio||Date.now()-previous.time>gestures.swipe_max_ms)return;
+      if(typeof window!=='undefined')window.__bbLastTurnAt=Date.now();
       step(dx<0?1:-1);
     }
   };

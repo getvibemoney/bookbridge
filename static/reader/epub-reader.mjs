@@ -169,7 +169,7 @@ try {
     const c = themeColors();
     if (!c.surface || !c.ink) throw Error(window.BookBridge.message('error_missing_theme'));
     // A block drawn for a wider page would otherwise spill over the column edge, onto the text of the next page.
-    target.themes.default({body: {background: c.surface, color: c.ink, 'overflow-wrap': 'break-word'}, ...(fixedLayout ? {} : {'body *': {'max-width': '100%'}, 'table img': {'max-width': '100%!important'}, pre: {'white-space': 'pre-wrap'}})});
+    target.themes.default({body: {background: c.surface, color: c.ink, padding: '0', 'box-sizing': 'border-box', 'overflow-wrap': 'break-word', '-webkit-touch-callout': 'none'}, ...(fixedLayout ? {} : {'body *': {'max-width': '100%', 'box-sizing': 'border-box'}, 'table img': {'max-width': '100%!important'}, pre: {'white-space': 'pre-wrap'}})});
     target.themes.fontSize(font*(paper?.scale||1) + 'px');
   }
 
