@@ -46,6 +46,7 @@ function loadTsModule(relPath, customMocks = {}) {
   const dir = path.dirname(abs);
   const localRequire = (spec) => {
     if (Object.hasOwn(customMocks, spec)) return customMocks[spec];
+    if (/(?:^|\/)generated\/(?:ssot|config)$/.test(spec)) return { BOOKBRIDGE_CONFIG: config };
     const resolved = path.resolve(dir, spec) + '.ts';
     if (fs.existsSync(resolved)) {
       return loadTsModule(path.relative(ROOT, resolved), customMocks);
