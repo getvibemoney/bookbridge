@@ -137,8 +137,6 @@ dialog.reader-appearance { --dialog-width: 26rem; }
 .reader-swatch { background: var(--swatch-surface, var(--color-surface)); color: var(--swatch-ink, var(--color-ink)); }
 .reader-appearance .reader-zoom { align-items: center; }
 .reader-appearance .reader-zoom output { font-variant-numeric: tabular-nums; }
-.reader-appearance label.reader-check { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: var(--control-height); margin: 0; padding: var(--space-1) var(--space-4); border-radius: var(--radius-lg); background: var(--color-surface); }
-.reader-appearance label.reader-check span { color: var(--color-ink); font-size: var(--font-size-base); }
 :is(.reader-appearance, #readerOptions) label.reader-check { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: var(--control-height); margin: 0; padding: var(--space-1) var(--space-4); border-radius: var(--radius-lg); background: var(--color-surface); }
 :is(.reader-appearance, #readerOptions) label.reader-check span { color: var(--color-ink); font-size: var(--font-size-base); }
 .reader-footnote .dialog-content { white-space: pre-wrap; overflow-wrap: anywhere; }

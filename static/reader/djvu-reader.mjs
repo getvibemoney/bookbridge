@@ -153,8 +153,16 @@ try {
   let paper = null;
   let prefetchTimer = 0;
   let renderGen = 0;
+  let pageObserver = null;
   let lastInnerW = innerWidth;
   let lastInnerH = innerHeight;
+
+  function disconnectObserver() {
+    if (pageObserver) {
+      pageObserver.disconnect();
+      pageObserver = null;
+    }
+  }
 
   const pageSize = (n) => {
     const s = sizes[n - 1];
@@ -240,17 +248,14 @@ try {
     const offCtx = off.getContext('2d');
     if (offCtx) {
       offCtx.putImageData(imageData, 0, 0);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(off, 0, 0, outW, outH);
     }
     off.width = off.height = 0;
   }
 
-  async function renderTextLayer(layer, n, cssW, cssH) {
-    let zones = textCache.get(n);
-    if (zones === undefined) {
-      zones = await backend.getTextZones(n);
-      textCache.set(n, zones || null);
-    }
+  function applyTextZones(layer, n, zones, cssW, cssH) {
     if (!zones?.length) return;
     const s = pageSize(n);
     const sx = cssW / s.width;
@@ -274,7 +279,17 @@ try {
     layer.replaceChildren(frag);
   }
 
-  async function createPageElement(n, scale, gen) {
+  async function renderTextLayer(layer, n, cssW, cssH) {
+    let zones = textCache.get(n);
+    if (zones === undefined) {
+      zones = await backend.getTextZones(n);
+      textCache.set(n, zones || null);
+    }
+    if (tornDown) return;
+    applyTextZones(layer, n, zones, cssW, cssH);
+  }
+
+  function createPageBox(n, scale) {
     const s = pageSize(n);
     const cssW = Math.max(1, Math.round(s.width * scale));
     const cssH = Math.max(1, Math.round(s.height * scale));
@@ -288,15 +303,28 @@ try {
     const textLayer = document.createElement('div');
     textLayer.className = 'djvu-text-layer';
     wrap.append(canvas, textLayer);
+    return wrap;
+  }
 
+  function hydratePage(wrap, gen) {
+    if (!wrap || wrap.dataset.hydrated === '1') return;
+    wrap.dataset.hydrated = '1';
+    const n = Number(wrap.dataset.pageNumber);
+    const canvas = wrap.querySelector('.djvu-page-canvas');
+    const textLayer = wrap.querySelector('.djvu-text-layer');
     decodePageCached(n)
       .then((imageData) => {
-        if (tornDown || gen !== renderGen) return;
+        if (tornDown || gen !== renderGen || !wrap.isConnected) return;
         drawImageToCanvas(canvas, imageData);
+        const s = pageSize(n);
+        const cssW = Math.max(1, Math.round(s.width * currentScale));
+        const cssH = Math.max(1, Math.round(s.height * currentScale));
         void renderTextLayer(textLayer, n, cssW, cssH);
       })
-      .catch(showErr);
-    return wrap;
+      .catch((err) => {
+        wrap.dataset.hydrated = '0';
+        showErr(err);
+      });
   }
 
   let syncZoom = () => {};
@@ -304,8 +332,50 @@ try {
     vc.dataset.zoomed = String(Boolean(fitted && currentScale > fitted * N.pdf_swipe_scale_tolerance));
   };
 
+  function rescaleRenderedPages(nextScale, x, y) {
+    const wraps = viewer.querySelectorAll('.djvu-page-wrap');
+    if (!wraps.length) {
+      currentScale = nextScale;
+      syncZoomedState();
+      void renderCurrentView();
+      return;
+    }
+    const rect = vc.getBoundingClientRect();
+    const ox = Number.isFinite(x) ? Math.max(0, Math.min(rect.width || innerWidth, x - rect.left)) : (rect.width || innerWidth) / 2;
+    const oy = Number.isFinite(y) ? Math.max(0, Math.min(rect.height || innerHeight, y - rect.top)) : (rect.height || innerHeight) / 2;
+    const prevW = Math.max(1, vc.scrollWidth);
+    const prevH = Math.max(1, vc.scrollHeight);
+    const fx = (vc.scrollLeft + ox) / prevW;
+    const fy = (vc.scrollTop + oy) / prevH;
+
+    currentScale = nextScale;
+    syncZoomedState();
+    syncZoom(typeof curScaleValue === 'string' ? curScaleValue : String(currentScale));
+
+    for (const wrap of wraps) {
+      const n = Number(wrap.dataset.pageNumber);
+      const s = pageSize(n);
+      const cssW = Math.max(1, Math.round(s.width * currentScale));
+      const cssH = Math.max(1, Math.round(s.height * currentScale));
+      wrap.style.width = `${cssW}px`;
+      wrap.style.height = `${cssH}px`;
+      const layer = wrap.querySelector('.djvu-text-layer');
+      const zones = textCache.get(n);
+      if (layer && zones?.length) applyTextZones(layer, n, zones, cssW, cssH);
+    }
+
+    if (currentScale <= fitted * N.pdf_swipe_scale_tolerance) {
+      vc.scrollTop = 0;
+      vc.scrollLeft = 0;
+    } else {
+      vc.scrollLeft = Math.max(0, fx * vc.scrollWidth - ox);
+      vc.scrollTop = Math.max(0, fy * vc.scrollHeight - oy);
+    }
+  }
+
   async function renderCurrentView() {
     if (tornDown) return;
+    disconnectObserver();
     const gen = ++renderGen;
     const cols = isDoubleSpread() ? 2 : 1;
     fitted = baseFitFor(currentPage, cols);
@@ -319,10 +389,17 @@ try {
       if (pagesToShow.length === 2) {
         const spreadEl = document.createElement('div');
         spreadEl.className = 'djvu-spread';
-        for (const p of pagesToShow) spreadEl.append(await createPageElement(p, currentScale, gen));
+        const boxes = pagesToShow.map((p) => {
+          const box = createPageBox(p, currentScale);
+          spreadEl.append(box);
+          return box;
+        });
         viewer.replaceChildren(spreadEl);
+        for (const box of boxes) hydratePage(box, gen);
       } else {
-        viewer.replaceChildren(await createPageElement(pagesToShow[0], currentScale, gen));
+        const box = createPageBox(pagesToShow[0], currentScale);
+        viewer.replaceChildren(box);
+        hydratePage(box, gen);
       }
       if (currentScale <= fitted * N.pdf_swipe_scale_tolerance) {
         vc.scrollTop = 0;
@@ -330,12 +407,52 @@ try {
       }
     } else {
       const frag = document.createDocumentFragment();
+      const boxes = [];
       for (let p = 1; p <= numPages; p++) {
-        frag.append(await createPageElement(p, currentScale, gen));
+        const box = createPageBox(p, currentScale);
+        boxes.push(box);
+        frag.append(box);
       }
       viewer.replaceChildren(frag);
-      const target = viewer.querySelector(`[data-page-number="${currentPage}"]`);
+      const target = boxes[currentPage - 1];
       if (target) target.scrollIntoView({ block: 'start', inline: 'start' });
+      for (let p = Math.max(1, currentPage - 1); p <= Math.min(numPages, currentPage + 1); p++) {
+        hydratePage(boxes[p - 1], gen);
+      }
+      if (typeof IntersectionObserver === 'function') {
+        const ratios = new Map();
+        pageObserver = new IntersectionObserver(
+          (entries) => {
+            if (tornDown || gen !== renderGen) return;
+            for (const entry of entries) {
+              const pageNum = Number(entry.target.dataset.pageNumber);
+              if (entry.isIntersecting) {
+                hydratePage(entry.target, gen);
+                ratios.set(pageNum, entry.intersectionRatio);
+              } else {
+                ratios.delete(pageNum);
+              }
+            }
+            if (!ready || applying || !ratios.size) return;
+            let bestPage = currentPage;
+            let bestRatio = -1;
+            for (const [p, r] of ratios) {
+              if (r > bestRatio) {
+                bestRatio = r;
+                bestPage = p;
+              }
+            }
+            if (bestPage !== currentPage) {
+              currentPage = bestPage;
+              announcePage();
+            }
+          },
+          { root: vc, rootMargin: '600px 600px', threshold: [0, 0.25, 0.5] },
+        );
+        for (const box of boxes) pageObserver.observe(box);
+      } else {
+        for (const box of boxes) hydratePage(box, gen);
+      }
     }
 
     clearTimeout(prefetchTimer);
@@ -360,7 +477,12 @@ try {
     const thumb = document.createElement('canvas');
     thumb.width = cw;
     thumb.height = ch;
-    thumb.getContext('2d')?.drawImage(off, 0, 0, cw, ch);
+    const thumbCtx = thumb.getContext('2d');
+    if (thumbCtx) {
+      thumbCtx.imageSmoothingEnabled = true;
+      thumbCtx.imageSmoothingQuality = 'high';
+      thumbCtx.drawImage(off, 0, 0, cw, ch);
+    }
     const dataUrl = thumb.toDataURL('image/png');
     off.width = off.height = thumb.width = thumb.height = 0;
     return {
@@ -483,7 +605,9 @@ try {
     format: (n) => `${Math.round(Number(n) * 100)}%`,
     change: (v) => {
       curScaleValue = ['page-fit', 'page-width'].includes(v) ? v : Number(v);
-      void renderCurrentView();
+      const cols = isDoubleSpread() ? 2 : 1;
+      fitted = baseFitFor(currentPage, cols);
+      rescaleRenderedPages(computeFitScale(currentPage, cols));
       rememberScale();
     },
     resetLabel: L.reset_view,
@@ -501,13 +625,15 @@ try {
   $('page').value = currentPage;
   $('smaller').disabled = $('larger').disabled = false;
   $('smaller').onclick = () => {
-    curScaleValue = Math.max(N.pdf_zoom_min, currentScale / 1.15) / Math.max(0.05, fitted);
-    void renderCurrentView();
+    const next = Math.max(N.pdf_zoom_min, currentScale / 1.15);
+    curScaleValue = next / Math.max(0.05, fitted);
+    rescaleRenderedPages(next);
     rememberScale();
   };
   $('larger').onclick = () => {
-    curScaleValue = Math.min(N.pdf_zoom_max, currentScale * 1.15) / Math.max(0.05, fitted);
-    void renderCurrentView();
+    const next = Math.min(N.pdf_zoom_max, currentScale * 1.15);
+    curScaleValue = next / Math.max(0.05, fitted);
+    rescaleRenderedPages(next);
     rememberScale();
   };
   $('previous').onclick = () => stepPage(-1);
@@ -587,11 +713,9 @@ try {
     current: () => currentScale,
     canWheel: () => curMode === 'pages',
     isEnabled: isZoomGesturesEnabled,
-    apply: (value) => {
+    apply: (value, x, y) => {
       curScaleValue = value / Math.max(0.05, fitted);
-      currentScale = value;
-      syncZoomedState();
-      void renderCurrentView();
+      rescaleRenderedPages(value, x, y);
     },
     settle: rememberScale,
     reset: () => {
@@ -606,7 +730,9 @@ try {
     if (!isZoomGesturesEnabled() || curMode !== 'pages' || e.target?.closest?.('a,button,input,select,dialog,.selection-menu')) return;
     const isFit = curScaleValue === 'page-fit' || currentScale <= fitted * N.pdf_swipe_scale_tolerance;
     curScaleValue = isFit ? N.pdf_dblclick_zoom_factor : 'page-fit';
-    void renderCurrentView();
+    const cols = isDoubleSpread() ? 2 : 1;
+    fitted = baseFitFor(currentPage, cols);
+    rescaleRenderedPages(computeFitScale(currentPage, cols), e.clientX, e.clientY);
     rememberScale();
   });
 
@@ -676,6 +802,7 @@ try {
   addEventListener('pagehide', (e) => {
     if (e.persisted || tornDown) return;
     tornDown = true;
+    disconnectObserver();
     clearTimeout(prefetchTimer);
     backend.destroy();
   });

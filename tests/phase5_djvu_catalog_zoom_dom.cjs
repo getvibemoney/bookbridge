@@ -206,14 +206,22 @@ test('Phase 5 djvu-reader.mjs: renders page with mobile pixel cap, OCR text laye
   const drawn = [];
   win.HTMLCanvasElement.prototype.getContext = function () {
     const canvas = this;
-    return {
+    const ctx = {
+      imageSmoothingEnabled: false,
+      imageSmoothingQuality: 'low',
       putImageData(img) {
         drawn.push({ w: canvas.width, h: canvas.height, srcW: img.width, srcH: img.height });
       },
       drawImage() {
-        drawn.push({ w: canvas.width, h: canvas.height, scaled: true });
+        drawn.push({
+          w: canvas.width,
+          h: canvas.height,
+          scaled: true,
+          quality: ctx.imageSmoothingQuality,
+        });
       },
     };
+    return ctx;
   };
   win.HTMLCanvasElement.prototype.toDataURL = () => 'data:image/png;base64,AA==';
 
@@ -327,6 +335,7 @@ test('Phase 5 djvu-reader.mjs: renders page with mobile pixel cap, OCR text laye
     assert.ok(canvas, 'DjVu canvas must be rendered');
     const px = canvas.width * canvas.height;
     assert.ok(px > 0 && px <= config.ui.reader.navigation.pdf_max_canvas_pixels_mobile + 4096, `mobile canvas pixels capped (${px})`);
+    assert.ok(drawn.some((d) => d.scaled && d.quality === 'high'), 'downscaled DjVu page must use high imageSmoothingQuality');
 
     const ocrText = doc.querySelector('.djvu-text-layer')?.textContent || '';
     assert.match(ocrText, /DjVu Page 1 OCR/);
@@ -340,9 +349,15 @@ test('Phase 5 djvu-reader.mjs: renders page with mobile pixel cap, OCR text laye
     await tick(40);
     assert.equal(docReady[0].current(), 0);
 
-    // Zoom + updates saved state and sets zoomed flag
+    // Zoom + scales smoothly in-place (preserves canvas without flicker), updates saved state and zoomed flag
+    const wrapBeforeZoom = doc.querySelector('.djvu-page-wrap');
+    const canvasBeforeZoom = doc.querySelector('.djvu-page-canvas');
+    const widthBeforeZoom = parseFloat(wrapBeforeZoom.style.width);
     doc.getElementById('larger').click();
     await tick(config.ui.reader.save_delay_ms + 80);
+    assert.equal(doc.querySelector('.djvu-page-canvas'), canvasBeforeZoom, 'zoom must rescale in-place without tearing down canvas');
+    assert.ok(parseFloat(wrapBeforeZoom.style.width) > widthBeforeZoom, 'zoom must enlarge page wrap width');
+    assert.equal(doc.getElementById('viewerContainer').dataset.zoomed, 'true');
     assert.ok(savedStates.some((s) => typeof s.changes.scale === 'number'));
 
     // #readerBack must be visible and post host 'back' action
