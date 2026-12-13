@@ -151,6 +151,7 @@ export class FixedLayout extends HTMLElement {
                 display: 'block',
                 flexShrink: '0',
                 marginBlock: 'auto',
+                marginInline: 'auto',
             })
             if (portrait && frame !== target) {
                 element.style.display = 'none'
@@ -262,8 +263,10 @@ export class FixedLayout extends HTMLElement {
             if (center === section) return { index, side: 'center' }
         }
     }
+    #spreadGen = 0
     async goToSpread(index, side, reason) {
         if (index < 0 || index > this.#spreads.length - 1) return
+        const gen = ++this.#spreadGen
         if (index === this.#index) {
             this.#render(side)
             return
@@ -271,18 +274,20 @@ export class FixedLayout extends HTMLElement {
         this.#index = index
         const spread = this.#spreads[index]
         if (spread.center) {
-            const index = this.book.sections.indexOf(spread.center)
+            const secIdx = this.book.sections.indexOf(spread.center)
             const src = await spread.center?.load?.()
-            await this.#showSpread({ center: { index, src } })
+            if (gen !== this.#spreadGen) return
+            await this.#showSpread({ center: { index: secIdx, src } })
         } else {
             const indexL = this.book.sections.indexOf(spread.left)
             const indexR = this.book.sections.indexOf(spread.right)
-            const srcL = await spread.left?.load?.()
-            const srcR = await spread.right?.load?.()
+            const [srcL, srcR] = await Promise.all([spread.left?.load?.(), spread.right?.load?.()])
+            if (gen !== this.#spreadGen) return
             const left = { index: indexL, src: srcL }
             const right = { index: indexR, src: srcR }
             await this.#showSpread({ left, right, side })
         }
+        if (gen !== this.#spreadGen) return
         this.#reportLocation(reason)
     }
     async select(target) {

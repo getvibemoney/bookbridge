@@ -584,6 +584,36 @@ try {
     e.preventDefault();
   });
 
+  view.addEventListener('link', (e) => {
+    const fnApi = window.BookBridge?.footnotes;
+    const { a, href } = e.detail || {};
+    if (!fnApi || !href) return;
+    const resolved = view.book?.resolveHref?.(href);
+    const targetSection = Number.isInteger(resolved?.index) ? view.book?.sections?.[resolved.index] : null;
+    const isNotesSection = Boolean(targetSection && targetSection.linear === 'no');
+    const handled = fnApi.handleLink({
+      a,
+      href,
+      doc: a?.ownerDocument || document,
+      isNotesSection,
+      getCurrentLocation: () => lastCfi || lastRelocate?.cfi || currentSection,
+      goTo: (target) => view.goTo(target).catch(showErr),
+      resolveTarget: async () => {
+        if (!targetSection) return null;
+        if (resolved.index === currentSection && a?.ownerDocument && typeof resolved.anchor === 'function') {
+          return resolved.anchor(a.ownerDocument);
+        }
+        if (typeof targetSection.createDocument === 'function') {
+          const targetDoc = await targetSection.createDocument();
+          if (typeof resolved.anchor === 'function') return resolved.anchor(targetDoc);
+          return targetDoc?.body || targetDoc;
+        }
+        return null;
+      },
+    });
+    if (handled) e.preventDefault();
+  });
+
   view.addEventListener('load', (e) => {
     const { doc, index } = e.detail || {};
     const docRoot = doc?.body || doc?.documentElement;
@@ -607,7 +637,7 @@ try {
     );
 
     const win = doc.defaultView;
-    const unbindInput = bindInput(doc);
+    const unbindInput = bindInput(doc, undefined, frame);
     const unbindZoom = zoom.bind(doc, frame);
     if (doc.documentElement) doc.documentElement.style.touchAction = touchAction();
 

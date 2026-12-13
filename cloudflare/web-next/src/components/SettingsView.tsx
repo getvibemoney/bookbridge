@@ -53,6 +53,18 @@ export function SettingsView(): JSX.Element {
 
   const [themeId, setThemeId] = useState(String(appearance?.values?.theme || "auto"));
   const [fontId, setFontId] = useState(String(appearance?.values?.font || "book"));
+  const footnotesAddon = BOOKBRIDGE_CONFIG.ui.reader.addons.find((a) => a.id === "footnotes");
+  const defaultFootnoteDrawer = footnotesAddon && "drawer_default" in footnotesAddon ? Boolean(footnotesAddon.drawer_default) : true;
+  const [footnoteDrawer, setFootnoteDrawer] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem("bookbridge.footnote-drawer");
+      if (saved === "off" || saved === "false" || saved === "0") return false;
+      if (saved === "on" || saved === "true" || saved === "1") return true;
+    } catch {
+      /* ignore */
+    }
+    return defaultFootnoteDrawer;
+  });
 
   const [provider, setProvider] = useState<"workers_ai" | "openai_compatible">(
     ai?.provider || (mode === "cloud" ? "workers_ai" : "openai_compatible"),
@@ -87,6 +99,41 @@ export function SettingsView(): JSX.Element {
     remoteFolder: "BookBridge",
   });
   const [byocStatus, setByocStatus] = useState("");
+
+  useEffect(() => {
+    const syncFootnote = () => {
+      try {
+        const saved = localStorage.getItem("bookbridge.footnote-drawer");
+        if (saved === "off" || saved === "false" || saved === "0") setFootnoteDrawer(false);
+        else if (saved === "on" || saved === "true" || saved === "1") setFootnoteDrawer(true);
+      } catch {
+        /* ignore */
+      }
+    };
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.origin === location.origin && ev.data?.kind === "bb-footnote-pref" && typeof ev.data.enabled === "boolean") {
+        setFootnoteDrawer(ev.data.enabled);
+      }
+    };
+    window.addEventListener("storage", syncFootnote);
+    window.addEventListener("message", onMsg);
+    return () => {
+      window.removeEventListener("storage", syncFootnote);
+      window.removeEventListener("message", onMsg);
+    };
+  }, []);
+
+  const toggleFootnoteDrawer = (enabled: boolean) => {
+    setFootnoteDrawer(enabled);
+    try {
+      localStorage.setItem("bookbridge.footnote-drawer", enabled ? "on" : "off");
+      window.dispatchEvent(new CustomEvent("bb-footnote-pref", { detail: { enabled } }));
+      const frame = document.querySelector<HTMLIFrameElement>("iframe[data-reader-host='true']");
+      frame?.contentWindow?.postMessage({ kind: "bb-footnote-pref", enabled }, location.origin);
+    } catch {
+      /* ignore */
+    }
+  };
 
   useEffect(() => {
     void getKoSyncConfig().then(setKosync);
@@ -442,6 +489,27 @@ export function SettingsView(): JSX.Element {
           <button type="button" id="saveAppearanceBtn" class="bb-pill-btn" onClick={() => void saveAppearance()}>
             Применить тему
           </button>
+          <label
+            class="flex items-center justify-between gap-3 pt-3 mt-1 border-t cursor-pointer"
+            style={{ borderColor: "var(--color-border)" }}
+          >
+            <div class="min-w-0">
+              <div class="text-sm font-semibold">
+                {footnotesAddon?.labels?.toggle || "Открывать сноски всплывающей панелью"}
+              </div>
+              <div class="text-xs" style={{ color: "var(--color-muted)" }}>
+                {("drawer_hint" in (footnotesAddon?.labels || {})
+                  ? (footnotesAddon?.labels as { drawer_hint?: string }).drawer_hint
+                  : "") || "Быстрый просмотр снизу с возвратом на место чтения"}
+              </div>
+            </div>
+            <input
+              id="prefFootnoteDrawer"
+              type="checkbox"
+              checked={footnoteDrawer}
+              onChange={(e) => toggleFootnoteDrawer((e.target as HTMLInputElement).checked)}
+            />
+          </label>
         </section>
 
         {/* Translation */}

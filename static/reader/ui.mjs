@@ -292,9 +292,32 @@ export function createReaderInput({gestures,canTurn,canSwipe,canWheel=()=>false,
       step(dx<0?1:-1);
     }
   };
-  return (target,events=Object.keys(handlers))=>{
-    for(const name of events)target.addEventListener(name,handlers[name],{passive:false});
-    return ()=>{start=null;for(const name of events)target.removeEventListener(name,handlers[name]);};
+  const project=(e,frame)=>{
+    const r=frame&&e.view!==window&&frame.getBoundingClientRect?frame.getBoundingClientRect():null;
+    return {x:e.clientX+(r?.left||0),y:e.clientY+(r?.top||0)};
+  };
+  return (target,events=Object.keys(handlers),frame=null)=>{
+    const bound={
+      ...handlers,
+      pointerdown(e){
+        if(e.pointerType!=='touch'||!e.isPrimary||!canSwipe()){return;}
+        if(e.target?.closest?.('a,button,input,select,textarea,dialog,.selection-menu,.reader-bar,#readerProgress')){start=null;return;}
+        const pt=project(e,frame);
+        start={id:e.pointerId,x:pt.x,y:pt.y,time:Date.now()};
+      },
+      pointerup(e){
+        const previous=start;
+        if(!previous||e.pointerId!==previous.id||e.pointerType!=='touch'||!canSwipe()||hasSelection()){if(!previous||e.pointerId===previous.id)start=null;return;}
+        start=null;
+        const pt=project(e,frame);
+        const dx=pt.x-previous.x,dy=pt.y-previous.y;
+        if(Math.abs(dx)<gestures.swipe_min_px||Math.abs(dx)<=Math.abs(dy)*gestures.swipe_axis_ratio||Date.now()-previous.time>gestures.swipe_max_ms)return;
+        if(typeof window!=='undefined')window.__bbLastTurnAt=Date.now();
+        step(dx<0?1:-1);
+      },
+    };
+    for(const name of events)target.addEventListener(name,bound[name],{passive:false});
+    return ()=>{start=null;for(const name of events)target.removeEventListener(name,bound[name]);};
   };
 }
 

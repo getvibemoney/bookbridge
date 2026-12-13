@@ -580,3 +580,118 @@ test('Phase 6 appearance.mjs & paginator.js: 4 vertical swipe sliders + integer 
   const buildSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/scripts/build-assets.mjs'), 'utf8');
   assert.match(buildSrc, /hashObj\.update\(url\)\.update\(fs\.readFileSync\(diskPath\)\)/, 'SW hash must hash all asset file bytes');
 });
+
+test('Wave 2 navigation.mjs: rapid desktop mouse clicks advance monotonically without dropping turns', async () => {
+  const dom = new JSDOM(
+    '<nav></nav><button id="previous"></button><button id="next"></button><main id="readingSurface"><div id="viewerContainer"><p id="text">Rapid reader</p></div></main>',
+    { runScripts: 'outside-only', url: 'http://127.0.0.1:8765/reader/index.html' },
+  );
+  const w = dom.window;
+  const d = w.document;
+  w.eval(fs.readFileSync(path.join(ROOT, 'static/app.js'), 'utf8'));
+  const prevGlobals = { window: global.window, document: global.document, parent: global.parent, location: global.location, localStorage: global.localStorage };
+  Object.assign(global, { window: w, document: d, parent: w, location: w.location, localStorage: w.localStorage });
+  let nextCount = 0;
+  d.getElementById('next').onclick = () => nextCount++;
+  d.getElementById('readingSurface').getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 600 });
+
+  try {
+    const readerCfg = structuredClone(config.ui.reader);
+    const addon = readerCfg.addons.find((a) => a.id === 'navigation');
+    const navMod = await import(`${pathToFileURL(path.join(ROOT, 'static/reader/navigation.mjs')).href}?wave2=${Date.now()}`);
+    await navMod.install({ addon, reader: readerCfg });
+
+    const target = d.getElementById('text');
+    for (let i = 0; i < 6; i++) {
+      for (const type of ['pointerdown', 'pointerup']) {
+        const e = new w.MouseEvent(type, { bubbles: true, cancelable: true, clientX: 375 + (i % 3), clientY: 120, button: 0 });
+        Object.defineProperties(e, { pointerType: { value: 'mouse' }, pointerId: { value: 1 }, isPrimary: { value: true } });
+        target.dispatchEvent(e);
+      }
+      if (i % 2 === 1) {
+        target.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 375 + (i % 3), clientY: 120 }));
+      }
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    await new Promise((r) => setTimeout(r, readerCfg.gestures.double_click_ms + 30));
+    assert.equal(nextCount, 6, 'all 6 rapid mouse edge clicks must advance without double-click or timer cancellation');
+
+    const pagSrc = fs.readFileSync(path.join(ROOT, 'static/reader/foliate/paginator.js'), 'utf8');
+    assert.match(pagSrc, /#turnGen\s*=\s*0/, 'paginator must track turn generation');
+    assert.match(pagSrc, /#queuedTurns\s*=\s*\[\]/, 'paginator must queue rapid turns');
+  } finally {
+    for (const [k, v] of Object.entries(prevGlobals)) {
+      if (v === undefined) delete global[k];
+      else global[k] = v;
+    }
+    w.close();
+  }
+});
+
+test('Wave 2 footnotes.mjs: drawer ON by default, inline toggle syncs, jump reveals #readerReturnPill & returns', async () => {
+  const dom = new JSDOM(
+    '<nav></nav><dialog id="readerOptions" class="reader-dialog"><div class="dialog-content"></div></dialog><main id="readingSurface"><div id="viewerContainer"><a id="fnRef" epub:type="noteref" href="#fn1">1</a><aside id="fn1" epub:type="footnote">Примечание автора к первой главе.</aside></div></main>',
+    { runScripts: 'outside-only', url: 'http://127.0.0.1:8765/reader/index.html' },
+  );
+  const w = dom.window;
+  const d = w.document;
+  w.BookBridgeUI = config.ui.copy;
+  w.eval(fs.readFileSync(path.join(ROOT, 'static/app.js'), 'utf8'));
+  w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  w.HTMLDialogElement.prototype.close = function () { this.open = false; };
+  const prevGlobals = { window: global.window, document: global.document, parent: global.parent, location: global.location, localStorage: global.localStorage };
+  Object.assign(global, { window: w, document: d, parent: w, location: w.location, localStorage: w.localStorage });
+
+  try {
+    const addon = structuredClone(config.ui.reader.addons.find((a) => a.id === 'footnotes'));
+    const fnMod = await import(`${pathToFileURL(path.join(ROOT, 'static/reader/footnotes.mjs')).href}?wave2=${Date.now()}`);
+    await fnMod.install({ addon, kind: 'output', id: 'f'.repeat(32) });
+
+    assert.equal(d.querySelectorAll('dialog.reader-dialog').length, 1, 'footnotes drawer must not add extra .reader-dialog');
+    const drawer = d.getElementById('readerFootnote');
+    const pill = d.getElementById('readerReturnPill');
+    assert.ok(drawer, 'footnote drawer element must be created');
+    assert.ok(pill && pill.hidden === true, 'return pill starts hidden');
+    assert.equal(w.BookBridge.footnotes.isDrawerEnabled(), true, 'drawer_default must default ON');
+
+    const navigated = [];
+    const intercepted = w.BookBridge.footnotes.handleLink({
+      a: d.getElementById('fnRef'),
+      href: '#fn1',
+      doc: d,
+      getCurrentLocation: () => 'epubcfi(/6/2!/4/2:0)',
+      goTo: async (loc) => { navigated.push(loc); },
+    });
+    assert.equal(intercepted, true, 'footnote link must open in drawer by default');
+    assert.equal(drawer.open, true);
+    assert.match(drawer.querySelector('.reader-footnote-body').textContent, /Примечание автора/);
+
+    // Clicking "Перейти к сноске в книге" navigates and reveals return pill
+    drawer.querySelector('.reader-footnote-jump').click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(drawer.open, false);
+    assert.deepEqual(navigated, ['#fn1']);
+    assert.equal(pill.hidden, false, 'return pill must appear after jumping to footnote in book');
+
+    // Clicking return pill pops back to original reading location and hides pill
+    pill.click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(navigated, ['#fn1', 'epubcfi(/6/2!/4/2:0)']);
+    assert.equal(pill.hidden, true);
+
+    // Inline drawer toggle persists global preference and syncs #readerOptions checkbox
+    const inlineToggle = drawer.querySelector('.reader-footnote-toggle input');
+    const optsToggle = d.querySelector('#readerOptions input[type="checkbox"]');
+    inlineToggle.checked = false;
+    inlineToggle.onchange();
+    assert.equal(w.BookBridge.footnotes.isDrawerEnabled(), false);
+    assert.equal(optsToggle.checked, false);
+    assert.equal(w.localStorage.getItem('bookbridge.footnote-drawer'), 'off');
+  } finally {
+    for (const [k, v] of Object.entries(prevGlobals)) {
+      if (v === undefined) delete global[k];
+      else global[k] = v;
+    }
+    w.close();
+  }
+});

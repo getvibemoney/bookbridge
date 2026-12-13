@@ -205,7 +205,7 @@ try {
     const win = contents.window, doc = contents.document;
     stripFrameTitle(contents);
     window.dispatchEvent(new CustomEvent(window.BookBridge.events.contentReady,{detail:{...selectionDetail(contents),fixed:fixedLayout}}));
-    const unbindInput=bindInput(doc),unbindZoom=zoom.bind(doc,win.frameElement);doc.documentElement.style.touchAction=touch();
+    const unbindInput=bindInput(doc,undefined,win.frameElement),unbindZoom=zoom.bind(doc,win.frameElement);doc.documentElement.style.touchAction=touch();
     const onSelect = () => {
       const t = String(win.getSelection?.() || '');
       selText = t;

@@ -12,35 +12,45 @@ export async function install({addon,reader}){
   if(installed||!addon.enabled)return;installed=true;
   document.documentElement.dataset.tapZonesLocked=isTapZonesLocked()?'true':'false';
   const {edge_fraction:edge,max_move_px:maxMove,max_tap_ms:maxTime,double_click_ms:delay,touch_turn_ms:touchDelay=delay}=reader.gestures;
-  const viewport=document.getElementById('readingSurface');let timer,down=null;
-  document.addEventListener(window.BookBridge.events.annotationActivate,()=>{clearTimeout(timer);down=null;});
+  const viewport=document.getElementById('readingSurface');let timer,down=null,pending=null,lastUp=null;
+  const clearPending=()=>{clearTimeout(timer);timer=0;pending=null;};
+  document.addEventListener(window.BookBridge.events.annotationActivate,()=>{clearPending();down=null;});
   function bind(doc,frame){
-    const cancel=()=>{clearTimeout(timer);down=null;};
+    const project=e=>{
+      const r=e.view!==window&&frame?.getBoundingClientRect?frame.getBoundingClientRect():null;
+      return {x:e.clientX+(r?.left||0),y:e.clientY+(r?.top||0)};
+    };
+    const cancel=()=>{clearPending();down=null;};
     const press=e=>{
-      clearTimeout(timer);
-      if(e.button!==0||e.isPrimary===false){down=null;return;}
-      down={id:e.pointerId,x:e.clientX,y:e.clientY,t:Date.now(),type:e.pointerType};
+      if(e.button!==0||e.isPrimary===false){clearPending();down=null;return;}
+      const pt=project(e),now=Date.now();
+      const rapidPair=Boolean(lastUp&&now-lastUp.t<=delay&&Math.hypot(pt.x-lastUp.x,pt.y-lastUp.y)<=Math.max(64,maxMove*6));
+      if(pending){const run=pending;clearPending();run();}
+      down={id:e.pointerId,x:pt.x,y:pt.y,t:now,type:e.pointerType,rapidPair};
     };
     const release=e=>{
       const start=down;down=null;
-      if(!start||start.id!==e.pointerId||e.button!==0||Date.now()-start.t>maxTime||Math.hypot(e.clientX-start.x,e.clientY-start.y)>maxMove)return;
+      const pt=project(e),now=Date.now();
+      if(!start||start.id!==e.pointerId||e.button!==0||now-start.t>maxTime||Math.hypot(pt.x-start.x,pt.y-start.y)>maxMove)return;
       if(isTapZonesLocked())return;
       if(e.target.closest?.('a,button,input,textarea,select,[contenteditable],dialog,.selection-menu,.reader-bar,#readerProgress'))return;
       if(doc.getSelection()?.toString()||document.querySelector('dialog[open]'))return;
       if(!frame&&!viewport.contains(e.target))return;
-      const offset=frame?.getBoundingClientRect().left||0,sheet=document.getElementById('viewerContainer'),r=(sheet?.dataset.measure?sheet:viewport).getBoundingClientRect(),x=e.clientX+offset-r.left;
+      const sheet=document.getElementById('viewerContainer'),r=(sheet?.dataset.measure?sheet:viewport).getBoundingClientRect(),x=pt.x-r.left;
       const direction=x<r.width*edge?-1:x>r.width*(1-edge)?1:0;
       if(!direction)return;
-      clearTimeout(timer);
       const fire=()=>{
         if(doc.getSelection()?.toString()||document.querySelector('dialog[open]')||isTapZonesLocked())return;
         window.__bbLastTurnAt=Date.now();
         document.getElementById(direction<0?'previous':'next').click();
       };
-      if(e.pointerType==='touch'&&touchDelay===0){fire();return;}
-      timer=setTimeout(fire,e.pointerType==='touch'?touchDelay:delay);
+      lastUp={x:pt.x,y:pt.y,t:now,dir:direction,rapid:start.rapidPair};
+      if((e.pointerType==='touch'&&touchDelay===0)||start.rapidPair){clearPending();fire();return;}
+      clearPending();
+      pending=fire;
+      timer=setTimeout(()=>{clearPending();fire();},e.pointerType==='touch'?touchDelay:delay);
     };
-    doc.addEventListener('pointerdown',press);doc.addEventListener('pointerup',release);doc.addEventListener('pointercancel',cancel);doc.addEventListener('dblclick',e=>{if(e.pointerType!=='touch')cancel();});doc.addEventListener('selectionchange',()=>{if(doc.getSelection()?.toString())cancel();});
+    doc.addEventListener('pointerdown',press);doc.addEventListener('pointerup',release);doc.addEventListener('pointercancel',()=>{down=null;});doc.addEventListener('dblclick',e=>{if(e.pointerType!=='touch'&&!(lastUp?.rapid))cancel();});doc.addEventListener('selectionchange',()=>{if(doc.getSelection()?.toString())cancel();});
   }
   bind(document,null);
   window.addEventListener(window.BookBridge.events.contentReady,e=>bind(e.detail.root.ownerDocument,e.detail.frame));

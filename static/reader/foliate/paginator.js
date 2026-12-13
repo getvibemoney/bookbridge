@@ -456,6 +456,9 @@ export class Paginator extends HTMLElement {
     #pageSize = 0
     #animCancel = null
     #locked = false // while true, prevent any further navigation
+    #turnGen = 0
+    #navigating = false
+    #queuedTurns = []
     #styles
     #styleMap = new WeakMap()
     #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
@@ -916,8 +919,9 @@ export class Paginator extends HTMLElement {
         }
         // FIXME: vertical-rl only, not -lr
         if (this.scrolled && this.#vertical) offset = -offset
-        if ((reason === 'snap' || smooth) && this.hasAttribute('animated')) return animate(
-            element[scrollProp], offset, this.hasAttribute('animation-ms') ? Number(this.getAttribute('animation-ms')) : 220, easeOutQuad,
+        const animMs = this.hasAttribute('animation-ms') ? Number(this.getAttribute('animation-ms')) : 220
+        if ((reason === 'snap' || smooth) && this.hasAttribute('animated') && animMs > 0) return animate(
+            element[scrollProp], offset, animMs, easeOutQuad,
             x => element[scrollProp] = x,
             fn => { this.#animCancel = fn },
         ).then(() => {
@@ -1040,6 +1044,8 @@ export class Paginator extends HTMLElement {
     }
     async goTo(target) {
         if (this.#locked) return
+        this.#turnGen++
+        this.#queuedTurns.length = 0
         const resolved = await target
         if (this.#canGoToIndex(resolved.index)) return this.#goTo(resolved)
     }
@@ -1081,19 +1087,32 @@ export class Paginator extends HTMLElement {
             this.#animCancel()
             this.#locked = false
         }
-        if (this.#locked) return
+        if (this.#navigating || this.#locked) {
+            if (this.#queuedTurns.length < 12) this.#queuedTurns.push({ dir, distance })
+            return
+        }
+        const gen = ++this.#turnGen
+        this.#navigating = true
         this.#locked = true
+        this.#queuedTurns.push({ dir, distance })
         try {
-            const prev = dir === -1
-            const shouldGo = await (prev ? this.#scrollPrev(distance) : this.#scrollNext(distance))
-            if (shouldGo) await this.#goTo({
-                index: this.#adjacentIndex(dir),
-                anchor: prev ? () => 1 : () => 0,
-            })
-            const lockMs = this.hasAttribute('lock-ms') ? Number(this.getAttribute('lock-ms')) : 80
-            if ((shouldGo || !this.hasAttribute('animated')) && lockMs > 0) await wait(lockMs)
+            while (this.#queuedTurns.length && gen === this.#turnGen) {
+                const next = this.#queuedTurns.shift()
+                const prev = next.dir === -1
+                const shouldGo = await (prev ? this.#scrollPrev(next.distance) : this.#scrollNext(next.distance))
+                if (gen !== this.#turnGen) break
+                if (shouldGo) await this.#goTo({
+                    index: this.#adjacentIndex(next.dir),
+                    anchor: prev ? () => 1 : () => 0,
+                })
+                const lockMs = this.hasAttribute('lock-ms') ? Number(this.getAttribute('lock-ms')) : 0
+                if (!this.#queuedTurns.length && (shouldGo || !this.hasAttribute('animated')) && lockMs > 0) {
+                    await wait(lockMs)
+                }
+            }
         } finally {
             this.#locked = false
+            this.#navigating = false
         }
     }
     prev(distance) {

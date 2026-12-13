@@ -23,6 +23,7 @@ try{
  if(!modes.some(m=>m.id===curMode)||!hasSpread)throw Error(window.BookBridge.message('error_bad_server_response'));
  let savedM=curMode,savedS=curSpread;
  const {mSel,sSel,tocPanel,tocItems,vc}=setupReaderUI({labels:L,modes,spreads,mode:curMode,spread:curSpread,hostActions:cfg.host_actions,zoomConfig:cfg.zoom,onError:err=>{$('message').textContent=err.message||String(err);}});
+ vc.dataset.readingMode=curMode;
  pdfjs.GlobalWorkerOptions.workerSrc='/reader/pdfjs/legacy/build/pdf.worker.mjs';
  const eventBus=new EventBus(),linkService=new PDFLinkService({eventBus});
  const findController=new PDFFindController({eventBus,linkService});
@@ -94,7 +95,7 @@ try{
  });
  eventBus.on('pagechanging',e=>{
   $('page').value=e.pageNumber;
-  if(curMode==='pages'&&viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance){vc.scrollTop=0;vc.scrollLeft=0;}
+  if(curMode==='pages'&&viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance){vc.scrollTop=0;vc.scrollLeft=0;const raf=typeof requestAnimationFrame==='function'?requestAnimationFrame:fn=>setTimeout(fn,0);raf(()=>{if(vc.isConnected&&curMode==='pages'&&viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance){vc.scrollTop=0;vc.scrollLeft=0;}});}
   syncProgress();
   if(ready&&!applying)window.dispatchEvent(new CustomEvent(window.BookBridge.events.location,{detail:{location:{type:'pdf_page',value:e.pageNumber-1},caption:L.page+' '+e.pageNumber}}));
   if(kind==='source'&&ready&&!applying)parent.postMessage({type:window.BookBridge.events.position,kind,id,page:e.pageNumber-1},location.origin);

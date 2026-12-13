@@ -117,6 +117,7 @@ try {
     zoomConfig: cfg.zoom,
     onError: showErr,
   });
+  vc.dataset.readingMode = curMode;
 
   const N = cfg.navigation;
   const G = cfg.gestures;
@@ -407,6 +408,13 @@ try {
       if (currentScale <= fitted * N.pdf_swipe_scale_tolerance) {
         vc.scrollTop = 0;
         vc.scrollLeft = 0;
+        const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+        raf(() => {
+          if (!tornDown && curMode === 'pages' && currentScale <= fitted * N.pdf_swipe_scale_tolerance) {
+            vc.scrollTop = 0;
+            vc.scrollLeft = 0;
+          }
+        });
       }
     } else {
       const frag = document.createDocumentFragment();

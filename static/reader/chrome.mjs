@@ -48,16 +48,21 @@ export async function install({addon,reader}){
   function sync(){if(stopped)return;clearTimeout(timer);reflect();if(!stopped&&active())arm();}
   function bind(doc,frameDoc=null){
     if(chapters.has(doc))return;let down=null;const cleanups=[];
+    const project=e=>{
+      const r=frameDoc&&e.view!==window&&frameDoc.getBoundingClientRect?frameDoc.getBoundingClientRect():null;
+      return {x:e.clientX+(r?.left||0),y:e.clientY+(r?.top||0)};
+    };
     const on=(type,fn)=>{doc.addEventListener(type,fn);cleanups.push(()=>doc.removeEventListener(type,fn));};
-    on('pointermove',e=>{if(e.pointerType==='mouse')track((frameDoc?.getBoundingClientRect().top||0)+e.clientY);});
-    on('pointerdown',e=>{keyboard=false;down=e.isPrimary!==false&&e.button===0&&e.pointerType!=='mouse'?{x:e.clientX,y:e.clientY,time:Date.now(),id:e.pointerId}:null;});
+    on('pointermove',e=>{if(e.pointerType==='mouse')track(project(e).y);});
+    on('pointerdown',e=>{keyboard=false;if(e.isPrimary!==false&&e.button===0&&e.pointerType!=='mouse'){const pt=project(e);down={x:pt.x,y:pt.y,time:Date.now(),id:e.pointerId};}else down=null;});
     on('pointercancel',()=>{down=null;});
     on('pointerup',e=>{
       const start=down;down=null;if(!start||start.id!==e.pointerId||!active())return;
-      if(Date.now()-start.time>reader.gestures.max_tap_ms||Math.hypot(e.clientX-start.x,e.clientY-start.y)>reader.gestures.max_move_px||doc.getSelection()?.toString())return;
+      const pt=project(e);
+      if(Date.now()-start.time>reader.gestures.max_tap_ms||Math.hypot(pt.x-start.x,pt.y-start.y)>reader.gestures.max_move_px||doc.getSelection()?.toString())return;
       if(e.target.closest?.('a,button,input,select,textarea,[contenteditable],dialog,.selection-menu'))return;
       if(!frameDoc&&!surface.contains(e.target))return;
-      const sheet=document.getElementById('viewerContainer'),box=(sheet?.dataset.measure?sheet:surface).getBoundingClientRect(),x=e.clientX+(frameDoc?.getBoundingClientRect().left||0)-box.left,edge=reader.gestures.edge_fraction;
+      const sheet=document.getElementById('viewerContainer'),box=(sheet?.dataset.measure?sheet:surface).getBoundingClientRect(),x=pt.x-box.left,edge=reader.gestures.edge_fraction;
       if(x<=box.width*edge||x>=box.width*(1-edge))return;
       // A touch reveal stays until the next tap or page turn: there is no pointer to say the reader has finished.
       if(shown){touchShown=false;clearTimeout(timer);visible(false);}else if(!modalHeld()){visible(true);touchShown=true;}
