@@ -123,3 +123,20 @@ export function IconChevronRight({ class: cls = "w-4 h-4" }: IconProps): JSX.Ele
     </svg>
   );
 }
+
+export function IconChevronLeft({ class: cls = "w-4 h-4" }: IconProps): JSX.Element {
+  return (
+    <svg class={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="m15 6-6 6 6 6" />
+    </svg>
+  );
+}
+
+export function IconSpeaker({ class: cls = "w-4 h-4" }: IconProps): JSX.Element {
+  return (
+    <svg class={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M11 5 6 9H3v6h3l5 4V5Z" />
+      <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" />
+    </svg>
+  );
+}

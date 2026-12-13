@@ -695,3 +695,31 @@ test('Wave 2 footnotes.mjs: drawer ON by default, inline toggle syncs, jump reve
     w.close();
   }
 });
+
+test('Wave 3 SSOT formats, 32-language multilingual search, and Apple HIG icon polish', () => {
+  assert.deepEqual(Object.keys(config.language_iso3).sort(), Object.keys(config.languages).sort(), 'every language in config.languages must have an ISO3 mapping');
+  assert.equal(Object.keys(config.formats.registry).length, config.formats.input.length, 'formats.registry must match formats.input');
+  assert.equal(config.ui.reader.gestures.page_turn_animation_ms, 0, 'rapid turn animation default must be 0ms');
+  assert.equal(config.ui.reader.default_reflow_engine, 'foliate');
+  assert.equal(config.ui.reader.addons.find((a) => a.id === 'footnotes')?.drawer_default, true);
+
+  const starterFormats = new Set(config.catalog.starter_books.map((b) => b.format));
+  for (const fmt of ['epub', 'pdf', 'txt', 'djvu']) {
+    assert.ok(starterFormats.has(fmt), `starter_books must include verified ${fmt} entry`);
+  }
+
+  const wikiSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/adapters/catalog/wikisource.ts'), 'utf8');
+  assert.ok(!wikiSrc.includes("!h.title.includes('/')") && !wikiSrc.includes('!h.title.includes("/")'), 'wikisource must preserve edition subpages with /');
+  assert.ok(wikiSrc.includes('detectQueryScriptLanguages'), 'wikisource must detect script languages for all 32 editions');
+
+  const olSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/adapters/catalog/open-library.ts'), 'utf8');
+  assert.ok(!olSrc.includes('LANG_MAP_ISO3'), 'open-library must use SSOT languages.ts instead of local LANG_MAP_ISO3');
+  assert.ok(olSrc.includes('searchField === "author"'), 'open-library must support author field search');
+
+  const iaSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/adapters/catalog/internet-archive.ts'), 'utf8');
+  assert.ok(!iaSrc.includes('LANG_ISO3'), 'internet-archive must use SSOT languages.ts instead of local LANG_ISO3');
+  assert.ok(iaSrc.includes('creator:('), 'internet-archive must query creator for author search');
+
+  const popSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/SelectionPopover.tsx'), 'utf8');
+  assert.ok(!popSrc.includes('🔊'), 'SelectionPopover must use SVG IconSpeaker instead of raw emoji');
+});

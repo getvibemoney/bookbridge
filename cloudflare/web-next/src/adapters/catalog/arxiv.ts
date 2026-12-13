@@ -1,4 +1,5 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
+import { isNonLatinScriptQuery } from "./languages";
 import { catalogFetch } from "./proxy-fetch";
 import type { CatalogAdapter, CatalogBookEntry, CatalogResolvedBook, CatalogSearchOptions } from "./types";
 
@@ -67,7 +68,9 @@ export class ArxivAdapter implements CatalogAdapter {
     if (opts?.format && opts.format !== "all" && opts.format !== "pdf") return [];
     const q = query.trim();
     if (!q) return this.browseFeatured(opts);
-    const url = `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(q)}&start=0&max_results=14&sortBy=relevance`;
+    if ((!opts?.lang || opts.lang === "all") && isNonLatinScriptQuery(q)) return [];
+    const prefix = opts?.searchField === "title" ? "ti:" : opts?.searchField === "author" ? "au:" : "all:";
+    const url = `https://export.arxiv.org/api/query?search_query=${prefix}${encodeURIComponent(q)}&start=0&max_results=14&sortBy=relevance`;
     const resp = await catalogFetch(url, { signal: opts?.signal });
     return parseArxivAtom(await resp.text(), this.label, this.id);
   }

@@ -1,6 +1,7 @@
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
+import { IconCheck, IconClose, IconSpeaker } from "./Icons";
 import { lookupDictionary, translateCached, type DictionaryEntry } from "../lib/dictionary-cache";
 import {
   activeTabSignal,
@@ -226,14 +227,15 @@ export function SelectionPopover({
               type="button"
               id="popoverSpeakBtn"
               onClick={speakWord}
-              class="min-h-[32px] px-2.5 rounded-full border text-xs font-semibold cursor-pointer"
+              class="min-h-[32px] px-2.5 rounded-full border text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
               style={{
                 borderColor: speaking ? "var(--color-primary)" : "var(--color-border)",
                 color: speaking ? "var(--color-primary-text)" : "var(--color-ink)",
               }}
               aria-label="Произнести"
             >
-              {speaking ? "🔊 …" : "🔊 TTS"}
+              <IconSpeaker class="w-3.5 h-3.5" />
+              <span>{speaking ? "…" : "TTS"}</span>
             </button>
             <button
               type="button"
@@ -288,7 +290,7 @@ export function SelectionPopover({
           style={{ background: "transparent", color: "var(--color-muted)" }}
           aria-label="Закрыть"
         >
-          ✕
+          <IconClose class="w-4 h-4" />
         </button>
       </div>
 
@@ -362,13 +364,22 @@ export function SelectionPopover({
             id="popoverTrainerBtn"
             disabled={trainerBusy}
             onClick={() => void captureToTrainer()}
-            class="min-h-[44px] px-3.5 rounded-full text-xs font-semibold border-0 cursor-pointer transition-transform active:scale-95"
+            class="min-h-[44px] px-3.5 rounded-full text-xs font-semibold border-0 cursor-pointer transition-transform active:scale-95 inline-flex items-center gap-1"
             style={{
               background: trainerSaved ? "var(--color-success)" : "var(--color-primary)",
               color: "var(--color-on-primary)",
             }}
           >
-            {trainerSaved ? "✓ В тренажёре" : trainerBusy ? "Сохраняю…" : "+ В тренажёр"}
+            {trainerSaved ? (
+              <>
+                <IconCheck class="w-3.5 h-3.5" />
+                <span>В тренажёре</span>
+              </>
+            ) : trainerBusy ? (
+              "Сохраняю…"
+            ) : (
+              "+ В тренажёр"
+            )}
           </button>
         </div>
       </div>

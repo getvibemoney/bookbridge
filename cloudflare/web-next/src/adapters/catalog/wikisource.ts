@@ -1,5 +1,6 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { buildEpubBlob } from "../../lib/format-converter";
+import { detectQueryScriptLanguages, matchesSearchField } from "./languages";
 import { catalogFetch } from "./proxy-fetch";
 import type { CatalogAdapter, CatalogBookEntry, CatalogResolvedBook, CatalogSearchOptions } from "./types";
 
@@ -29,10 +30,15 @@ function stripHtml(raw: string): string {
   return raw.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
 }
 
+const WIKI_SKIP_NS_RE = /^(?:Talk|Обсуждение|Diskussion|Discussion|Discusión|Category|Категория|Kategorie|Catégorie|Categoría|Template|Шаблон|Vorlage|Modèle|Plantilla|Index|Индекс|Page|Страница|Seite|Página|Wikisource|Викитека|Author|Автор|Auteur|Portal|Портал|Help|Справка|User|Участник|File|Файл|MediaWiki):/i;
+
 function splitTitleAndAuthor(rawTitle: string): { title: string; author: string } {
-  const m = /^(.+?)\s*\(([^()]+)\)\s*$/.exec(rawTitle.trim());
+  const withoutEdition = rawTitle.includes("/") ? rawTitle.split("/")[0].trim() : rawTitle.trim();
+  const editionSuffix = rawTitle.includes("/") ? rawTitle.split("/").slice(1).join("/").trim() : "";
+  const m = /^(.+?)\s*\(([^()]+)\)\s*$/.exec(withoutEdition);
   if (m && m[1] && m[2]) {
-    return { title: m[1].trim(), author: m[2].trim() };
+    const title = editionSuffix ? `${m[1].trim()} (${editionSuffix})` : m[1].trim();
+    return { title, author: m[2].trim() };
   }
   return { title: rawTitle.trim(), author: "" };
 }
@@ -162,16 +168,24 @@ export class WikisourceAdapter implements CatalogAdapter {
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
     const q = query.trim();
     if (!q) return this.browseFeatured(opts);
-    const hasCyrillic = /[а-яё]/i.test(q);
-    const lang = opts?.lang === "en" ? "en" : opts?.lang === "ru" ? "ru" : hasCyrillic ? "ru" : "en";
-    const apiUrl = `https://${lang}.wikisource.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srnamespace=0&srlimit=16&format=json`;
-    const resp = await catalogFetch(apiUrl, { signal: opts?.signal });
-    const data = (await resp.json()) as { query?: { search?: WikisourceSearchHit[] } };
-    const hits = data.query?.search || [];
+    const detected = detectQueryScriptLanguages(q);
+    const supported = BOOKBRIDGE_CONFIG.languages as Record<string, string>;
+    const lang =
+      opts?.lang && opts.lang !== "all" && opts.lang in supported
+        ? opts.lang
+        : detected.find((c) => c in supported) || "en";
+    const srsearch = opts?.searchField === "title" ? `intitle:${q}` : q;
+    const runQuery = async (term: string) => {
+      const apiUrl = `https://${lang}.wikisource.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(term)}&srnamespace=0&srlimit=24&format=json`;
+      const resp = await catalogFetch(apiUrl, { signal: opts?.signal });
+      const data = (await resp.json()) as { query?: { search?: WikisourceSearchHit[] } };
+      return data.query?.search || [];
+    };
+    let hits = await runQuery(srsearch);
+    if (!hits.length && srsearch !== q) hits = await runQuery(q);
 
-    return hits
-      .filter((h) => !h.title.includes("/"))
-      .slice(0, 16)
+    const mapped = hits
+      .filter((h) => !WIKI_SKIP_NS_RE.test(h.title))
       .map((h) => {
         const parsed = splitTitleAndAuthor(h.title);
         return {
@@ -188,6 +202,8 @@ export class WikisourceAdapter implements CatalogAdapter {
           license: "Public Domain (Wikisource)",
         };
       });
+    const fieldFiltered = mapped.filter((entry) => matchesSearchField(entry, q, opts?.searchField));
+    return (fieldFiltered.length ? fieldFiltered : mapped).slice(0, 16);
   }
 
   async resolveBook(entry: CatalogBookEntry): Promise<CatalogResolvedBook> {
@@ -201,7 +217,8 @@ export class WikisourceAdapter implements CatalogAdapter {
   }
 
   async buildFile(entry: CatalogBookEntry, signal?: AbortSignal): Promise<File> {
-    const lang = entry.lang === "en" ? "en" : "ru";
+    const supported = BOOKBRIDGE_CONFIG.languages as Record<string, string>;
+    const lang = entry.lang && entry.lang in supported ? entry.lang : "ru";
     const rootPage = entry.wikiPage || entry.title;
     let parsed = await fetchWikiParse(lang, rootPage, signal);
     let extracted = extractCleanChapterHtml(parsed.html, entry.title);

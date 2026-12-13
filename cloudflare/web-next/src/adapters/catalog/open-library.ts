@@ -1,4 +1,5 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
+import { matchesSearchField, toIso2, toIso3 } from "./languages";
 import { catalogFetch } from "./proxy-fetch";
 import type { CatalogAdapter, CatalogBookEntry, CatalogResolvedBook, CatalogSearchOptions } from "./types";
 
@@ -18,14 +19,6 @@ interface ArchiveFileMeta {
   format?: string;
   size?: string;
 }
-
-const LANG_MAP_ISO3: Record<string, string> = {
-  en: "eng",
-  ru: "rus",
-  de: "ger",
-  fr: "fre",
-  es: "spa",
-};
 
 export class OpenLibraryAdapter implements CatalogAdapter {
   private readonly cfg = BOOKBRIDGE_CONFIG.catalog.adapters.find((a) => a.id === "open_library")!;
@@ -49,7 +42,7 @@ export class OpenLibraryAdapter implements CatalogAdapter {
         adapterId: this.id,
         title: d.title.trim(),
         author: d.author_name?.[0] || "",
-        lang: d.language?.[0]?.slice(0, 2) || "en",
+        lang: toIso2(d.language?.[0]),
         format: "epub",
         summary: d.first_publish_year ? `Первая публикация: ${d.first_publish_year}` : undefined,
         coverUrl,
@@ -68,21 +61,27 @@ export class OpenLibraryAdapter implements CatalogAdapter {
 
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
     const q = query.trim() || "classic";
-    const params = new URLSearchParams({
-      q,
-      ebook_access: "public",
-      has_fulltext: "true",
-      limit: "16",
-      fields: "key,title,author_name,cover_i,ia,language,first_publish_year,ebook_access",
-    });
-    if (opts?.lang && opts.lang !== "all" && LANG_MAP_ISO3[opts.lang]) {
-      params.set("language", LANG_MAP_ISO3[opts.lang]);
-    }
-    const resp = await catalogFetch(`https://openlibrary.org/search.json?${params.toString()}`, {
-      signal: opts?.signal,
-    });
-    const data = (await resp.json()) as { docs?: OpenLibraryDoc[] };
-    return this.mapDocs(data.docs || []);
+    const fieldParam = opts?.searchField === "title" ? "title" : opts?.searchField === "author" ? "author" : "q";
+    const runQuery = async (strictPublic: boolean) => {
+      const params = new URLSearchParams({
+        [fieldParam]: q,
+        has_fulltext: "true",
+        limit: "18",
+        fields: "key,title,author_name,cover_i,ia,language,first_publish_year,ebook_access",
+      });
+      if (strictPublic) params.set("ebook_access", "public");
+      const iso3 = toIso3(opts?.lang);
+      if (iso3) params.set("language", iso3);
+      const resp = await catalogFetch(`https://openlibrary.org/search.json?${params.toString()}`, {
+        signal: opts?.signal,
+      });
+      const data = (await resp.json()) as { docs?: OpenLibraryDoc[] };
+      return this.mapDocs(data.docs || []);
+    };
+    let results = await runQuery(true);
+    if (results.length === 0) results = await runQuery(false);
+    const filtered = results.filter((entry) => matchesSearchField(entry, q, opts?.searchField));
+    return (filtered.length ? filtered : results).slice(0, 16);
   }
 
   async resolveBook(entry: CatalogBookEntry, signal?: AbortSignal): Promise<CatalogResolvedBook> {

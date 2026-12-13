@@ -1,4 +1,5 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
+import { matchesSearchField, toIso2, toIso3 } from "./languages";
 import { catalogFetch } from "./proxy-fetch";
 import type { CatalogAdapter, CatalogBookEntry, CatalogResolvedBook, CatalogSearchOptions } from "./types";
 
@@ -17,14 +18,6 @@ interface ArchiveFileMeta {
   name?: string;
   format?: string;
 }
-
-const LANG_ISO3: Record<string, string> = {
-  en: "eng",
-  ru: "rus",
-  de: "ger",
-  fr: "fre",
-  es: "spa",
-};
 
 function firstStr(v: string | string[] | undefined): string {
   if (!v) return "";
@@ -64,9 +57,7 @@ export class InternetArchiveAdapter implements CatalogAdapter {
       if (!id || !title) continue;
       const author = firstStr(d.creator).trim();
       const rawLang = firstStr(d.language).toLowerCase();
-      const lang =
-        Object.entries(LANG_ISO3).find(([, iso3]) => rawLang.includes(iso3))?.[0] ||
-        (rawLang.length === 2 ? rawLang : "en");
+      const lang = toIso2(rawLang);
       const yearNum = d.year ? Number(String(d.year).slice(0, 4)) : undefined;
       const format = detectFormat(d.format, preferredFormat);
       const rawIsbn = firstStr(d.isbn).replace(/[^0-9Xx]/g, "");
@@ -96,10 +87,17 @@ export class InternetArchiveAdapter implements CatalogAdapter {
   }
 
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
-    const raw = query.trim() || "classic";
-    const terms = [`(${raw})`, "mediatype:texts", "-access-restricted-item:true"];
-    if (opts?.lang && opts.lang !== "all" && LANG_ISO3[opts.lang]) {
-      terms.push(`language:${LANG_ISO3[opts.lang]}`);
+    const raw = (query.trim() || "classic").replace(/["()]/g, " ").replace(/\s+/g, " ").trim();
+    const fieldExpr =
+      opts?.searchField === "title"
+        ? `title:(${raw})`
+        : opts?.searchField === "author"
+          ? `creator:(${raw})`
+          : `(title:(${raw})^3 OR creator:(${raw})^2 OR (${raw}))`;
+    const terms = [fieldExpr, "mediatype:texts", "-access-restricted-item:true"];
+    const iso3 = toIso3(opts?.lang);
+    if (iso3) {
+      terms.push(`language:${iso3}`);
     }
     if (opts?.format && opts.format !== "all") {
       if (opts.format === "djvu") terms.push("format:DjVu");
@@ -109,7 +107,7 @@ export class InternetArchiveAdapter implements CatalogAdapter {
     const params = new URLSearchParams({
       q: terms.join(" AND "),
       "fl[]": "identifier",
-      rows: "14",
+      rows: "18",
       page: "1",
       output: "json",
     });
@@ -120,7 +118,9 @@ export class InternetArchiveAdapter implements CatalogAdapter {
       signal: opts?.signal,
     });
     const data = (await resp.json()) as { response?: { docs?: IaDoc[] } };
-    return this.mapDocs(data.response?.docs || [], opts?.format);
+    const mapped = this.mapDocs(data.response?.docs || [], opts?.format);
+    const filtered = mapped.filter((entry) => matchesSearchField(entry, raw, opts?.searchField));
+    return (filtered.length ? filtered : mapped).slice(0, 14);
   }
 
   async resolveBook(entry: CatalogBookEntry, signal?: AbortSignal): Promise<CatalogResolvedBook> {

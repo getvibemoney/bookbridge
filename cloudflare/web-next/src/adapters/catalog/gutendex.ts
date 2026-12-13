@@ -1,4 +1,5 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
+import { detectQueryScriptLanguages, matchesSearchField } from "./languages";
 import { catalogFetch } from "./proxy-fetch";
 import type { CatalogAdapter, CatalogBookEntry, CatalogResolvedBook, CatalogSearchOptions } from "./types";
 
@@ -73,14 +74,16 @@ export class GutendexAdapter implements CatalogAdapter {
     return out;
   }
 
-  private async searchGutenbergHtml(query: string, signal?: AbortSignal): Promise<CatalogBookEntry[]> {
+  private async searchGutenbergHtml(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
     const resp = await catalogFetch(
       `https://www.gutenberg.org/ebooks/search/?query=${encodeURIComponent(query)}`,
-      { signal },
+      { signal: opts?.signal },
     );
     const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
+    const detected = detectQueryScriptLanguages(query);
+    const inferredLang = opts?.lang && opts.lang !== "all" ? opts.lang : detected[0] || "en";
     const out: CatalogBookEntry[] = [];
-    for (const li of Array.from(doc.querySelectorAll("li.booklink")).slice(0, 20)) {
+    for (const li of Array.from(doc.querySelectorAll("li.booklink")).slice(0, 24)) {
       const href = li.querySelector("a.link")?.getAttribute("href") || "";
       const idMatch = /^\/ebooks\/(\d+)/.exec(href);
       if (!idMatch) continue;
@@ -94,7 +97,7 @@ export class GutendexAdapter implements CatalogAdapter {
         adapterId: this.id,
         title,
         author,
-        lang: "en",
+        lang: inferredLang,
         format: "epub",
         coverUrl: thumb ? `https://www.gutenberg.org/cache/epub/${gid}/pg${gid}.cover.medium.jpg` : undefined,
         downloadUrl: `https://www.gutenberg.org/ebooks/${gid}.epub3.images`,
@@ -103,7 +106,8 @@ export class GutendexAdapter implements CatalogAdapter {
         license: "Public Domain (Gutenberg)",
       });
     }
-    return out;
+    const filtered = out.filter((item) => matchesSearchField(item, query, opts?.searchField));
+    return (filtered.length ? filtered : out).slice(0, 20);
   }
 
   async browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
@@ -111,8 +115,12 @@ export class GutendexAdapter implements CatalogAdapter {
     if (opts?.lang && opts.lang !== "all") params.set("languages", opts.lang);
     const qs = params.toString();
     const url = `https://gutendex.com/books/${qs ? `?${qs}` : ""}`;
+    const fastTimeout =
+      ("gutendex_fallback_timeout_ms" in BOOKBRIDGE_CONFIG.catalog.federated
+        ? Number(BOOKBRIDGE_CONFIG.catalog.federated.gutendex_fallback_timeout_ms)
+        : 4500) || 4500;
     try {
-      const resp = await catalogFetch(url, { signal: combinedSignal(opts?.signal) });
+      const resp = await catalogFetch(url, { signal: combinedSignal(opts?.signal, fastTimeout) });
       const data = (await resp.json()) as GutendexResponse;
       return this.mapBooks((data.results || []).slice(0, 20));
     } catch {
@@ -139,15 +147,21 @@ export class GutendexAdapter implements CatalogAdapter {
     if (!q) return this.browseFeatured(opts);
     const params = new URLSearchParams({ search: q.toLowerCase() });
     if (opts?.lang && opts.lang !== "all") params.set("languages", opts.lang);
+    const fastTimeout =
+      ("gutendex_fallback_timeout_ms" in BOOKBRIDGE_CONFIG.catalog.federated
+        ? Number(BOOKBRIDGE_CONFIG.catalog.federated.gutendex_fallback_timeout_ms)
+        : 4500) || 4500;
     try {
       const resp = await catalogFetch(`https://gutendex.com/books/?${params.toString()}`, {
-        signal: combinedSignal(opts?.signal),
+        signal: combinedSignal(opts?.signal, fastTimeout),
       });
       const data = (await resp.json()) as GutendexResponse;
-      return this.mapBooks((data.results || []).slice(0, 20));
+      const mapped = this.mapBooks((data.results || []).slice(0, 24));
+      const filtered = mapped.filter((item) => matchesSearchField(item, q, opts?.searchField));
+      return (filtered.length ? filtered : mapped).slice(0, 20);
     } catch (err) {
       if (opts?.signal?.aborted) throw err;
-      return this.searchGutenbergHtml(q, opts?.signal);
+      return this.searchGutenbergHtml(q, opts);
     }
   }
 

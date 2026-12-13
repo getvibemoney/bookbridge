@@ -1,4 +1,5 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
+import { isNonLatinScriptQuery, matchesSearchField } from "./languages";
 import { catalogFetch } from "./proxy-fetch";
 import type { CatalogAdapter, CatalogBookEntry, CatalogResolvedBook, CatalogSearchOptions } from "./types";
 
@@ -23,6 +24,7 @@ export class StandardEbooksAdapter implements CatalogAdapter {
   readonly languages = this.cfg.languages;
 
   async browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
+    if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return [];
     const resp = await catalogFetch(`${BASE}/feeds/atom/new-releases`, { signal: opts?.signal });
     const xmlText = await resp.text();
     const doc = new DOMParser().parseFromString(xmlText, "application/xml");
@@ -72,6 +74,8 @@ export class StandardEbooksAdapter implements CatalogAdapter {
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
     const q = query.trim();
     if (!q) return this.browseFeatured(opts);
+    if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return [];
+    if ((!opts?.lang || opts.lang === "all") && isNonLatinScriptQuery(q)) return [];
     const resp = await catalogFetch(`${BASE}/ebooks?query=${encodeURIComponent(q)}`, { signal: opts?.signal });
     const htmlText = await resp.text();
     const doc = new DOMParser().parseFromString(htmlText, "text/html");
@@ -106,7 +110,8 @@ export class StandardEbooksAdapter implements CatalogAdapter {
         license: "CC0 / Public Domain",
       });
     }
-    return results;
+    const filtered = results.filter((entry) => matchesSearchField(entry, q, opts?.searchField));
+    return filtered.length ? filtered : results;
   }
 
   async resolveBook(entry: CatalogBookEntry, signal?: AbortSignal): Promise<CatalogResolvedBook> {

@@ -2,6 +2,7 @@ import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { randomHex32 } from "../../lib/format-converter";
 import { formatFromHrefOrMime, isSupportedBookHrefOrMime } from "../../lib/formats";
 import { STORES, idbGet, idbPut } from "../storage/local-db";
+import { matchesSearchField } from "./languages";
 import { catalogFetch, encodeBasicAuth } from "./proxy-fetch";
 import type {
   CatalogAdapter,
@@ -244,10 +245,15 @@ export class OpdsUniversalAdapter implements CatalogAdapter {
         .replace("{searchTerms}", encodeURIComponent(q))
         .replace("{query}", encodeURIComponent(q));
       const found = await this.loadFeed(feed, url, opts?.signal);
-      return found.entries;
+      const filtered = found.entries.filter((entry) => matchesSearchField(entry, q, opts?.searchField));
+      return filtered.length ? filtered : found.entries;
     }
     const ql = q.toLowerCase();
-    return initial.entries.filter((e) => `${e.title} ${e.author}`.toLowerCase().includes(ql));
+    return initial.entries.filter((e) => {
+      if (opts?.searchField === "author") return e.author.toLowerCase().includes(ql);
+      if (opts?.searchField === "title") return e.title.toLowerCase().includes(ql);
+      return `${e.title} ${e.author}`.toLowerCase().includes(ql);
+    });
   }
 
   async resolveBook(entry: CatalogBookEntry): Promise<CatalogResolvedBook> {

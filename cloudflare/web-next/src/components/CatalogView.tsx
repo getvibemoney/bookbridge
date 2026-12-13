@@ -2,6 +2,7 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { streamFederatedSearch, type ProviderStreamStatus } from "../adapters/catalog/federated-search";
 import { listOpdsFeeds, removeOpdsFeed, saveOpdsFeed } from "../adapters/catalog/opds-universal";
+import { CATALOG_LANGUAGES } from "../adapters/catalog/languages";
 import { loadCatalogBookRamPreview, type RamPreviewResult } from "../adapters/catalog/ram-preview";
 import {
   getAllCatalogAdapters,
@@ -10,7 +11,7 @@ import {
   getStarterCatalogBooks,
   setAdapterEnabled,
 } from "../adapters/catalog/registry";
-import type { CatalogBookEntry, CustomOpdsFeed } from "../adapters/catalog/types";
+import type { CatalogBookEntry, CatalogSearchField, CustomOpdsFeed } from "../adapters/catalog/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { matchesFormatFilter } from "../lib/formats";
 import {
@@ -23,16 +24,18 @@ import {
 } from "../state/store";
 import { BookCover } from "./BookCover";
 import { BottomSheet } from "./BottomSheet";
-import { IconCheck, IconPlus, IconSearch } from "./Icons";
+import { IconCheck, IconChevronLeft, IconChevronRight, IconPlus, IconSearch } from "./Icons";
 
 const LANG_FILTERS = [
   { id: "all", label: "Все языки" },
-  { id: "ru", label: "Русский" },
-  { id: "en", label: "English" },
-  { id: "de", label: "Deutsch" },
-  { id: "fr", label: "Français" },
-  { id: "es", label: "Español" },
+  ...CATALOG_LANGUAGES.slice(0, 8).map((l) => ({ id: l.code, label: l.name })),
 ] as const;
+
+const SEARCH_FIELDS: ReadonlyArray<{ id: CatalogSearchField; label: string }> = [
+  { id: "all", label: "Везде" },
+  { id: "title", label: "Название" },
+  { id: "author", label: "Автор" },
+];
 
 export function CatalogBookSheet({
   entry,
@@ -252,10 +255,10 @@ export function CatalogBookSheet({
                   <button
                     type="button"
                     disabled={previewState.pageIdx <= 0}
-                    class="bb-link-btn !min-h-[28px]"
+                    class="bb-link-btn !min-h-[28px] inline-flex items-center gap-1"
                     onClick={() => setPreviewState((s) => ({ ...s, pageIdx: Math.max(0, s.pageIdx - 1) }))}
                   >
-                    ‹ Назад
+                    <IconChevronLeft class="w-3.5 h-3.5" /> Назад
                   </button>
                   <span>
                     {previewState.pageIdx + 1} / {previewPages.length}
@@ -263,12 +266,12 @@ export function CatalogBookSheet({
                   <button
                     type="button"
                     disabled={previewState.pageIdx >= previewPages.length - 1}
-                    class="bb-link-btn !min-h-[28px]"
+                    class="bb-link-btn !min-h-[28px] inline-flex items-center gap-1"
                     onClick={() =>
                       setPreviewState((s) => ({ ...s, pageIdx: Math.min(previewPages.length - 1, s.pageIdx + 1) }))
                     }
                   >
-                    Вперёд ›
+                    Вперёд <IconChevronRight class="w-3.5 h-3.5" />
                   </button>
                 </div>
               )}
@@ -309,6 +312,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
   const [sourceId, setSourceId] = useState<string>("all");
   const [langFilter, setLangFilter] = useState<string>("all");
   const [formatFilter, setFormatFilter] = useState<string>("all");
+  const [searchField, setSearchField] = useState<CatalogSearchField>("all");
   const [queryInput, setQueryInput] = useState<string>("");
   const [activeQuery, setActiveQuery] = useState<string>("");
   const [entries, setEntries] = useState<CatalogBookEntry[]>(() => getStarterCatalogBooks());
@@ -351,7 +355,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
           (b) =>
             enabledIds.has(b.adapterId) &&
             (langFilter === "all" || b.lang === langFilter) &&
-            (formatFilter === "all" || b.format.toLowerCase() === formatFilter),
+            (formatFilter === "all" || matchesFormatFilter(b.format, formatFilter)),
         );
         if (!activeQuery.trim()) {
           setStreamStatuses([]);
@@ -369,6 +373,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
           {
             lang: langFilter,
             format: formatFilter,
+            searchField,
             feedId: selectedFeedId || undefined,
             signal: controller.signal,
             timeoutMs: BOOKBRIDGE_CONFIG.catalog.federated.adapter_timeout_ms,
@@ -405,6 +410,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
         const opts = {
           lang: langFilter,
           format: formatFilter,
+          searchField,
           feedId: selectedFeedId || undefined,
           signal: controller.signal,
         };
@@ -427,7 +433,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
 
     void load();
     return () => controller.abort();
-  }, [sourceId, langFilter, formatFilter, activeQuery, enabledIds, selectedFeedId, opdsFeeds.length]);
+  }, [sourceId, langFilter, formatFilter, searchField, activeQuery, enabledIds, selectedFeedId, opdsFeeds.length]);
 
   const onSubmitSearch = (e: Event) => {
     e.preventDefault();
@@ -570,6 +576,22 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
           )}
         </form>
 
+        {/* Search Field Scope (All / Title / Author) & Source Chips */}
+        <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Поле поиска">
+          {SEARCH_FIELDS.map((sf) => (
+            <button
+              key={sf.id}
+              type="button"
+              class="bb-chip"
+              data-search-field={sf.id}
+              aria-pressed={searchField === sf.id}
+              onClick={() => setSearchField(sf.id)}
+            >
+              {sf.label}
+            </button>
+          ))}
+        </div>
+
         {/* Source Chips */}
         <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="tablist" aria-label="Библиотеки">
           <button
@@ -636,6 +658,19 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
                   {l.label}
                 </button>
               ))}
+              <select
+                aria-label="Все 32 языка каталога"
+                class="bb-chip shrink-0"
+                value={langFilter}
+                onChange={(e) => setLangFilter((e.target as HTMLSelectElement).value)}
+              >
+                <option value="all">Все ({CATALOG_LANGUAGES.length})</option>
+                {CATALOG_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         )}

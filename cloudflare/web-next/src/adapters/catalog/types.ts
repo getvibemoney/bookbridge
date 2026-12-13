@@ -1,4 +1,5 @@
 export type CatalogProtocol = "atom" | "gutendex" | "wikisource" | "openlibrary" | "archive" | "arxiv" | "opds";
+export type CatalogSearchField = "all" | "title" | "author";
 
 export interface CatalogFormatVariant {
   format: string;
@@ -33,6 +34,7 @@ export interface CatalogBookEntry {
 export interface CatalogSearchOptions {
   lang?: string;
   format?: string;
+  searchField?: CatalogSearchField;
   feedId?: string;
   signal?: AbortSignal;
 }

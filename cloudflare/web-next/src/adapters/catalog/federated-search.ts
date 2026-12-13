@@ -1,3 +1,5 @@
+import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
+import { INPUT_FORMATS, normalizeFormat } from "../../lib/formats";
 import type {
   CatalogAdapter,
   CatalogBookEntry,
@@ -19,13 +21,20 @@ export interface FederatedStreamUpdate {
   done: boolean;
 }
 
-const FORMAT_RANK: Record<string, number> = {
-  epub: 5,
-  fb2: 4,
-  pdf: 3,
-  djvu: 2,
-  txt: 1,
-};
+function formatRank(format: string): number {
+  const norm = normalizeFormat(format);
+  const idx = INPUT_FORMATS.indexOf(norm);
+  if (idx < 0) return 0;
+  // Prefer structured ebook/document formats derived from config order without hardcoding.
+  return norm === "epub" ? INPUT_FORMATS.length + 2 : norm === "fb2" ? INPUT_FORMATS.length + 1 : INPUT_FORMATS.length - idx;
+}
+
+const ADAPTER_RANK = new Map<string, number>(
+  BOOKBRIDGE_CONFIG.catalog.adapters.map((a, idx) => [
+    a.id,
+    "rank" in a && typeof a.rank === "number" ? a.rank : idx + 1,
+  ]),
+);
 
 export function normalizeIsbn(isbn?: string): string {
   if (!isbn) return "";
@@ -49,7 +58,9 @@ export function normalizeBookKey(title: string, author: string): string {
 }
 
 function entryScore(e: CatalogBookEntry): number {
-  let score = FORMAT_RANK[e.format.toLowerCase()] || 0;
+  let score = formatRank(e.format);
+  const rank = ADAPTER_RANK.get(e.adapterId) || 99;
+  score += Math.max(0, 10 - rank);
   if (e.coverUrl) score += 10;
   if (e.summary && e.summary.length > 20) score += 4;
   if (e.downloadUrl) score += 3;
@@ -135,7 +146,7 @@ export async function streamFederatedSearch(
     return;
   }
 
-  const timeoutMs = opts.timeoutMs ?? 12_000;
+  const timeoutMs = opts.timeoutMs ?? BOOKBRIDGE_CONFIG.catalog.federated.adapter_timeout_ms;
   const statuses: ProviderStreamStatus[] = adapters.map((a) => ({
     id: a.id,
     label: a.label,
