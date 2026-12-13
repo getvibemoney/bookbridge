@@ -63,6 +63,7 @@ def validate_reader(r,input_formats=None):
     if any(not isinstance(s.get('label'),str) or not s['label'].strip() for s in spreads):raise ValueError('Проверьте названия разворотов.')
     if not isinstance(r.get('default_mode'),str) or r['default_mode'] not in set(ids):raise ValueError('Проверьте режим чтения по умолчанию.')
     if not isinstance(r.get('default_spread'),str) or r['default_spread'] not in SPREAD_IDS:raise ValueError('Проверьте разворот по умолчанию.')
+    if 'default_reflow_engine' in r and (not isinstance(r['default_reflow_engine'],str) or r['default_reflow_engine'] not in {e['id'] for e in r.get('engines',[]) if e.get('enabled')}):raise ValueError('Проверьте движок чтения текста по умолчанию.')
     for key,(low,high) in LIMITS.items():
         value=r.get(key)
         if type(value) is not int or not low<=value<=high:raise ValueError(f'Проверьте значение «{key}» в настройках чтения: от {low} до {high}.')
@@ -158,13 +159,14 @@ def validate_reader(r,input_formats=None):
                 if any(type(a.get(key)) is not bool for key in ('auto_hide_reading','keep_progress_visible')):raise ValueError('Проверьте настройки скрытия панелей чтения.')
                 for key,low,high in [('hide_delay_ms',500,30000),('leave_delay_ms',0,5000),('reveal_delay_ms',0,1000),('reveal_zone_px',8,160),('hold_margin_px',0,160),('transition_ms',0,1000)]:
                     if type(a.get(key)) is not int or not low<=a[key]<=high:raise ValueError('Проверьте параметры панелей чтения.')
+            if aid=='footnotes' and 'drawer_default' in a and type(a.get('drawer_default')) is not bool:raise ValueError('Проверьте параметр открытия сносок в панели.')
             if aid=='appearance':validate_appearance(a)
             if aid=='overview':
                 for key,low,high in [('preview_size',64,384),('cache_size',2,128),('concurrency',1,4),('overscan',0,4),('scroll_span_px',65536,4000000)]:
                     if type(a.get(key)) is not int or not low<=a[key]<=high:raise ValueError('Проверьте параметры обзора книги.')
                 views=a.get('views')
                 if not isinstance(views,list) or len(views)!=2 or any(not isinstance(v,dict) or set(v)!={'id','label','icon'} or v['id'] not in ('grid','strip') or not isinstance(v['label'],str) or not v['label'].strip() or v['icon'] not in ('grid','toc') for v in views) or {v['id'] for v in views}!={'grid','strip'} or a.get('default_view') not in ('grid','strip'):raise ValueError('Проверьте виды обзора книги.')
-            required={'bookmarks':{'open','add','title','empty','remove','error'},'selection':{'action','error','too_long','copy','note','notes','color','undo','export','export_help'},'chrome':{'reveal'},'overview':{'open','pages','sections','view','jump','error','retry'},'positions':{'error','upgrade'},'appearance':{'open','theme','font','size','sheet','spacing','margin','align','hyphens','reset','error','fixed_hint'},'bilingual':{'toggle','title','original','bilingual','translation'}}.get(aid,set())
+            required={'bookmarks':{'open','add','title','empty','remove','error'},'selection':{'action','error','too_long','copy','note','notes','color','undo','export','export_help'},'chrome':{'reveal'},'overview':{'open','pages','sections','view','jump','error','retry'},'positions':{'error','upgrade'},'footnotes':{'title','toggle','error','return_to_reading','open_in_book'},'appearance':{'open','theme','font','size','sheet','spacing','margin','align','hyphens','reset','error','fixed_hint'},'bilingual':{'toggle','title','original','bilingual','translation'}}.get(aid,set())
             if not isinstance(addon_labels,dict) or not required<=set(addon_labels):raise ValueError('Проверьте обязательные подписи дополнения.')
             if not isinstance(addon_labels,dict) or not addon_labels or any(not isinstance(k,str) or not k.strip() or not isinstance(v,str) or not v.strip() for k,v in addon_labels.items()):raise ValueError('Проверьте подписи дополнений.')
         if addons and (not isinstance(labels.get('addon_error'),str) or not labels['addon_error'].strip()):raise ValueError('Проверьте подписи в настройках чтения.')

@@ -5,6 +5,14 @@ import { APPEARANCE_TOKENS, BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { extractCoverBlob } from "../../lib/cover-extractor";
 import { exportAnnotationsMarkdown, exportAnnotationsW3C } from "../../lib/export-protocols";
 import { convertToPreparedEpub, extractMetadata, randomHex32, sha256Hex } from "../../lib/format-converter";
+import {
+  FORMAT_MIME as MIME_BY_FORMAT,
+  PREPARED_EPUB_FORMATS as PREPARED_FORMATS,
+  VALID_BOOK_FORMATS as LOCAL_FORMATS,
+  formatMime,
+  isNativeFoliateFormat,
+  isNativeReadableFormat,
+} from "../../lib/formats";
 import { STORES, idbDelete, idbGet, idbGetAll, idbPut } from "./local-db";
 import { handleLocalTrainerRequest } from "./local-trainer";
 import { opfsFiles } from "./opfs-files";
@@ -16,24 +24,6 @@ import type {
   StorageAdapter,
   StorageUsage,
 } from "./types";
-
-const LOCAL_FORMATS = new Set<string>(BOOKBRIDGE_CONFIG.formats.input);
-const PREPARED_FORMATS = new Set(["txt", "docx", "html", "htm", "md"]);
-const MIME_BY_FORMAT: Record<string, string> = {
-  epub: "application/epub+zip",
-  pdf: "application/pdf",
-  fb2: "application/xml",
-  txt: "text/plain; charset=utf-8",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  html: "text/html; charset=utf-8",
-  htm: "text/html; charset=utf-8",
-  md: "text/markdown; charset=utf-8",
-  mobi: "application/x-mobipocket-ebook",
-  azw3: "application/vnd.amazon.ebook",
-  cbz: "application/vnd.comicbook+zip",
-  djvu: "image/vnd.djvu",
-  djv: "image/vnd.djvu",
-};
 
 interface StoredAnnotation {
   id: string;
@@ -313,7 +303,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
   }
 
   async ensureReadable(book: BookRecord): Promise<boolean> {
-    if (["epub", "pdf", "djvu", "djv", "fb2", "mobi", "azw3", "cbz"].includes(book.format)) {
+    if (isNativeReadableFormat(book.format)) {
       return Boolean(await this.getOriginalBlob(book.id));
     }
     if (PREPARED_FORMATS.has(book.format)) {
@@ -522,17 +512,10 @@ export class LocalOpfsAdapter implements StorageAdapter {
         const book = await this.getBook(id);
         if (!book) return jsonResp({ error: "Книга не найдена." }, 404);
         const prepared = book.format === "epub" ? null : await this.getPreparedEpubBlob(id);
-        const isNativeFoliate = ["epub", "fb2", "mobi", "azw3", "cbz"].includes(book.format);
+        const isNativeFoliate = isNativeFoliateFormat(book.format);
         const blob = prepared || (isNativeFoliate ? await this.getOriginalBlob(id) : null);
         if (!blob) return jsonResp({ error: "Подготовленный EPUB недоступен." }, 404);
-        const mimeMap: Record<string, string> = {
-          epub: "application/epub+zip",
-          fb2: "application/x-fictionbook+xml",
-          mobi: "application/x-mobipocket-ebook",
-          azw3: "application/vnd.amazon.ebook",
-          cbz: "application/vnd.comicbook+zip",
-        };
-        const contentType = prepared ? "application/epub+zip" : (mimeMap[book.format] || "application/epub+zip");
+        const contentType = prepared ? MIME_BY_FORMAT.epub : formatMime(book.format, MIME_BY_FORMAT.epub);
         return new Response(method === "HEAD" ? null : blob, {
           status: 200,
           headers: {

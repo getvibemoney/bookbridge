@@ -146,7 +146,19 @@ def chapter_rules(c=None):
     if any(rx.groups!=1 for rx in styles) or any(rx.fullmatch(s) for s in PROBES for rx,_ in txt):raise ValueError(error)
     return {**r,'docx_styles':styles,'txt':txt}
 
-def validate(c):chapter_rules(c)
+def format_registry(c=None):
+    cfg=c or config();fmts=cfg.get('formats',{});reg=fmts.get('registry');inputs=fmts.get('input',[])
+    if not isinstance(reg,dict) or set(reg)!=set(inputs):raise ValueError('Проверьте реестр форматов formats.registry в config.json.')
+    for ext,entry in reg.items():
+        if not isinstance(entry,dict) or not isinstance(entry.get('mime'),str) or not entry['mime'].strip():raise ValueError(f'Проверьте MIME формата .{ext}.')
+        if not isinstance(entry.get('group'),str) or not entry['group'].strip() or not isinstance(entry.get('label'),str) or not entry['label'].strip():raise ValueError(f'Проверьте группу или подпись формата .{ext}.')
+        if type(entry.get('native_foliate')) is not bool or type(entry.get('prepared_epub')) is not bool or type(entry.get('starter_supported')) is not bool:raise ValueError(f'Проверьте флаги формата .{ext}.')
+        if entry.get('engine') not in ('pdf','djvu','foliate','epub'):raise ValueError(f'Проверьте движок формата .{ext}.')
+    return reg
+
+def validate(c):
+    chapter_rules(c)
+    format_registry(c)
 
 def trail(stem,rules):
     """Имя файла без расширения, затем по шагу снимаем хвосты языка и converted."""

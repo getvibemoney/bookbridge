@@ -334,6 +334,7 @@ function main() {
     app: CONFIG.app,
     formats: CONFIG.formats,
     languages: CONFIG.languages,
+    language_iso3: CONFIG.language_iso3 || {},
     catalog: CONFIG.catalog,
     translation: {
       source: CONFIG.translation.source,
@@ -398,6 +399,17 @@ function main() {
   }
   const swSrc = path.join(WEB_DIR, "cloud-sw.js");
   if (fs.existsSync(swSrc)) {
+    const readerEngineUrls = (CONFIG.ui.reader.engines || []).flatMap((e) => [
+      e.module ? `/reader/${e.module}` : "",
+      ...((e.scripts || []).map((s) => `/reader/${s}`)),
+    ]);
+    const readerAddonUrls = (CONFIG.ui.reader.addons || []).map((a) => (a.module ? `/reader/${a.module}` : ""));
+    const readerRootFiles = fs.existsSync(path.join(ASSETS_DIR, "reader"))
+      ? fs
+          .readdirSync(path.join(ASSETS_DIR, "reader"))
+          .filter((name) => /\.(?:html|css|mjs|js)$/i.test(name))
+          .map((name) => `/reader/${name}`)
+      : [];
     const precacheSet = new Set([
       "/",
       "/theme.css",
@@ -411,37 +423,9 @@ function main() {
       "/manifest.webmanifest",
       "/plugins/trainer.mjs",
       "/plugins/trainer.css",
-      "/reader/index.html",
-      "/reader/loader.mjs",
-      "/reader/reader.css",
-      "/reader/reader.mjs",
-      "/reader/djvu-reader.mjs",
-      "/reader/djvujs/djvu.js",
-      "/reader/epub-reader.mjs",
-      "/reader/foliate-reader.mjs",
-      "/reader/bilingual.mjs",
-      "/reader/ui.mjs",
-      "/reader/session.mjs",
-      "/reader/appearance.mjs",
-      "/reader/anchors.mjs",
-      "/reader/annotations.mjs",
-      "/reader/annotation-manager.mjs",
-      "/reader/backdrops.mjs",
-      "/reader/book-export.mjs",
-      "/reader/bookmarks.mjs",
-      "/reader/chrome.mjs",
-      "/reader/footnotes.mjs",
-      "/reader/navigation.mjs",
-      "/reader/overview.mjs",
-      "/reader/page-preview.mjs",
-      "/reader/paper.mjs",
-      "/reader/positions.mjs",
-      "/reader/reader-fonts.mjs",
-      "/reader/selection.mjs",
-      "/reader/selection-panel.mjs",
-      "/reader/trainer-capture.mjs",
-      "/reader/zoom.mjs",
-      "/reader/anchor-letters.mjs",
+      ...readerRootFiles,
+      ...readerEngineUrls.filter(Boolean),
+      ...readerAddonUrls.filter(Boolean),
       "/reader/jszip/dist/jszip.min.js",
       "/reader/epubjs/dist/epub.min.js",
       "/reader/pdfjs/legacy/build/pdf.mjs",

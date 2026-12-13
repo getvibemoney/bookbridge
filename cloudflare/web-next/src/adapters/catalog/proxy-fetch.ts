@@ -1,8 +1,7 @@
-import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
+import { formatMime, inferFormatFromResponse } from "../../lib/formats";
 import type { CatalogResolvedBook } from "./types";
 
 const LOCAL_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|::1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)$/i;
-const VALID_BOOK_FORMATS = new Set<string>(BOOKBRIDGE_CONFIG.formats.input);
 
 export function encodeBasicAuth(username?: string, password?: string): string | undefined {
   if (!username && !password) return undefined;
@@ -66,31 +65,6 @@ export async function catalogFetch(
   return resp;
 }
 
-function inferFormatFromHeadersAndUrl(resp: Response, resolved: CatalogResolvedBook): string {
-  const ct = (resp.headers.get("content-type") || "").toLowerCase();
-  if (ct.includes("epub")) return "epub";
-  if (ct.includes("pdf")) return "pdf";
-  if (ct.includes("fictionbook") || ct.includes("fb2")) return "fb2";
-  if (ct.includes("wordprocessingml")) return "docx";
-  if (ct.includes("mobipocket")) return "mobi";
-  if (ct.includes("amazon.ebook")) return "azw3";
-  if (ct.includes("djvu")) return "djvu";
-  if (ct.includes("comicbook+zip")) return "cbz";
-  if (ct.includes("text/markdown")) return "md";
-  if (ct.includes("text/html")) return "html";
-  if (ct.includes("text/plain")) return "txt";
-
-  const disp = resp.headers.get("content-disposition") || "";
-  const dispExt = /\.([a-z0-9]{2,5})["';\s]*$/i.exec(disp)?.[1]?.toLowerCase();
-  if (dispExt && VALID_BOOK_FORMATS.has(dispExt)) return dispExt;
-
-  const urlExt = /\.([a-z0-9]{2,5})(?:$|\?)/i.exec(resolved.downloadUrl)?.[1]?.toLowerCase();
-  if (urlExt && VALID_BOOK_FORMATS.has(urlExt)) return urlExt;
-
-  const fallback = (resolved.format || "epub").toLowerCase();
-  return VALID_BOOK_FORMATS.has(fallback) ? fallback : "epub";
-}
-
 function safeFilename(title: string, ext: string): string {
   const base = (title || "book")
     .replace(/[\\/:*?"<>|\r\n]+/g, " ")
@@ -113,22 +87,12 @@ export async function downloadCatalogBook(
   if (!blob.size) {
     throw new Error("Источник вернул пустой файл книги.");
   }
-  const fmt = inferFormatFromHeadersAndUrl(resp, resolved);
+  const fmt = inferFormatFromResponse(
+    resp.headers.get("content-type") || "",
+    resp.headers.get("content-disposition") || "",
+    resolved.downloadUrl,
+    resolved.format,
+  );
   const filename = resolved.filename || safeFilename(resolved.title, fmt);
-  const mimeMap: Record<string, string> = {
-    epub: "application/epub+zip",
-    pdf: "application/pdf",
-    fb2: "application/xml",
-    txt: "text/plain; charset=utf-8",
-    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    mobi: "application/x-mobipocket-ebook",
-    azw3: "application/vnd.amazon.ebook",
-    djvu: "image/vnd.djvu",
-    djv: "image/vnd.djvu",
-    html: "text/html; charset=utf-8",
-    htm: "text/html; charset=utf-8",
-    md: "text/markdown; charset=utf-8",
-    cbz: "application/vnd.comicbook+zip",
-  };
-  return new File([blob], filename, { type: mimeMap[fmt] || blob.type || "application/octet-stream" });
+  return new File([blob], filename, { type: formatMime(fmt, blob.type || "application/octet-stream") });
 }

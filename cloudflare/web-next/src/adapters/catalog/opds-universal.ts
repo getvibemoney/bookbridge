@@ -1,5 +1,6 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { randomHex32 } from "../../lib/format-converter";
+import { formatFromHrefOrMime, isSupportedBookHrefOrMime } from "../../lib/formats";
 import { STORES, idbGet, idbPut } from "../storage/local-db";
 import { catalogFetch, encodeBasicAuth } from "./proxy-fetch";
 import type {
@@ -11,34 +12,6 @@ import type {
 } from "./types";
 
 const OPDS_FEEDS_KEY = "opds_feeds";
-
-const ACQ_FORMAT_BY_MIME: Record<string, string> = {
-  "application/epub+zip": "epub",
-  "application/pdf": "pdf",
-  "application/fb2+xml": "fb2",
-  "application/x-fictionbook+xml": "fb2",
-  "application/fb2": "fb2",
-  "text/plain": "txt",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
-  "application/x-mobipocket-ebook": "mobi",
-  "application/vnd.amazon.ebook": "azw3",
-  "application/vnd.comicbook+zip": "cbz",
-  "image/vnd.djvu": "djvu",
-  "image/x-djvu": "djvu",
-  "text/html": "html",
-  "text/markdown": "md",
-};
-
-function formatFromHref(href: string, mime?: string): string {
-  if (mime) {
-    const clean = mime.split(";")[0].trim().toLowerCase();
-    if (ACQ_FORMAT_BY_MIME[clean]) return ACQ_FORMAT_BY_MIME[clean];
-  }
-  const m = /\.([a-z0-9]{2,5})(?:$|\?)/i.exec(href);
-  const ext = m?.[1]?.toLowerCase() || "";
-  if (["epub", "pdf", "fb2", "txt", "docx", "mobi", "azw3", "cbz", "djvu", "djv", "html", "htm", "md"].includes(ext)) return ext;
-  return "epub";
-}
 
 function resolveRelUrl(href: string, baseUrl: string): string {
   try {
@@ -102,8 +75,10 @@ export function parseOpds12Atom(
     const links = Array.from(entry.getElementsByTagNameNS("*", "link"));
     const acqLink = links.find((l) => {
       const rel = (l.getAttribute("rel") || "").toLowerCase();
-      const mime = (l.getAttribute("type") || "").split(";")[0].trim().toLowerCase();
-      return (rel.includes("acquisition") || rel === "enclosure") && Boolean(ACQ_FORMAT_BY_MIME[mime] || /\.(epub|pdf|fb2|txt|docx|mobi|azw3|cbz|djvu|djv|html?|md)(\?|$)/i.test(l.getAttribute("href") || ""));
+      return (
+        (rel.includes("acquisition") || rel === "enclosure") &&
+        isSupportedBookHrefOrMime(l.getAttribute("href") || "", l.getAttribute("type") || undefined)
+      );
     });
     const href = acqLink?.getAttribute("href");
     if (!title || !href) continue;
@@ -122,7 +97,7 @@ export function parseOpds12Atom(
       adapterId: feedMeta.adapterId,
       title,
       author,
-      format: formatFromHref(downloadUrl, mime),
+      format: formatFromHrefOrMime(downloadUrl, mime),
       summary: summary || undefined,
       coverUrl: coverHref ? resolveRelUrl(coverHref, baseUrl) : undefined,
       downloadUrl,
@@ -185,8 +160,7 @@ export function parseOpds20Json(
     const acq = (pub.links || []).find((l) => {
       const rels = Array.isArray(l.rel) ? l.rel : l.rel ? [l.rel] : [];
       const isAcq = rels.some((r) => r.includes("acquisition") || r === "enclosure");
-      const mime = (l.type || "").split(";")[0].trim().toLowerCase();
-      return isAcq && Boolean(ACQ_FORMAT_BY_MIME[mime] || /\.(epub|pdf|fb2|txt|docx|mobi|azw3|cbz|djvu|djv|html?|md)(\?|$)/i.test(l.href || ""));
+      return isAcq && isSupportedBookHrefOrMime(l.href || "", l.type);
     });
     if (!title || !acq?.href) continue;
     const downloadUrl = resolveRelUrl(acq.href, baseUrl);
@@ -199,7 +173,7 @@ export function parseOpds20Json(
       title,
       author: readOpds2Author(pub.metadata?.author),
       lang: lang?.slice(0, 2),
-      format: formatFromHref(downloadUrl, acq.type),
+      format: formatFromHrefOrMime(downloadUrl, acq.type),
       summary: pub.metadata?.description,
       coverUrl: coverHref ? resolveRelUrl(coverHref, baseUrl) : undefined,
       downloadUrl,

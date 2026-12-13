@@ -23,22 +23,9 @@ import {
   getEffectiveQuotaBytes,
   streamR2Object,
 } from "../adapters/storage-r2";
+import { FORMAT_MIME, getFormatMime, isNativeFoliate } from "../core/formats";
 
-export const FORMAT_MIME: Record<string, string> = {
-  epub: "application/epub+zip",
-  pdf: "application/pdf",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  fb2: "application/xml",
-  txt: "text/plain; charset=utf-8",
-  html: "text/html; charset=utf-8",
-  htm: "text/html; charset=utf-8",
-  md: "text/markdown; charset=utf-8",
-  mobi: "application/x-mobipocket-ebook",
-  azw3: "application/vnd.amazon.ebook",
-  cbz: "application/vnd.comicbook+zip",
-  djvu: "image/vnd.djvu",
-  djv: "image/vnd.djvu",
-};
+export { FORMAT_MIME };
 
 interface BookRow {
   id: string;
@@ -596,14 +583,14 @@ export async function handleBooksRoutes(
         inline: true,
       });
       if (prepResp) return prepResp;
-      if (!["fb2", "mobi", "azw3", "cbz"].includes(book.format)) {
+      if (!isNativeFoliate(book.format)) {
         return fail("Prepared EPUB is not available for this format yet.", 404);
       }
     }
 
     const key = book.r2_key ?? `${userId}/${book.sha256}`;
     const resp = await streamR2Object(env, key, request, {
-      contentType: FORMAT_MIME[book.format] ?? (path === "/api/reader/book" ? FORMAT_MIME.epub : "application/octet-stream"),
+      contentType: getFormatMime(book.format, path === "/api/reader/book" ? FORMAT_MIME.epub : "application/octet-stream"),
       filename: book.name,
       inline: path === "/api/reader/book" || url.searchParams.get("inline") === "1",
     });

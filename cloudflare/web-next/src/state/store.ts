@@ -7,6 +7,13 @@ import { LocalOpfsAdapter } from "../adapters/storage/local-opfs-adapter";
 import type { AiConfigState, AppearanceState, BookRecord, StorageAdapter, StorageUsage } from "../adapters/storage/types";
 import { APPEARANCE_TOKENS, BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { createCloudSync, type CloudSyncHandle } from "../lib/cloud-sync";
+import {
+  FORMAT_FILTERS,
+  INPUT_FORMATS,
+  isNativeReadableFormat,
+  matchesFormatFilter,
+  selectEngineId,
+} from "../lib/formats";
 
 export type AppTab = "library" | "trainer" | "settings";
 export type LibrarySubTab = "books" | "catalog";
@@ -19,26 +26,9 @@ export interface ToastAction {
   run: () => void | Promise<void>;
 }
 
-export const FORMAT_FILTERS: ReadonlyArray<{ id: string; label: string }> = [
-  { id: "epub", label: "EPUB" },
-  { id: "pdf", label: "PDF" },
-  { id: "fb2", label: "FB2" },
-  { id: "txt", label: "TXT" },
-  { id: "docx", label: "DOCX" },
-  { id: "cbz", label: "CBZ" },
-  { id: "mobi", label: "MOBI/AZW3" },
-  { id: "html", label: "HTML" },
-  { id: "md", label: "Markdown" },
-  { id: "djvu", label: "DjVu" },
-].filter((item) => {
-  const input = new Set<string>(BOOKBRIDGE_CONFIG.formats.input);
-  if (item.id === "mobi") return input.has("mobi") || input.has("azw3");
-  if (item.id === "html") return input.has("html") || input.has("htm");
-  if (item.id === "djvu") return input.has("djvu") || input.has("djv");
-  return input.has(item.id);
-});
+export { FORMAT_FILTERS };
 
-export const ACCEPTED_FILE_EXTENSIONS = BOOKBRIDGE_CONFIG.formats.input.map((f) => `.${f}`).join(",");
+export const ACCEPTED_FILE_EXTENSIONS = INPUT_FORMATS.map((f) => `.${f}`).join(",");
 
 export interface UserInfo {
   id: string;
@@ -117,13 +107,7 @@ export const filteredBooksSignal = computed(() => {
   }
 
   if (fmtFilter !== "all") {
-    list = list.filter((b) => {
-      const f = (b.format || "").toLowerCase();
-      if (fmtFilter === "djvu") return f === "djvu" || f === "djv";
-      if (fmtFilter === "mobi") return f === "mobi" || f === "azw3";
-      if (fmtFilter === "html") return f === "html" || f === "htm";
-      return f === fmtFilter;
-    });
+    list = list.filter((b) => matchesFormatFilter(b.format, fmtFilter));
   }
 
   return [...list].sort((a, b) => {
@@ -336,9 +320,8 @@ export async function importCatalogBook(
 
 export async function openBookInReader(book: BookRecord) {
   try {
-    const nativeFormats = new Set(["epub", "pdf", "djvu", "djv", "fb2", "mobi", "azw3", "cbz"]);
     let targetBook = book;
-    if (adapterSignal.value.mode === "local" || !nativeFormats.has(book.format)) {
+    if (adapterSignal.value.mode === "local" || !isNativeReadableFormat(book.format)) {
       targetBook = (await adapterSignal.value.getBook(book.id)) || book;
       const readable = await adapterSignal.value.ensureReadable(targetBook);
       if (!readable) {
@@ -346,12 +329,8 @@ export async function openBookInReader(book: BookRecord) {
         return;
       }
     }
-    const rawFmt = targetBook.format.toLowerCase();
-    const targetFmt = rawFmt === "djv" ? "djvu" : rawFmt === "pdf" ? "pdf" : "epub";
-    const engine = BOOKBRIDGE_CONFIG.ui.reader.engines.find(
-      (e) => e.enabled && (e.formats as readonly string[]).includes(targetFmt),
-    );
-    if (!engine) {
+    const engineId = selectEngineId(targetBook.format);
+    if (!engineId) {
       showToast("Движок чтения для этого формата недоступен.");
       return;
     }

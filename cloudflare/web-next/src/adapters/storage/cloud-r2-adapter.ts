@@ -3,6 +3,7 @@
 import { enqueueOfflineOp } from "../../lib/cloud-sync";
 import { extractCoverBlob } from "../../lib/cover-extractor";
 import { CLOUD_FORMATS, convertToPreparedEpub, extractMetadata, sha256Hex } from "../../lib/format-converter";
+import { isNativeReadableFormat, isPreparedEpubFormat } from "../../lib/formats";
 import type { LocalOpfsAdapter } from "./local-opfs-adapter";
 import type {
   AiConfigState,
@@ -129,7 +130,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
       contentType: file.type || "application/octet-stream",
     });
 
-    if (["txt", "docx", "html", "htm", "md"].includes(ext)) {
+    if (isPreparedEpubFormat(ext)) {
       const epubBlob = await convertToPreparedEpub(file, ext, {
         title: resolvedTitle,
         author: resolvedAuthor,
@@ -174,8 +175,8 @@ export class CloudR2SyncAdapter implements StorageAdapter {
   }
 
   async ensureReadable(book: BookRecord): Promise<boolean> {
-    if (["epub", "pdf", "djvu", "djv", "fb2", "mobi", "azw3", "cbz"].includes(book.format)) return true;
-    if (!["txt", "docx", "html", "htm", "md"].includes(book.format)) return false;
+    if (isNativeReadableFormat(book.format)) return true;
+    if (!isPreparedEpubFormat(book.format)) return false;
     const head = await fetch(`/api/reader/book?id=${encodeURIComponent(book.id)}`, {
       method: "HEAD",
       credentials: "same-origin",

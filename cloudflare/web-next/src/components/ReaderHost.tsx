@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { BookRecord } from "../adapters/storage/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { openAllAnnotationsModal } from "../lib/annotations-bridge";
+import { selectEngineId } from "../lib/formats";
 import { SelectionPopover, type SelectionPayload } from "./SelectionPopover";
 import {
   activeTabSignal,
@@ -27,17 +28,6 @@ declare global {
   interface Window {
     __BOOKBRIDGE_LOCAL_FETCH__?: ((url: string, init?: RequestInit) => Promise<Response>) | null;
   }
-}
-
-function selectEngineId(format: string): string | null {
-  const fmt = format.toLowerCase();
-  const normFmt = fmt === "djv" ? "djvu" : fmt === "htm" ? "html" : fmt;
-  const engines = BOOKBRIDGE_CONFIG.ui.reader.engines;
-  const direct = engines.find((e) => e.enabled && (e.formats as readonly string[]).includes(normFmt));
-  if (direct && !("reflowable" in direct && direct.reflowable)) return direct.id;
-  const foliate = engines.find((e) => e.id === "foliate" && e.enabled);
-  if (foliate) return foliate.id;
-  return direct?.id || engines.find((e) => e.enabled && (e.formats as readonly string[]).includes("epub"))?.id || null;
 }
 
 export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {

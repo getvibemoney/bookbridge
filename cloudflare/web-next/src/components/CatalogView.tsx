@@ -12,6 +12,7 @@ import {
 } from "../adapters/catalog/registry";
 import type { CatalogBookEntry, CustomOpdsFeed } from "../adapters/catalog/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
+import { matchesFormatFilter } from "../lib/formats";
 import {
   FORMAT_FILTERS,
   activeTabSignal,
@@ -476,10 +477,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
     if (langFilter !== "all" && item.lang && item.lang.toLowerCase() !== langFilter) return false;
     if (formatFilter === "all") return true;
     const formats = item.variants?.length ? item.variants.map((v) => v.format.toLowerCase()) : [item.format.toLowerCase()];
-    if (formatFilter === "djvu") return formats.some((f) => f === "djvu" || f === "djv");
-    if (formatFilter === "mobi") return formats.some((f) => f === "mobi" || f === "azw3");
-    if (formatFilter === "html") return formats.some((f) => f === "html" || f === "htm");
-    return formats.includes(formatFilter);
+    return formats.some((f) => matchesFormatFilter(f, formatFilter));
   });
 
   return (

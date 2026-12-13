@@ -288,6 +288,143 @@
     "max_decoding_length": 512
   },
   "formats": {
+    "registry": {
+      "pdf": {
+        "mime": "application/pdf",
+        "extra_mimes": [],
+        "group": "pdf",
+        "label": "PDF",
+        "engine": "pdf",
+        "native_foliate": false,
+        "prepared_epub": false,
+        "starter_supported": true
+      },
+      "epub": {
+        "mime": "application/epub+zip",
+        "extra_mimes": [],
+        "group": "epub",
+        "label": "EPUB",
+        "engine": "foliate",
+        "native_foliate": true,
+        "prepared_epub": false,
+        "starter_supported": true
+      },
+      "fb2": {
+        "mime": "application/xml",
+        "extra_mimes": [
+          "application/fb2+xml",
+          "application/x-fictionbook+xml",
+          "application/fb2+zip",
+          "application/fb2"
+        ],
+        "group": "fb2",
+        "label": "FB2",
+        "engine": "foliate",
+        "native_foliate": true,
+        "prepared_epub": false,
+        "starter_supported": true
+      },
+      "txt": {
+        "mime": "text/plain; charset=utf-8",
+        "extra_mimes": ["text/plain"],
+        "group": "txt",
+        "label": "TXT",
+        "engine": "foliate",
+        "native_foliate": false,
+        "prepared_epub": true,
+        "starter_supported": true
+      },
+      "docx": {
+        "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "extra_mimes": [],
+        "group": "docx",
+        "label": "DOCX",
+        "engine": "foliate",
+        "native_foliate": false,
+        "prepared_epub": true,
+        "starter_supported": true
+      },
+      "cbz": {
+        "mime": "application/vnd.comicbook+zip",
+        "extra_mimes": ["application/x-cbz"],
+        "group": "cbz",
+        "label": "CBZ",
+        "engine": "foliate",
+        "native_foliate": true,
+        "prepared_epub": false,
+        "starter_supported": true
+      },
+      "mobi": {
+        "mime": "application/x-mobipocket-ebook",
+        "extra_mimes": [],
+        "group": "mobi",
+        "label": "MOBI/AZW3",
+        "engine": "foliate",
+        "native_foliate": true,
+        "prepared_epub": false,
+        "starter_supported": true
+      },
+      "azw3": {
+        "mime": "application/vnd.amazon.ebook",
+        "extra_mimes": [],
+        "group": "mobi",
+        "label": "MOBI/AZW3",
+        "engine": "foliate",
+        "native_foliate": true,
+        "prepared_epub": false,
+        "starter_supported": true
+      },
+      "html": {
+        "mime": "text/html; charset=utf-8",
+        "extra_mimes": ["text/html", "application/xhtml+xml"],
+        "group": "html",
+        "label": "HTML",
+        "engine": "foliate",
+        "native_foliate": false,
+        "prepared_epub": true,
+        "starter_supported": true
+      },
+      "htm": {
+        "mime": "text/html; charset=utf-8",
+        "extra_mimes": ["text/html", "application/xhtml+xml"],
+        "group": "html",
+        "label": "HTML",
+        "engine": "foliate",
+        "native_foliate": false,
+        "prepared_epub": true,
+        "starter_supported": true
+      },
+      "md": {
+        "mime": "text/markdown; charset=utf-8",
+        "extra_mimes": ["text/markdown"],
+        "group": "md",
+        "label": "Markdown",
+        "engine": "foliate",
+        "native_foliate": false,
+        "prepared_epub": true,
+        "starter_supported": true
+      },
+      "djvu": {
+        "mime": "image/vnd.djvu",
+        "extra_mimes": ["image/x-djvu", "image/x.djvu"],
+        "group": "djvu",
+        "label": "DjVu",
+        "engine": "djvu",
+        "native_foliate": false,
+        "prepared_epub": false,
+        "starter_supported": true
+      },
+      "djv": {
+        "mime": "image/vnd.djvu",
+        "extra_mimes": ["image/x-djvu", "image/x.djvu"],
+        "group": "djvu",
+        "label": "DjVu",
+        "engine": "djvu",
+        "native_foliate": false,
+        "prepared_epub": false,
+        "starter_supported": true
+      }
+    },
     "input": [
       "pdf",
       "docx",
@@ -589,6 +726,40 @@
     "no": "Norwegian",
     "sk": "Slovak",
     "th": "Thai"
+  },
+  "language_iso3": {
+    "en": "eng",
+    "ru": "rus",
+    "de": "ger",
+    "fr": "fre",
+    "es": "spa",
+    "it": "ita",
+    "pt": "por",
+    "zh": "chi",
+    "ja": "jpn",
+    "ko": "kor",
+    "ar": "ara",
+    "uk": "ukr",
+    "pl": "pol",
+    "tr": "tur",
+    "nl": "dut",
+    "sv": "swe",
+    "cs": "cze",
+    "hi": "hin",
+    "bn": "ben",
+    "he": "heb",
+    "fi": "fin",
+    "el": "gre",
+    "vi": "vie",
+    "id": "ind",
+    "fa": "per",
+    "ro": "rum",
+    "bg": "bul",
+    "hu": "hun",
+    "da": "dan",
+    "no": "nor",
+    "sk": "slo",
+    "th": "tha"
   },
   "ui": {
     "quick_translation": {
@@ -1017,6 +1188,7 @@
       ],
       "default_mode": "pages",
       "default_spread": "auto",
+      "default_reflow_engine": "foliate",
       "spread_min_width": 900,
       "save_delay_ms": 350,
       "archive": {
@@ -1132,10 +1304,14 @@
           "engines": [
             "epub"
           ],
+          "drawer_default": true,
           "labels": {
             "title": "Сноска",
-            "toggle": "Сноски всплывающей панелью",
-            "error": "Не удалось открыть сноску"
+            "toggle": "Открывать сноски всплывающей панелью",
+            "error": "Не удалось открыть сноску",
+            "return_to_reading": "Вернуться к чтению",
+            "open_in_book": "Перейти к сноске в книге",
+            "drawer_hint": "Быстрый просмотр снизу с возвратом на место чтения"
           }
         },
         {
@@ -1672,7 +1848,7 @@
         "context_chars": 400,
         "resize_jitter_px": 100,
         "pinch_stale_ms": 1500,
-        "page_turn_animation_ms": 140,
+        "page_turn_animation_ms": 0,
         "page_turn_lock_ms": 0
       },
       "navigation": {
@@ -3306,6 +3482,8 @@
     },
     "federated": {
       "adapter_timeout_ms": 12000,
+      "gutendex_fallback_timeout_ms": 4500,
+      "max_variants_per_book": 6,
       "preview_max_chars": 3600,
       "preview_page_chars": 1100,
       "preview_max_pdf_pages": 2
@@ -3313,6 +3491,7 @@
     "adapters": [
       {
         "id": "standard_ebooks",
+        "rank": 1,
         "label": "Standard Ebooks",
         "badge": "EPUB3 · CC0",
         "protocol": "atom",
@@ -3326,71 +3505,148 @@
       },
       {
         "id": "gutendex",
+        "rank": 2,
         "label": "Project Gutenberg",
         "badge": "70 000+ книг",
         "protocol": "gutendex",
         "enabled_by_default": true,
         "supports_search": true,
+        "all_languages": true,
         "languages": [
           "en",
           "ru",
           "de",
           "fr",
-          "es"
+          "es",
+          "it",
+          "pt",
+          "zh",
+          "ja",
+          "nl",
+          "fi",
+          "el",
+          "pl",
+          "sv",
+          "hu",
+          "da"
         ],
         "description": "Крупнейший открытый архив мировой литературы в общественном достоянии.",
         "site_url": "https://www.gutenberg.org"
       },
       {
         "id": "wikisource",
+        "rank": 3,
         "label": "Викитека",
-        "badge": "RU / EN",
+        "badge": "Многоязычная",
         "protocol": "wikisource",
         "enabled_by_default": true,
         "supports_search": true,
+        "all_languages": true,
         "languages": [
           "ru",
-          "en"
+          "en",
+          "de",
+          "fr",
+          "es",
+          "it",
+          "pt",
+          "zh",
+          "ja",
+          "ko",
+          "ar",
+          "uk",
+          "pl",
+          "tr",
+          "nl",
+          "sv",
+          "cs",
+          "hi",
+          "bn",
+          "he",
+          "fi",
+          "el",
+          "vi",
+          "id",
+          "fa",
+          "ro",
+          "bg",
+          "hu",
+          "da",
+          "no",
+          "sk",
+          "th"
         ],
-        "description": "Русская и мировая классика с прямым экспортом чистого EPUB.",
+        "description": "Мировая классика на 32 языках с прямым экспортом чистого EPUB.",
         "site_url": "https://ru.wikisource.org"
       },
       {
         "id": "open_library",
+        "rank": 4,
         "label": "Open Library",
         "badge": "Internet Archive",
         "protocol": "openlibrary",
         "enabled_by_default": true,
         "supports_search": true,
+        "all_languages": true,
         "languages": [
           "en",
           "ru",
           "de",
           "fr",
-          "es"
+          "es",
+          "it",
+          "pt",
+          "zh",
+          "ja",
+          "ko",
+          "ar",
+          "uk",
+          "pl",
+          "tr",
+          "nl",
+          "sv",
+          "cs"
         ],
         "description": "Открытый каталог изданий и прямых public-domain EPUB/PDF из Internet Archive.",
         "site_url": "https://openlibrary.org"
       },
       {
         "id": "internet_archive",
+        "rank": 5,
         "label": "Internet Archive",
         "badge": "EPUB · PDF · DjVu",
         "protocol": "archive",
         "enabled_by_default": true,
         "supports_search": true,
+        "all_languages": true,
         "languages": [
           "en",
           "ru",
           "de",
           "fr",
-          "es"
+          "es",
+          "it",
+          "pt",
+          "zh",
+          "ja",
+          "ko",
+          "ar",
+          "uk",
+          "pl",
+          "tr",
+          "nl",
+          "sv",
+          "cs",
+          "hi",
+          "fa",
+          "el"
         ],
         "description": "Прямой поиск по текстам Internet Archive с выбором формата EPUB, PDF, DjVu и TXT.",
         "site_url": "https://archive.org"
       },
       {
         "id": "arxiv",
+        "rank": 6,
         "label": "arXiv",
         "badge": "PDF · Open Access",
         "protocol": "arxiv",
@@ -3404,11 +3660,13 @@
       },
       {
         "id": "opds",
+        "rank": 7,
         "label": "Свой OPDS",
         "badge": "OPDS 1.2 / 2.0",
         "protocol": "opds",
         "enabled_by_default": true,
         "supports_search": true,
+        "all_languages": true,
         "languages": [
           "ru",
           "en",
@@ -3483,6 +3741,37 @@
         "download_url": "https://www.gutenberg.org/ebooks/2680.epub3.images",
         "cover_url": "https://www.gutenberg.org/cache/epub/2680/pg2680.cover.medium.jpg",
         "summary": "Personal Stoic reflections on clarity, resilience, and self-mastery."
+      },
+      {
+        "id": "starter-en-attention-pdf",
+        "title": "Attention Is All You Need",
+        "author": "Ashish Vaswani et al.",
+        "lang": "en",
+        "adapter_id": "arxiv",
+        "format": "pdf",
+        "download_url": "https://arxiv.org/pdf/1706.03762",
+        "summary": "Landmark Transformer architecture paper in clean PDF layout."
+      },
+      {
+        "id": "starter-en-pride-txt",
+        "title": "Pride and Prejudice (Plain Text)",
+        "author": "Jane Austen",
+        "lang": "en",
+        "adapter_id": "gutendex",
+        "format": "txt",
+        "download_url": "https://www.gutenberg.org/cache/epub/1342/pg1342.txt",
+        "cover_url": "https://www.gutenberg.org/cache/epub/1342/pg1342.cover.medium.jpg",
+        "summary": "Classic novel in UTF-8 TXT demonstrating instant client-side EPUB preparation."
+      },
+      {
+        "id": "starter-en-algebras-djvu",
+        "title": "Douglas Algebras (Minimal Superalgebra)",
+        "author": "Carroll Guillory",
+        "lang": "en",
+        "adapter_id": "internet_archive",
+        "format": "djvu",
+        "download_url": "https://archive.org/download/arxiv-math9511210/math9511210.djvu",
+        "summary": "Compact public-domain DjVu paper verifying instant DjVu.js page rendering."
       }
     ]
   }

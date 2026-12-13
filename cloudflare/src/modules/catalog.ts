@@ -1,5 +1,6 @@
 import { BOOKBRIDGE_CONFIG } from "../generated/config";
 import { clientIp, fail } from "../core/http";
+import { ALLOWED_BOOK_MIMES, BOOK_EXT_RE, DISPOSITION_BOOK_EXT_RE } from "../core/formats";
 
 const ALLOWED_PORTS = new Set(["", "443", "8443"]);
 const BLOCKED_HOSTS = new Set([
@@ -24,18 +25,8 @@ const ALLOWED_CONTENT_TYPES = new Set([
   "application/webpub+json",
   "application/json",
   "application/problem+json",
-  "application/epub+zip",
-  "application/pdf",
-  "application/fb2+xml",
-  "application/x-fictionbook+xml",
-  "application/fb2+zip",
   "text/plain",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/x-mobipocket-ebook",
-  "application/vnd.amazon.ebook",
-  "application/vnd.comicbook+zip",
-  "image/vnd.djvu",
-  "image/x-djvu",
+  ...ALLOWED_BOOK_MIMES,
   "image/jpeg",
   "image/png",
   "image/webp",
@@ -43,7 +34,6 @@ const ALLOWED_CONTENT_TYPES = new Set([
   "image/avif",
 ]);
 
-const BOOK_EXT_RE = /\.(?:epub|pdf|fb2|txt|docx|mobi|azw3|cbz|djvu|djv|html?|md|epub3\.images|epub\.images)(?:$|\?)/i;
 const BASIC_AUTH_RE = /^Basic [A-Za-z0-9+/=]{1,512}$/;
 
 const RATE_WINDOW_MS = 60_000;
@@ -151,7 +141,7 @@ function isAllowedResponseType(mime: string, finalUrl: URL, disposition: string 
   if (ALLOWED_CONTENT_TYPES.has(mime)) return true;
   if (mime === "application/octet-stream" || mime === "binary/octet-stream") {
     if (BOOK_EXT_RE.test(finalUrl.pathname + finalUrl.search)) return true;
-    if (disposition && /\.(?:epub|pdf|fb2|txt|docx|mobi|azw3|cbz|djvu|djv|html?|md)["';\s]*$/i.test(disposition)) return true;
+    if (disposition && DISPOSITION_BOOK_EXT_RE.test(disposition)) return true;
   }
   return false;
 }
