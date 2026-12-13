@@ -72,8 +72,10 @@ export class OpenLibraryAdapter implements CatalogAdapter {
       if (strictPublic) params.set("ebook_access", "public");
       const iso3 = toIso3(opts?.lang);
       if (iso3) params.set("language", iso3);
+      const timer = AbortSignal.timeout(6000);
+      const sig = opts?.signal && typeof AbortSignal.any === "function" ? AbortSignal.any([opts.signal, timer]) : opts?.signal || timer;
       const resp = await catalogFetch(`https://openlibrary.org/search.json?${params.toString()}`, {
-        signal: opts?.signal,
+        signal: sig,
       });
       const data = (await resp.json()) as { docs?: OpenLibraryDoc[] };
       return this.mapDocs(data.docs || []);

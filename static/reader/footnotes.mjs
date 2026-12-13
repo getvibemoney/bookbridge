@@ -75,7 +75,7 @@ export async function install({ addon, kind, id }) {
   footerEl.className = 'reader-footnote-footer';
 
   const inlineRow = document.createElement('label');
-  inlineRow.className = 'reader-footnote-toggle';
+  inlineRow.className = 'reader-footnote-toggle reader-check';
   const inlineTextWrap = document.createElement('span');
   inlineTextWrap.className = 'reader-footnote-toggle-text';
   const inlineTitle = document.createElement('strong');
@@ -321,7 +321,7 @@ export async function install({ addon, kind, id }) {
     doc.addEventListener(
       'click',
       (ev) => {
-        if (ev.defaultPrevented) return;
+        if (ev.defaultPrevented || document.querySelector('foliate-view')) return;
         const a = ev.target?.closest?.('a[href^="#"]');
         if (!a || a.__bbFootnoteHandled) return;
         const href = a.getAttribute('href') || '';
