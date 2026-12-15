@@ -535,10 +535,14 @@ export function LibraryView(): JSX.Element {
                     </section>
                   )}
                 </div>
-              ) : viewMode === "tiles" ? (
+              ) : viewMode === "tiles" || viewMode === "compact" ? (
                 <div
                   id="libraryList"
-                  class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-x-3.5 gap-y-5"
+                  class={
+                    viewMode === "compact"
+                      ? "grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-x-2.5 gap-y-3.5"
+                      : "grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-x-3.5 gap-y-5"
+                  }
                 >
                   {books.map((book) => (
                     <article key={book.id} class="bb-book-card relative min-w-0">
@@ -547,20 +551,26 @@ export function LibraryView(): JSX.Element {
                         class="bb-cover-btn"
                         onClick={() => void openBookInReader(book)}
                       >
-                        <BookCover book={book} />
-                        <div class="mt-2 pr-9 min-w-0">
-                          <div class="text-xs sm:text-sm font-semibold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
+                        <BookCover book={book} compact={viewMode === "compact"} />
+                        {viewMode === "compact" ? (
+                          <div class="mt-1 pr-7 min-w-0 text-[11px] font-medium truncate" style={{ color: "var(--color-ink)" }}>
                             {book.title || book.name}
                           </div>
-                          {book.author && (
-                            <div class="text-[11px] truncate mt-0.5" style={{ color: "var(--color-muted)" }}>
-                              {book.author}
+                        ) : (
+                          <div class="mt-2 pr-9 min-w-0">
+                            <div class="text-xs sm:text-sm font-semibold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
+                              {book.title || book.name}
                             </div>
-                          )}
-                          <div class="text-[11px] font-medium truncate mt-0.5 tabular-nums" style={{ color: "var(--color-muted)" }}>
-                            {[book.format.toUpperCase(), formatFileSize(book.sizeBytes)].filter(Boolean).join(" · ")}
+                            {book.author && (
+                              <div class="text-[11px] truncate mt-0.5" style={{ color: "var(--color-muted)" }}>
+                                {book.author}
+                              </div>
+                            )}
+                            <div class="text-[11px] font-medium truncate mt-0.5 tabular-nums" style={{ color: "var(--color-muted)" }}>
+                              {[book.format.toUpperCase(), formatFileSize(book.sizeBytes)].filter(Boolean).join(" · ")}
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </button>
                       <button
                         type="button"

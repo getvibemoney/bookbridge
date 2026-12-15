@@ -1,5 +1,6 @@
 /* Engine layout only; buttons, fields, dialogs and sheets use shared components.css. */
-:root { --z-reader-chrome: 25; --safe-top: env(safe-area-inset-top, 0px); --safe-right: env(safe-area-inset-right, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px); --safe-left: env(safe-area-inset-left, 0px); }
+:root { --z-reader-chrome: 25; --safe-top: env(safe-area-inset-top, 0px); --safe-right: env(safe-area-inset-right, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px); --safe-left: env(safe-area-inset-left, 0px); --overlayer-highlight-opacity: 0.42; --overlayer-highlight-blend-mode: multiply; }
+html[data-reader-dark=true] { --overlayer-highlight-blend-mode: screen; }
 html, body { height: 100%; background: var(--reader-desk, var(--color-background)); -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
 .reader-bar, .reader-head, .reader-controls, #readerProgress, dialog.reader-dialog, button, select, input[type=range] { touch-action: manipulation; }
 .reader-bar { position: relative; z-index: var(--z-reader-chrome); display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; column-gap: var(--space-2); padding: var(--space-1) max(var(--space-2), var(--safe-right)) var(--space-1) max(var(--space-2), var(--safe-left)); padding-top: max(var(--space-1), var(--safe-top)); background: var(--color-surface); border-bottom: 1px solid var(--color-border); transition: transform var(--reader-chrome-ms,0ms) ease, opacity var(--reader-chrome-ms,0ms) ease, visibility 0s; }
@@ -87,7 +88,8 @@ foliate-view { display: block; width: 100%; height: 100%; }
 .reader-bookmark-row button:last-child { color: var(--color-danger); }
 .selection-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; width: max-content; max-width: calc(100vw - 2 * var(--space-2)); overflow-y: auto; padding: var(--space-1); border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-paper); }
 .selection-actions, .selection-palette { display: flex; flex-shrink: 0; justify-content: center; overflow-x: auto; }
-.selection-palette { border-top: 1px solid var(--color-border); padding-top: var(--space-1); margin-top: var(--space-1); }
+.selection-palette { border-top: 1px solid var(--color-border); padding-top: var(--space-1); margin-top: var(--space-1); gap: var(--space-1); }
+.selection-color { min-width: var(--control-height, 44px); min-height: var(--control-height, 44px); }
 .selection-actions .icon-button { color: var(--color-ink); }
 .annotation-layer { position: fixed; z-index: 4; overflow: hidden; pointer-events: none; mix-blend-mode: multiply; }
 .annotation-layer span { position: absolute; opacity: .45; }

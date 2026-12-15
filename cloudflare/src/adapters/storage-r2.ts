@@ -169,10 +169,39 @@ export async function streamR2Object(
     "content-disposition": disposition,
     "x-content-type-options": "nosniff",
     "content-security-policy": "sandbox; default-src 'none'",
-    "cache-control": "private, no-store",
+    "cache-control": "private, max-age=3600",
+    "vary": "Cookie, Authorization",
   };
 
   if (rangeHeader) {
+    // Fast-path explicit GET byte ranges (e.g. PDF.js chunk requests) in 1 R2 round-trip instead of head+get.
+    const explicit = request.method === "GET" ? /^bytes=(\d+)-(\d+)$/i.exec(rangeHeader.trim()) : null;
+    if (explicit) {
+      const offset = Number(explicit[1]);
+      const reqEnd = Number(explicit[2]);
+      if (Number.isSafeInteger(offset) && Number.isSafeInteger(reqEnd) && offset <= reqEnd) {
+        try {
+          const obj = await env.BOOKS.get(key, {
+            range: { offset, length: reqEnd - offset + 1 },
+          });
+          if (!obj) return null;
+          if (offset < obj.size) {
+            const actualEnd = Math.min(reqEnd, obj.size - 1);
+            return new Response(obj.body, {
+              status: 206,
+              headers: {
+                ...baseHeaders,
+                ...(obj.httpEtag ? { etag: obj.httpEtag } : {}),
+                "content-length": String(actualEnd - offset + 1),
+                "content-range": `bytes ${offset}-${actualEnd}/${obj.size}`,
+              },
+            });
+          }
+        } catch {
+          // Fall back to standard head()+range validation below if R2 rejects out-of-bounds offset.
+        }
+      }
+    }
     const head = await env.BOOKS.head(key);
     if (!head) return null;
     const range = parseByteRange(rangeHeader, head.size);

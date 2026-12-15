@@ -52,7 +52,13 @@
     head.append(heading,close);frame.append(head,content);return {dialog:frame,head,heading,content,close};
   }
   let preferencesPromise;
-  const preferences=()=>preferencesPromise||(preferencesPromise=request('/api/reader/preferences').catch(e=>{preferencesPromise=null;throw e;}));
+  const PREFS_KEY='bookbridge.reader.preferences.v1';
+  const preferences=()=>preferencesPromise||(preferencesPromise=request('/api/reader/preferences').then(d=>{try{localStorage.setItem(PREFS_KEY,JSON.stringify(d));}catch{}return d;}).catch(e=>{
+    preferencesPromise=null;
+    const networkFailure=(typeof navigator!=='undefined'&&navigator.onLine===false)||(e&&e.name==='TypeError');
+    if(networkFailure){try{const cached=JSON.parse(localStorage.getItem(PREFS_KEY)||'null');if(cached?.reader)return cached;}catch{}}
+    throw e;
+  }));
   let sheets;
   const updateSheets=config=>{sheets=config;document.dispatchEvent(new CustomEvent(events.sheets,{detail:config}));};
   const updateStyles=(paths,version)=>{for(const path of paths){const link=document.querySelector('link[rel="stylesheet"][href^="'+path+'"]');if(link)link.href=path+'?v='+encodeURIComponent(version);}};

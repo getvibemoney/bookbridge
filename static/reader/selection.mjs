@@ -15,7 +15,8 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   const copy=action('copy',L.copy),note=action('note',L.note),dismiss=action('close',window.BookBridge.message('close'));
   const actions=make('div',null,'selection-actions'),palette=make('div',null,'selection-palette');palette.hidden=true;palette.setAttribute('role','group');palette.setAttribute('aria-label',L.color);
   actions.append(translate,copy);menu.append(actions);document.body.append(menu);
-  const message=document.getElementById('message'),host=window.frameElement?.ownerDocument.defaultView;let current=null,ownError='',manager,contentWindow=null,lastLocation=null,lastLocationKey=null,lastEmittedKey='',lastEmittedAt=0,postedToHost=false;
+  const message=document.getElementById('message'),host=window.frameElement?.ownerDocument.defaultView;let current=null,frozenSnap=null,menuPressing=false,pressTimer=0,ownError='',manager,contentWindow=null,lastLocation=null,lastLocationKey=null,lastEmittedKey='',lastEmittedAt=0,postedToHost=false;
+  const releasePress=()=>{clearTimeout(pressTimer);menuPressing=false;frozenSnap=null;};
   function trackContent(win){if(win===contentWindow)return;contentWindow?.removeEventListener('scroll',place,true);contentWindow=win;contentWindow?.addEventListener('scroll',place,true);}
   function error(text){ownError=text;if(message)message.textContent=text;}
   const enabled=kind==='source'&&addon.annotations?.enabled;
@@ -23,7 +24,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   if(annotations){
     for(const c of addon.annotations.colors){
       const b=make('button',null,'annotation-color selection-color');b.type='button';b.dataset.color=c.id;b.setAttribute('aria-label',c.label);b.title=c.label;b.style.setProperty('--annotation-color',c.value);
-      b.onclick=()=>{const snap=current;if(snap?.anchor){void annotations.save(snap.anchor,c.id,annotations.find(snap.anchor)?.note||'');clear(snap);}};
+      b.onclick=()=>{const snap=current||frozenSnap;releasePress();if(snap?.anchor){void annotations.save(snap.anchor,c.id,annotations.find(snap.anchor)?.note||'');clear(snap);}};
       palette.append(b);
     }
     actions.append(note);menu.append(palette);
@@ -35,7 +36,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
     for(const a of window.BookBridge.selectionActions||[]){
       if(extra.has(a.id))continue;
       const b=action(a.icon,a.label);b.dataset.action=a.id;extra.set(a.id,b);dismiss.before(b);
-      b.onclick=()=>{const snap=current;if(!snap?.text)return;let job;try{job=a.run({...snap});}catch(e){error(e?.message||L.error);}Promise.resolve(job).catch(e=>error(e?.message||L.error));clear(snap);};
+      b.onclick=()=>{const snap=current||frozenSnap;releasePress();if(!snap?.text)return;let job;try{job=a.run({...snap});}catch(e){error(e?.message||L.error);}Promise.resolve(job).catch(e=>error(e?.message||L.error));clear(snap);};
     }
   }
   function postClear(){postedToHost=false;if(window.parent!==window)parent.postMessage({type:window.BookBridge.events.selection,clear:true},location.origin);}
@@ -73,7 +74,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   }
   function update(detail){
     const text=typeof detail?.text==='string'?detail.text.trim():'';
-    if(!text){hide();current=null;lastEmittedKey='';if(delegatedHost||postedToHost)postClear();if(message?.textContent===ownError)message.textContent='';return;}
+    if(!text){if(menuPressing)return;hide();current=null;lastEmittedKey='';if(delegatedHost||postedToHost)postClear();if(message?.textContent===ownError)message.textContent='';return;}
     if(window.__bbLastTurnAt&&Date.now()-window.__bbLastTurnAt<(reader?.gestures?.double_click_ms||280)){clear(detail);return;}
     if(text.length>selectionLimit){hide();current=null;error(window.BookBridge.text(L,'too_long',{count:selectionLimit}));return;}
     current={...detail,text};current.anchor=detail.range&&detail.root?anchorRange(detail.root,detail.range,detail.scope):null;
@@ -103,12 +104,12 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
     update({text:String(s),range,root,scope:root?'pdf:'+root.closest('.page').dataset.pageNumber:null});
   });
   menu.addEventListener('mousedown',e=>e.preventDefault());
-  menu.addEventListener('pointerdown',e=>e.preventDefault());
+  menu.addEventListener('pointerdown',e=>{if(current)frozenSnap=current;menuPressing=true;clearTimeout(pressTimer);pressTimer=setTimeout(releasePress,1200);if(e.pointerType==='mouse')e.preventDefault();},true);
   window.addEventListener('resize',place);window.addEventListener('scroll',()=>{if(!menu.hidden)place();},true);
   for(const event of ['resize','scroll'])window.visualViewport?.addEventListener(event,place);
   function watchHost(enabled){const method=enabled?'addEventListener':'removeEventListener';host?.[method]('scroll',place,true);for(const event of ['resize','scroll'])host?.visualViewport?.[method](event,place);}
-  watchHost(true);window.addEventListener('pagehide',e=>{if(!e.persisted){watchHost(false);trackContent(null);}});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape')clear(current);});dismiss.onclick=()=>clear(current);
+  watchHost(true);window.addEventListener('pagehide',e=>{if(!e.persisted){releasePress();watchHost(false);trackContent(null);}});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'){releasePress();clear(current||frozenSnap);}});dismiss.onclick=()=>{const snap=current||frozenSnap;releasePress();clear(snap);};
   window.addEventListener('message',e=>{
     if(e.origin===location.origin&&e.data?.type===window.BookBridge.events.selection&&e.data?.clear)clear(current,false);
   });
@@ -129,11 +130,12 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
     }catch{return '';}
   }
   translate.onclick=()=>{
-    if(!current?.text)return;
+    const snap=current||frozenSnap;releasePress();
+    if(!snap?.text)return;
     postedToHost=true;
-    parent.postMessage(buildPayload({...current,mode:'translate'}),location.origin);hide();
+    parent.postMessage(buildPayload({...snap,mode:'translate'}),location.origin);hide();
   };
-  copy.onclick=async()=>{try{await navigator.clipboard.writeText(current.text);hide();}catch{error(L.panel_copy_error||L.error);}};
+  copy.onclick=async()=>{const snap=current||frozenSnap;releasePress();if(!snap?.text)return;try{await navigator.clipboard.writeText(snap.text);hide();}catch{error(L.panel_copy_error||L.error);}};
   if(annotations){
     const request=(path,body)=>window.BookBridge.request(path,body,L.error);
     manager=createAnnotationManager({document,request,labels:L,options:addon.annotations,bookId:id,onChange:async()=>{await annotations.reload();clear(current);}});
@@ -141,6 +143,6 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
     window.addEventListener(window.BookBridge.events.annotations,refresh);
     window.addEventListener('pagehide',e=>{if(!e.persisted)window.removeEventListener(window.BookBridge.events.annotations,refresh);});
     const open=action('notes',L.notes);open.classList.remove('icon-button');open.classList.add('reader-tool');open.append(document.createTextNode(L.notes));open.onclick=()=>{document.getElementById('readerOptions').close();manager.open();};document.querySelector('#readerOptions .dialog-content').append(open);
-    note.onclick=()=>{if(!current?.anchor)return;const mark=annotations.find(current.anchor)||{anchor:current.anchor,color:addon.annotations.colors[0].id,note:''};hide();manager.open(mark);};
+    note.onclick=()=>{const snap=current||frozenSnap;releasePress();if(!snap?.anchor)return;const mark=annotations.find(snap.anchor)||{anchor:snap.anchor,color:addon.annotations.colors[0].id,note:''};hide();manager.open(mark);};
   }
 }

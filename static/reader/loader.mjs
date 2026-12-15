@@ -2,6 +2,33 @@ const message = document.querySelector('#message');
 window.BookBridge.bind(document,window.BookBridgeUI);
 const fallbackError = window.BookBridge.message('error_config');
 
+// Warm the book cache/fetch in parallel with preferences & addon setup to eliminate startup waterfalls.
+{
+  const ep = new URL(window.location.href).searchParams;
+  const ek = ep.get('kind');
+  const eid = ep.get('id');
+  const eeng = ep.get('engine') || 'pdf';
+  const efmt = (ep.get('format') || eeng).toLowerCase();
+  const nativeFoliate = new Set(['epub', 'fb2', 'mobi', 'azw3', 'cbz']);
+  if (['source', 'output'].includes(ek) && /^[a-f0-9]{32}$/.test(eid || '')) {
+    if (eeng === 'pdf') {
+      const bookUrl = `/api/${ek === 'source' ? 'source' : 'download'}?id=${eid}&inline=1`;
+      window.__bbEarlyBook = {
+        url: bookUrl,
+        cachedPromise: import('./book-cache.mjs').then((m) => m.readCachedBook(bookUrl)).catch(() => null),
+      };
+    } else if (eeng === 'foliate' || eeng === 'epub') {
+      const bookUrl = ek === 'source' && nativeFoliate.has(efmt)
+        ? `/api/source?id=${eid}&inline=1`
+        : `/api/reader/book?id=${eid}&kind=${ek}`;
+      window.__bbEarlyBook = {
+        url: bookUrl,
+        promise: import('./book-cache.mjs').then((m) => m.fetchBookCached(bookUrl)).catch(() => null),
+      };
+    }
+  }
+}
+
 const showError = (cfg, detail = '') => {
   if (!message) return;
   message.textContent = cfg?.labels?.error || fallbackError;

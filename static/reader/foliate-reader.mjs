@@ -1,4 +1,5 @@
 import { openReaderSession } from './session.mjs';
+import { fetchBookCached } from './book-cache.mjs';
 import { configureReaderPaper } from './paper.mjs';
 import { createReaderZoom } from './zoom.mjs';
 import { liftBackdrops } from './backdrops.mjs';
@@ -230,10 +231,20 @@ try {
 
   const useNative = kind === 'source' && NATIVE_FORMATS.has(format);
   const fetchUrl = useNative ? `/api/source?id=${id}&inline=1` : `/api/reader/book?id=${id}&kind=${kind}`;
+  const early = window.__bbEarlyBook?.url === fetchUrl ? window.__bbEarlyBook.promise : null;
+  if (early) delete window.__bbEarlyBook;
+  const cacheOpts = {
+    cacheName: cfg.cache?.name,
+    maxBytes: cfg.cache?.max_book_bytes,
+    maxEntries: cfg.cache?.max_entries,
+  };
+  const bookFetchPromise = early
+    ? early.then((r) => (r && r.ok ? r : fetchBookCached(fetchUrl, cacheOpts)))
+    : fetchBookCached(fetchUrl, cacheOpts);
   const [br, lr, session] = await Promise.all([
-    fetch(fetchUrl, { credentials: 'same-origin' }),
+    bookFetchPromise,
     kind === 'source'
-      ? fetch(`/api/library/book?id=${bookId}`, { credentials: 'same-origin' })
+      ? fetch(`/api/library/book?id=${bookId}`, { credentials: 'same-origin' }).catch(() => null)
       : Promise.resolve(null),
     sessionPromise,
   ]);
@@ -332,6 +343,8 @@ try {
             `img, svg, video, canvas { max-width: 100% !important; height: auto !important; }`,
             `table { max-width: 100% !important; word-break: break-word; }`,
             `pre, code { white-space: pre-wrap !important; overflow-wrap: anywhere !important; }`,
+            `a[epub\\:type~="noteref"], a[role="doc-noteref"], a[type="note"], a.bb-noteref, sup > a { position: relative !important; display: inline-block !important; padding: 0.08em 0.32em !important; min-width: 1.4em !important; text-align: center !important; font-weight: 600 !important; line-height: 1.2 !important; }`,
+            `a[epub\\:type~="noteref"]::after, a[role="doc-noteref"]::after, a[type="note"]::after, a.bb-noteref::after, sup > a::after { content: "" !important; position: absolute !important; left: 50% !important; top: 50% !important; transform: translate(-50%, -50%) !important; min-width: 44px !important; min-height: 44px !important; }`,
           ]),
     ].join('\n');
     if (typeof view.renderer.setStyles === 'function') {
@@ -594,14 +607,31 @@ try {
     const win = doc.defaultView;
     const selection = win?.getSelection?.();
     const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+    const entry = view.renderer?.getContents?.().find((x) => x.doc === doc);
     return {
       text: String(selection || ''),
       range,
       root: doc.body || doc.documentElement,
       scope: `epub:${index}`,
       frame,
+      overlayer: entry?.overlayer || null,
     };
   }
+
+  view.addEventListener('create-overlay', (e) => {
+    const idx = e.detail?.index;
+    queueMicrotask(() => {
+      if (tornDown) return;
+      const entry = view.renderer?.getContents?.().find((x) => x.index === idx);
+      if (!entry?.doc || !entry.overlayer) return;
+      const frame = entry.doc.defaultView?.frameElement || null;
+      window.dispatchEvent(
+        new CustomEvent(window.BookBridge.events.contentReady, {
+          detail: { ...selectionDetail(entry.doc, idx, frame), overlayer: entry.overlayer, fixed: fixedLayout },
+        }),
+      );
+    });
+  });
 
   view.addEventListener('external-link', (e) => {
     e.preventDefault();
@@ -642,6 +672,13 @@ try {
     const docRoot = doc?.body || doc?.documentElement;
     if (!docRoot) return;
     sanitizeChapterDoc(doc);
+    for (const a of doc.querySelectorAll('a[href*="#"]')) {
+      const txt = (a.textContent || '').trim();
+      const rt = a.getAttribute('epub:type') || a.getAttribute('role') || a.getAttribute('type') || '';
+      if (/noteref|note/i.test(rt) || a.closest('sup') || /^(?:\[?\d{1,4}\]?|\*{1,4}|†|‡)$/.test(txt)) {
+        a.classList.add('bb-noteref');
+      }
+    }
     const frame = doc.defaultView?.frameElement || null;
     frame?.removeAttribute?.('title');
 

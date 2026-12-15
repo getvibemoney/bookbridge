@@ -1074,3 +1074,149 @@ test('1-finger TouchEvent swipes without zooming, 2-finger pinches, paginator ex
   assert.ok(!/data-popover-color/.test(popSrc), 'SelectionPopover must not duplicate .selection-menu highlight palette');
   assert.ok(!/popoverNoteInput/.test(popSrc), 'SelectionPopover must not duplicate .selection-menu note editor');
 });
+
+test('1-tap highlight survives mobile selectionchange clear, Overlayer prevents phantom boxes, book-cache evicts, and Catalog/R2/footnote upgrades hold', async () => {
+  const { JSDOM } = require('./node_modules/jsdom');
+  const { pathToFileURL } = require('node:url');
+  const dom = new JSDOM('<!doctype html><html><body><div id="viewerContainer"><div id="viewer"><div class="page" data-page-number="1"><div class="textLayer"><p>Touch highlight target text</p></div></div></div></div><div id="readerOptions"><div class="dialog-content"></div></div><p id="message"></p></body></html>', {
+    url: 'https://book.33startups.com/reader/index.html',
+  });
+  const w = dom.window;
+  const d = w.document;
+  const savedGlobals = {
+    window: globalThis.window,
+    document: globalThis.document,
+    CustomEvent: globalThis.CustomEvent,
+    parent: globalThis.parent,
+    location: globalThis.location,
+    MutationObserver: globalThis.MutationObserver,
+    ResizeObserver: globalThis.ResizeObserver,
+    requestAnimationFrame: globalThis.requestAnimationFrame,
+    caches: globalThis.caches,
+    parentObj: globalThis.parent,
+  };
+  const requests = [];
+  const overlayAdds = [];
+  const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+  const selAddon = cfg.ui.reader.addons.find((a) => a.id === 'selection');
+  Object.defineProperty(w, 'frameElement', { value: { dataset: {}, ownerDocument: d } });
+  Object.defineProperty(w, 'parent', { value: { postMessage() {} } });
+  w.BookBridge = {
+    events: {
+      selection: 'bookbridge:selection',
+      selectionLocal: 'bookbridge:selection-local',
+      contentReady: 'bookbridge:content-ready',
+      location: 'bookbridge:location',
+      annotations: 'bookbridge:annotations-changed',
+      annotationActivate: 'bookbridge:annotation-activate',
+    },
+    message: (k) => cfg.ui.copy[k] || k,
+    text: (obj, k, vars) => String(obj[k] || k).replace(/\{(\w+)\}/g, (_, n) => String(vars?.[n] ?? '')),
+    icon: (el, name, label) => { el.dataset.icon = name; el.setAttribute('aria-label', label || ''); return el; },
+    dialog: ({ className = '' } = {}) => {
+      const dialog = d.createElement('dialog');
+      dialog.className = className;
+      dialog.close = () => { dialog.open = false; };
+      const heading = d.createElement('h2');
+      const content = d.createElement('div');
+      dialog.append(heading, content);
+      return { dialog, heading, content };
+    },
+    request: async (pathUrl, body) => {
+      requests.push({ pathUrl, body });
+      return { marks: body ? [{ id: 'm1', anchor: body.anchor, color: body.color, note: body.note || '' }] : [] };
+    },
+    selectionActions: [],
+  };
+  globalThis.window = w;
+  globalThis.document = d;
+  globalThis.CustomEvent = w.CustomEvent;
+  globalThis.parent = w.parent;
+  globalThis.location = w.location;
+  globalThis.MutationObserver = w.MutationObserver;
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+
+  const { install } = await import(`${pathToFileURL(path.join(ROOT, 'static/reader/selection.mjs')).href}?tap=${Date.now()}`);
+  await install({
+    reader: cfg.ui.reader,
+    addon: selAddon,
+    kind: 'source',
+    id: '0123456789abcdef0123456789abcdef',
+    documentId: '0123456789abcdef0123456789abcdef',
+    selectionLimit: 500,
+  });
+
+  const p = d.querySelector('.textLayer p');
+  const range = d.createRange();
+  range.setStart(p.firstChild, 0);
+  range.setEnd(p.firstChild, 5);
+  range.getClientRects = () => [{ left: 20, top: 40, width: 60, height: 18, right: 80, bottom: 58 }];
+  const fakeOverlayer = {
+    add: (k, r, draw, opts) => overlayAdds.push({ k, opts }),
+    remove: () => {},
+    hitTest: () => [],
+  };
+  w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.selectionLocal, {
+    detail: { text: 'Touch', range, root: d.querySelector('.textLayer'), scope: 'epub:0', overlayer: fakeOverlayer },
+  }));
+  const menu = d.querySelector('.selection-menu');
+  assert.equal(menu.hidden, false);
+
+  // Simulate iOS/Android touch clearing selection when pointerdown hits a color button BEFORE click fires!
+  const secondColor = d.querySelectorAll('.selection-color')[1];
+  const pd = new w.Event('pointerdown', { bubbles: true, cancelable: true });
+  Object.defineProperty(pd, 'pointerType', { value: 'touch' });
+  secondColor.dispatchEvent(pd);
+  w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.selectionLocal, { detail: { text: '' } }));
+  assert.equal(menu.hidden, false, 'menu must remain open while touch press is in progress');
+
+  secondColor.click();
+  await new Promise((r) => setTimeout(r, 25));
+  assert.equal(requests.filter((r) => r.body?.color === selAddon.annotations.colors[1].id).length, 1, '1st tap must save selected color even if DOM selection cleared');
+  assert.equal(overlayAdds.length, 1, 'highlight with Overlayer must draw into foliate Overlayer');
+  assert.equal(d.querySelectorAll('.annotation-layer span').length, 0, 'Overlayer scope must emit 0 fixed .annotation-layer spans (no phantom highlights)');
+
+  // Test book-cache.mjs Cache API eviction & maxBytes guard
+  const storeMap = new Map();
+  globalThis.caches = {
+    open: async () => ({
+      match: async (u) => storeMap.get(u) || null,
+      put: async (u, r) => { storeMap.set(u, r); },
+      keys: async () => [...storeMap.keys()],
+      delete: async (u) => storeMap.delete(u),
+    }),
+  };
+  const cacheMod = await import(`${pathToFileURL(path.join(ROOT, 'static/reader/book-cache.mjs')).href}?c=${Date.now()}`);
+  const mkResp = (bytes) => ({ ok: true, status: 200, headers: { get: () => String(bytes) }, clone() { return this; } });
+  assert.equal(await cacheMod.writeCachedBook('/api/source?id=big', mkResp(500), { maxBytes: 100, maxEntries: 2 }), false, 'oversized book must not be cached');
+  await cacheMod.writeCachedBook('/api/source?id=1', mkResp(10), { maxBytes: 100, maxEntries: 2 });
+  await cacheMod.writeCachedBook('/api/source?id=2', mkResp(10), { maxBytes: 100, maxEntries: 2 });
+  await cacheMod.writeCachedBook('/api/source?id=3', mkResp(10), { maxBytes: 100, maxEntries: 2 });
+  assert.equal(storeMap.has('/api/source?id=1'), false, 'oldest cache entry must evict beyond maxEntries');
+  assert.ok(await cacheMod.readCachedBook('/api/source?id=3'), 'recent book must stay in cache');
+
+  w.close();
+  for (const [k, v] of Object.entries(savedGlobals)) {
+    if (v === undefined) delete globalThis[k];
+    else globalThis[k] = v;
+  }
+
+  assert.equal(config.catalog.views.length, 3, 'SSOT catalog must define 3 density views (tiles/list/compact)');
+  assert.ok(config.catalog.sorts.length >= 4, 'SSOT catalog must define sort modes');
+  assert.ok(config.ui.reader.cache?.name, 'SSOT reader must define cache config');
+
+  const foliateSrc = fs.readFileSync(path.join(ROOT, 'static/reader/foliate-reader.mjs'), 'utf8');
+  assert.match(foliateSrc, /min-width:\s*44px/, 'footnote tap target must meet 44px Apple HIG minimum');
+  assert.match(foliateSrc, /create-overlay/, 'foliate-reader must register Overlayer on create-overlay');
+  assert.match(foliateSrc, /fetchBookCached/, 'foliate-reader must load via Cache API helper');
+
+  const r2Src = fs.readFileSync(path.join(ROOT, 'cloudflare/src/adapters/storage-r2.ts'), 'utf8');
+  assert.match(r2Src, /private, max-age=3600/, 'R2 streamer must allow private caching');
+  assert.match(r2Src, /bytes=\(\\d\+\)-\(\\d\+\)/, 'R2 streamer must fast-path explicit byte ranges in 1 R2 read');
+
+  const catSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/CatalogView.tsx'), 'utf8');
+  assert.match(catSrc, /IntersectionObserver/, 'CatalogView must auto-paginate with IntersectionObserver');
+  assert.match(catSrc, /BOOKBRIDGE_CONFIG\.catalog\.views/, 'CatalogView must render views from SSOT catalog.views');
+  assert.match(catSrc, /BOOKBRIDGE_CONFIG\.catalog\.sorts/, 'CatalogView must render sorts from SSOT catalog.sorts');
+});

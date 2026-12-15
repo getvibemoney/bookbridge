@@ -20,7 +20,7 @@ import {
 
 export type AppTab = "library" | "trainer" | "settings";
 export type LibrarySubTab = "books" | "catalog";
-export type ViewMode = "tiles" | "list";
+export type ViewMode = "tiles" | "list" | "compact";
 export type SortBy = "recent" | "added" | "title" | "author" | "progress";
 export type FilterChip = "all" | "reading" | "unread" | "finished" | "translations";
 export type ActiveSheet = null | { type: "add" } | { type: "menu" } | { type: "filters" } | { type: "book"; book: BookRecord };
@@ -169,8 +169,9 @@ effect(() => {
 export const filterChipSignal = signal<FilterChip>("all");
 export const formatFilterSignal = signal<string>("all");
 export const showTrashSignal = signal<boolean>(false);
+const savedView = typeof localStorage !== "undefined" ? localStorage.getItem("bookbridge.view") : "";
 export const viewModeSignal = signal<ViewMode>(
-  localStorage.getItem("bookbridge.view") === "tiles" ? "tiles" : "list",
+  savedView === "tiles" || savedView === "compact" ? savedView : "list",
 );
 export const sortBySignal = signal<SortBy>(
   (["recent", "added", "title", "author", "progress"].includes(localStorage.getItem("bookbridge.sort") || "")

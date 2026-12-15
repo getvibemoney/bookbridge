@@ -1,4 +1,5 @@
 import {openReaderSession} from './session.mjs';
+import {readCachedBook,prefetchBookToCache} from './book-cache.mjs';
 import {configureReaderPaper} from './paper.mjs';
 import {createReaderZoom} from './zoom.mjs';
 import * as pdfjs from './pdfjs/legacy/build/pdf.mjs';
@@ -92,6 +93,7 @@ try{
   syncProgress();
   $('message').textContent=appearanceWarning;
   window.dispatchEvent(new CustomEvent(window.BookBridge.events.location,{detail:{location:{type:'pdf_page',value:viewer.currentPageNumber-1},caption:L.page+' '+viewer.currentPageNumber}}));
+  if(typeof prefetchBookToCache==='function')void prefetchBookToCache(url,{cacheName:cfg.cache?.name,maxBytes:cfg.cache?.max_book_bytes,maxEntries:cfg.cache?.max_entries});
  });
  let hasSearchHighlights=false,searchJumpPending=false;
  const clearSearchHighlights=()=>{if(!hasSearchHighlights)return;hasSearchHighlights=false;searchJumpPending=false;eventBus.dispatch('findbarclose',{source:window});};
@@ -109,7 +111,10 @@ try{
    if(e.pageNumber>1)doc.getPage(e.pageNumber-1).catch(()=>{});
   },N.pdf_prefetch_delay_ms);
  });
- const [doc,loadedSession]=await Promise.all([pdfjs.getDocument({url,rangeChunkSize:N.pdf_range_chunk_bytes,disableFontFace:false,disableAutoFetch:true,disableStream:true,cMapUrl:'/reader/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/reader/pdfjs/standard_fonts/',wasmUrl:'/reader/pdfjs/wasm/',isEvalSupported:false,enableXfa:false}).promise,sessionPromise]);session=loadedSession;
+ const earlyPdf=window.__bbEarlyBook?.url===url?window.__bbEarlyBook.cachedPromise:null;if(earlyPdf)delete window.__bbEarlyBook;
+ const cachedPdf=await(earlyPdf||(typeof readCachedBook==='function'?readCachedBook(url,cfg.cache?.name):Promise.resolve(null))).catch(()=>null);
+ const pdfSource=cachedPdf?{data:new Uint8Array(await cachedPdf.arrayBuffer())}:{url};
+ const [doc,loadedSession]=await Promise.all([pdfjs.getDocument({...pdfSource,rangeChunkSize:N.pdf_range_chunk_bytes,disableFontFace:false,disableAutoFetch:true,disableStream:true,cMapUrl:'/reader/pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/reader/pdfjs/standard_fonts/',wasmUrl:'/reader/pdfjs/wasm/',isEvalSupported:false,enableXfa:false}).promise,sessionPromise]);session=loadedSession;
  paper=configureReaderPaper({reader:cfg,session,getSpread:()=>curSpread,onChange:()=>{if(ready)applyMode();},onError:err=>{$('message').textContent=err.message;}});
  syncZoom=configureReaderZoom({label:L.zoom,choices:[['page-fit',L.fit_page],['page-width',L.fit_width],...cfg.navigation.pdf_scales.map(n=>[String(n),Math.round(n*100)+'%'])],value:fitScale(),format:n=>Math.round(Number(n)*100)+'%',change:v=>{viewer.currentScaleValue=v;rememberScale();},resetLabel:L.reset_view,reset:()=>{session.set('scale',null);paper.reset();applyMode();},onError:err=>{$('message').textContent=err.message;}});
 

@@ -5,11 +5,12 @@ import { IconClose } from "./Icons";
 interface BottomSheetProps {
   open: boolean;
   title: string;
+  tall?: boolean;
   onClose: () => void;
   children: ComponentChildren;
 }
 
-export function BottomSheet({ open, title, onClose, children }: BottomSheetProps): JSX.Element | null {
+export function BottomSheet({ open, title, tall = false, onClose, children }: BottomSheetProps): JSX.Element | null {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -33,7 +34,7 @@ export function BottomSheet({ open, title, onClose, children }: BottomSheetProps
       }}
     >
       <div
-        class="bb-sheet-anim w-full sm:max-w-md rounded-t-[var(--radius-lg)] sm:rounded-[var(--radius-lg)] overflow-hidden shadow-2xl max-h-[86dvh] flex flex-col"
+        class={`bb-sheet-anim w-full ${tall ? "sm:max-w-2xl max-h-[92dvh] min-h-[72dvh]" : "sm:max-w-md max-h-[86dvh]"} rounded-t-[var(--radius-lg)] sm:rounded-[var(--radius-lg)] overflow-hidden shadow-2xl flex flex-col`}
         style={{ background: "var(--color-background)", color: "var(--color-ink)" }}
       >
         <div

@@ -121,7 +121,7 @@ export function CatalogBookSheet({
   const activePreviewPage = previewPages[previewState.pageIdx];
 
   return (
-    <BottomSheet open title="Книга из каталога" onClose={onClose}>
+    <BottomSheet open tall title="Книга из каталога" onClose={onClose}>
       <div class="flex gap-4 items-start">
         <div class="w-24 shrink-0">
           <BookCover
@@ -260,12 +260,12 @@ export function CatalogBookSheet({
               <img
                 src={activePreviewPage.content}
                 alt={activePreviewPage.label}
-                class="w-full max-h-72 object-contain rounded-[var(--radius-sm)] border mx-auto block"
+                class="w-full max-h-[54dvh] object-contain rounded-[var(--radius-sm)] border mx-auto block"
                 style={{ borderColor: "var(--color-border)", background: "var(--color-surface)" }}
               />
             ) : (
               <div
-                class="p-3 rounded-[var(--radius-sm)] border text-xs leading-relaxed max-h-56 overflow-y-auto"
+                class="p-3 rounded-[var(--radius-sm)] border text-xs leading-relaxed max-h-[54dvh] overflow-y-auto"
                 style={{
                   borderColor: "var(--color-border)",
                   background: "var(--color-surface)",
@@ -377,6 +377,8 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
   const [selectedBook, setSelectedBook] = useState<CatalogBookEntry | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState<boolean>(false);
   const [filtersOpen, setFiltersOpen] = useState<boolean>(!embedded);
+  const [sortBy, setSortBy] = useState<string>(BOOKBRIDGE_CONFIG.catalog.sorts[0]?.id || "relevance");
+  const sentinelRef = useRef<HTMLDivElement>(null);
 
   const [opdsLabel, setOpdsLabel] = useState<string>("");
   const [opdsUrl, setOpdsUrl] = useState<string>("");
@@ -554,6 +556,27 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
     void runFetch(page + 1, true, controller, entries);
   };
 
+  // Automatic infinite pagination while scrolling (or when user sorts results).
+  useEffect(() => {
+    if (!hasMore || loading || loadingMore) return;
+    const node = sentinelRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (items) => {
+        if (items.some((i) => i.isIntersecting)) handleLoadMore();
+      },
+      { rootMargin: "400px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadingMore, page, entries.length]);
+
+  useEffect(() => {
+    if (sortBy !== "relevance" && hasMore && !loading && !loadingMore && entries.length < pageSize * 2) {
+      handleLoadMore();
+    }
+  }, [sortBy, hasMore, loading, loadingMore, entries.length]);
+
   const onSubmitSearch = (e: Event) => {
     e.preventDefault();
     setActiveQuery(queryInput.trim());
@@ -598,12 +621,21 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
   };
 
   const enabledAdapters = allAdapters.filter((a) => enabledIds.has(a.id));
-  const visibleEntries = entries.filter((item) => {
+  const filteredEntries = entries.filter((item) => {
     if (langFilter !== "all" && item.lang && item.lang.toLowerCase() !== langFilter) return false;
     if (formatFilter === "all") return true;
     const formats = item.variants?.length ? item.variants.map((v) => v.format.toLowerCase()) : [item.format.toLowerCase()];
     return formats.some((f) => matchesFormatFilter(f, formatFilter));
   });
+  const visibleEntries =
+    sortBy === "relevance"
+      ? filteredEntries
+      : [...filteredEntries].sort((a, b) => {
+          if (sortBy === "title") return a.title.localeCompare(b.title, undefined, { sensitivity: "base" });
+          if (sortBy === "author") return (a.author || "").localeCompare(b.author || "", undefined, { sensitivity: "base" });
+          if (sortBy === "year") return (b.year || 0) - (a.year || 0);
+          return 0;
+        });
 
   return (
     <div class={embedded ? "space-y-3" : "pb-24 lg:pb-10"}>
@@ -711,8 +743,21 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
               </button>
             ))}
           </div>
-          <div class="flex items-center gap-1.5" role="group" aria-label="Вид каталога">
-            {BOOKBRIDGE_CONFIG.ui.library.views.map((v) => (
+          <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Сортировка и вид каталога">
+            <select
+              id="catalogSort"
+              aria-label="Сортировка каталога"
+              class="bb-chip"
+              value={sortBy}
+              onChange={(e) => setSortBy((e.target as HTMLSelectElement).value)}
+            >
+              {BOOKBRIDGE_CONFIG.catalog.sorts.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            {BOOKBRIDGE_CONFIG.catalog.views.map((v) => (
               <button
                 key={v.id}
                 type="button"
@@ -907,7 +952,29 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
           </div>
         ) : (
           <>
-            {viewMode === "tiles" ? (
+            {viewMode === "compact" ? (
+              <div
+                id="catalogResults"
+                class="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8 gap-x-2.5 gap-y-3.5"
+              >
+                {visibleEntries.map((entry) => (
+                  <article key={entry.id} class="bb-book-card min-w-0">
+                    <button
+                      type="button"
+                      class="bb-cover-btn"
+                      data-catalog-entry={entry.id}
+                      title={entry.title}
+                      onClick={() => setSelectedBook(entry)}
+                    >
+                      <BookCover book={catalogCoverBook(entry)} imageUrl={entry.coverUrl} compact />
+                      <div class="mt-1 min-w-0 text-[11px] font-medium truncate" style={{ color: "var(--color-ink)" }}>
+                        {entry.title}
+                      </div>
+                    </button>
+                  </article>
+                ))}
+              </div>
+            ) : viewMode === "tiles" ? (
               <div
                 id="catalogResults"
                 class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-x-3.5 gap-y-5"
@@ -985,6 +1052,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
               </div>
             )}
 
+            <div id="catalogLoadSentinel" ref={sentinelRef} class="h-1" aria-hidden="true" />
             {hasMore && (
               <div class="pt-3 flex justify-center">
                 <button

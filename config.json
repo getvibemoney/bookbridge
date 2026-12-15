@@ -1997,7 +1997,12 @@
           "id": "chapter",
           "label": "Страницы главы"
         }
-      ]
+      ],
+      "cache": {
+        "name": "bookbridge-books-v1",
+        "max_book_bytes": 67108864,
+        "max_entries": 30
+      }
     },
     "default_view": "documents",
     "sheets": {
@@ -3519,6 +3524,41 @@
       "preview_page_chars": 1100,
       "preview_max_pdf_pages": 2
     },
+    "views": [
+      {
+        "id": "tiles",
+        "label": "Плитка",
+        "icon": "grid"
+      },
+      {
+        "id": "list",
+        "label": "Список",
+        "icon": "toc"
+      },
+      {
+        "id": "compact",
+        "label": "Обложки",
+        "icon": "grid"
+      }
+    ],
+    "sorts": [
+      {
+        "id": "relevance",
+        "label": "По релевантности"
+      },
+      {
+        "id": "title",
+        "label": "По названию"
+      },
+      {
+        "id": "author",
+        "label": "По автору"
+      },
+      {
+        "id": "year",
+        "label": "Сначала новые"
+      }
+    ],
     "adapters": [
       {
         "id": "standard_ebooks",
