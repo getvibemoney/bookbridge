@@ -5,13 +5,92 @@ import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { localAdapter, modeSignal } from "../state/store";
 
 const localCoverUrlCache = new Map<string, string>();
+const cloudCoverUrlCache = new Map<string, string>();
+const coverInflight = new Map<string, Promise<string | null>>();
+const loadedCoverUrls = new Set<string>();
+const failedCoverUrls = new Set<string>();
+const MAX_COVER_STATUS_CACHE = 600;
+const CLOUD_COVER_CACHE_NAME = "bookbridge-covers-v1";
+
+function markCoverStatus(set: Set<string>, other: Set<string>, url: string) {
+  other.delete(url);
+  if (set.has(url)) return;
+  set.add(url);
+  if (set.size > MAX_COVER_STATUS_CACHE) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) set.delete(oldest);
+  }
+}
 
 export function invalidateLocalCoverCache(bookId: string) {
-  const prev = localCoverUrlCache.get(bookId);
-  if (prev) {
-    URL.revokeObjectURL(prev);
-    localCoverUrlCache.delete(bookId);
+  for (const map of [localCoverUrlCache, cloudCoverUrlCache]) {
+    const prev = map.get(bookId);
+    if (prev) {
+      loadedCoverUrls.delete(prev);
+      failedCoverUrls.delete(prev);
+      URL.revokeObjectURL(prev);
+      map.delete(bookId);
+    }
   }
+  coverInflight.delete(`local:${bookId}`);
+  coverInflight.delete(`cloud:${bookId}`);
+  if (typeof caches !== "undefined") {
+    void caches.open(CLOUD_COVER_CACHE_NAME).then((c) => c.delete(`/api/library/cover?id=${encodeURIComponent(bookId)}`)).catch(() => {});
+  }
+}
+
+async function fetchCloudCoverBlobUrl(bookId: string): Promise<string | null> {
+  const existing = cloudCoverUrlCache.get(bookId);
+  if (existing) return existing;
+  const inflightKey = `cloud:${bookId}`;
+  const pending = coverInflight.get(inflightKey);
+  if (pending) return pending;
+
+  const url = `/api/library/cover?id=${encodeURIComponent(bookId)}`;
+  const task = (async (): Promise<string | null> => {
+    try {
+      let blob: Blob | null = null;
+      const cache = typeof caches !== "undefined" ? await caches.open(CLOUD_COVER_CACHE_NAME).catch(() => null) : null;
+      if (cache) {
+        const hit = await cache.match(url).catch(() => undefined);
+        if (hit && hit.ok) {
+          blob = await hit.blob();
+        }
+      }
+      if (!blob) {
+        const resp = await fetch(url, { credentials: "same-origin" });
+        if (resp.status === 204 || !resp.ok) return null;
+        if (cache && resp.status === 200) {
+          await cache.put(url, resp.clone()).catch(() => {});
+        }
+        blob = await resp.blob();
+      }
+      if (!blob || blob.size === 0) return null;
+      const again = cloudCoverUrlCache.get(bookId);
+      if (again) return again;
+      const objUrl = URL.createObjectURL(blob);
+      cloudCoverUrlCache.set(bookId, objUrl);
+      return objUrl;
+    } catch {
+      return null;
+    } finally {
+      coverInflight.delete(inflightKey);
+    }
+  })();
+
+  coverInflight.set(inflightKey, task);
+  return task;
+}
+
+function resolveCoverSrc(
+  book: Pick<BookRecord, "id" | "hasCover">,
+  mode: "local" | "cloud",
+  imageUrl?: string,
+): string | null {
+  if (imageUrl) return imageUrl;
+  if (!book.hasCover) return null;
+  if (mode === "cloud") return cloudCoverUrlCache.get(book.id) ?? null;
+  return localCoverUrlCache.get(book.id) ?? null;
 }
 
 function coverColor(seedStr: string): string {
@@ -36,43 +115,52 @@ export function BookCover({
 }): JSX.Element {
   const mode = modeSignal.value;
   const imgRef = useRef<HTMLImageElement>(null);
-  const [src, setSrc] = useState<string | null>(() => {
-    if (imageUrl) return imageUrl;
-    if (!book.hasCover) return null;
-    if (mode === "cloud") return `/api/library/cover?id=${encodeURIComponent(book.id)}`;
-    return localCoverUrlCache.get(book.id) ?? null;
-  });
-  const [imgLoaded, setImgLoaded] = useState(false);
-  const [imgFailed, setImgFailed] = useState(false);
+  const initialSrc = resolveCoverSrc(book, mode, imageUrl);
+  const [src, setSrc] = useState<string | null>(initialSrc);
+  const [imgLoaded, setImgLoaded] = useState<boolean>(() => Boolean(initialSrc && loadedCoverUrls.has(initialSrc)));
+  const [imgFailed, setImgFailed] = useState<boolean>(() => Boolean(initialSrc && failedCoverUrls.has(initialSrc)));
+  const [animateReveal, setAnimateReveal] = useState<boolean>(() => !(initialSrc && loadedCoverUrls.has(initialSrc)));
+  const prevSrcRef = useRef<string | null>(initialSrc);
 
   useEffect(() => {
-    setImgFailed(false);
-    setImgLoaded(false);
-    if (imageUrl) {
-      setSrc(imageUrl);
+    const applyNextSrc = (nextSrc: string | null) => {
+      if (nextSrc === prevSrcRef.current) return;
+      prevSrcRef.current = nextSrc;
+      const alreadyLoaded = Boolean(nextSrc && loadedCoverUrls.has(nextSrc));
+      const alreadyFailed = Boolean(nextSrc && failedCoverUrls.has(nextSrc));
+      setSrc(nextSrc);
+      setImgLoaded(alreadyLoaded);
+      setImgFailed(alreadyFailed);
+      setAnimateReveal(!alreadyLoaded);
+    };
+
+    const direct = resolveCoverSrc(book, mode, imageUrl);
+    if (direct || imageUrl || !book.hasCover) {
+      applyNextSrc(direct);
       return;
     }
-    if (!book.hasCover) {
-      setSrc(null);
-      return;
-    }
-    if (mode === "cloud") {
-      setSrc(`/api/library/cover?id=${encodeURIComponent(book.id)}`);
-      return;
-    }
-    const cached = localCoverUrlCache.get(book.id);
-    if (cached) {
-      setSrc(cached);
-      return;
-    }
+
     let alive = true;
+    if (mode === "cloud") {
+      void fetchCloudCoverBlobUrl(book.id).then((url) => {
+        if (alive) applyNextSrc(url);
+      });
+      return () => {
+        alive = false;
+      };
+    }
+
     localAdapter
       .getCoverBlob(book.id)
       .then((blob) => {
-        if (!alive || !blob) return;
-        const url = URL.createObjectURL(blob);
-        localCoverUrlCache.set(book.id, url);
-        setSrc(url);
+        if (!alive || !blob) {
+          if (alive) applyNextSrc(null);
+          return;
+        }
+        const existing = localCoverUrlCache.get(book.id);
+        const url = existing || URL.createObjectURL(blob);
+        if (!existing) localCoverUrlCache.set(book.id, url);
+        applyNextSrc(url);
       })
       .catch(() => {});
     return () => {
@@ -86,9 +174,13 @@ export function BookCover({
     const el = imgRef.current;
     if (!src || !el || !el.complete) return;
     if (el.naturalWidth >= minDim && el.naturalHeight >= minDim) {
+      markCoverStatus(loadedCoverUrls, failedCoverUrls, src);
       setImgLoaded(true);
+      setImgFailed(false);
     } else {
+      markCoverStatus(failedCoverUrls, loadedCoverUrls, src);
       setImgFailed(true);
+      setImgLoaded(false);
     }
   }, [src, minDim]);
 
@@ -140,21 +232,25 @@ export function BookCover({
           ref={imgRef}
           src={src!}
           alt=""
-          loading="lazy"
-          decoding="async"
+          loading={imgLoaded ? "eager" : "lazy"}
+          decoding={imgLoaded ? "sync" : "async"}
           referrerPolicy="no-referrer"
-          class="absolute inset-0 w-full h-full object-cover block transition-opacity duration-150"
+          class={animateReveal ? "absolute inset-0 w-full h-full object-cover block transition-opacity duration-150" : "absolute inset-0 w-full h-full object-cover block"}
           style={{ opacity: showImage ? 1 : 0 }}
           onLoad={(e) => {
             const el = e.currentTarget;
             if (el.naturalWidth < minDim || el.naturalHeight < minDim) {
+              if (src) markCoverStatus(failedCoverUrls, loadedCoverUrls, src);
               setImgFailed(true);
               setImgLoaded(false);
             } else {
+              if (src) markCoverStatus(loadedCoverUrls, failedCoverUrls, src);
               setImgLoaded(true);
+              setImgFailed(false);
             }
           }}
           onError={() => {
+            if (src) markCoverStatus(failedCoverUrls, loadedCoverUrls, src);
             setImgFailed(true);
             setImgLoaded(false);
           }}

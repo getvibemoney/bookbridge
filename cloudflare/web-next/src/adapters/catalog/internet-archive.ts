@@ -88,6 +88,8 @@ export class InternetArchiveAdapter implements CatalogAdapter {
   }
 
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
+    const page = Math.max(1, opts?.page ?? 1);
+    const pageSize = Math.max(10, opts?.pageSize ?? BOOKBRIDGE_CONFIG.catalog.federated.page_size ?? 40);
     const raw = (query.trim() || "classic").replace(/["()]/g, " ").replace(/\s+/g, " ").trim();
     const fieldExpr =
       opts?.searchField === "title"
@@ -103,13 +105,13 @@ export class InternetArchiveAdapter implements CatalogAdapter {
     if (opts?.format && opts.format !== "all") {
       if (opts.format === "djvu") terms.push("format:DjVu");
       else if (opts.format === "epub") terms.push("format:EPUB");
-      else if (opts.format === "pdf") terms.push('format:"Text PDF"');
+      else if (opts.format === "pdf") terms.push("format:PDF");
     }
     const params = new URLSearchParams({
       q: terms.join(" AND "),
       "fl[]": "identifier",
-      rows: "18",
-      page: "1",
+      rows: String(pageSize),
+      page: String(page),
       output: "json",
     });
     for (const field of ["title", "creator", "language", "format", "description", "isbn", "year"]) {
@@ -121,7 +123,7 @@ export class InternetArchiveAdapter implements CatalogAdapter {
     const data = (await resp.json()) as { response?: { docs?: IaDoc[] } };
     const mapped = this.mapDocs(data.response?.docs || [], opts?.format);
     const filtered = mapped.filter((entry) => matchesSearchField(entry, raw, opts?.searchField));
-    return (filtered.length ? filtered : mapped).slice(0, 14);
+    return filtered.length ? filtered : mapped;
   }
 
   async resolveBook(entry: CatalogBookEntry, signal?: AbortSignal): Promise<CatalogResolvedBook> {

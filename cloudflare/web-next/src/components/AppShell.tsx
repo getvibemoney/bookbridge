@@ -1,4 +1,5 @@
 import type { JSX } from "preact";
+import { useEffect, useRef } from "preact/hooks";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import {
   activeTabSignal,
@@ -33,6 +34,20 @@ export function AppShell(): JSX.Element {
   const toast = toastSignal.value;
   const toastAction = toastActionSignal.value;
 
+  const savedScrollRef = useRef(0);
+  const wasReadingRef = useRef(false);
+
+  useEffect(() => {
+    const isReading = Boolean(readingBook);
+    if (isReading && !wasReadingRef.current) {
+      savedScrollRef.current = window.scrollY;
+    } else if (!isReading && wasReadingRef.current) {
+      const y = savedScrollRef.current;
+      requestAnimationFrame(() => window.scrollTo(0, y));
+    }
+    wasReadingRef.current = isReading;
+  }, [readingBook]);
+
   const toastBanner = toast && (
     <div
       id="toast"
@@ -61,17 +76,9 @@ export function AppShell(): JSX.Element {
     </div>
   );
 
-  if (readingBook) {
-    return (
-      <>
-        <ReaderHost book={readingBook} />
-        {toastBanner}
-      </>
-    );
-  }
-
   return (
-    <div class="min-h-[100dvh] flex flex-col lg:flex-row">
+    <>
+      <div class={readingBook ? "hidden" : "min-h-[100dvh] flex flex-col lg:flex-row"} aria-hidden={Boolean(readingBook)}>
       {/* Desktop macOS Sidebar (>= 64rem / lg) */}
       <aside
         class="bb-sidebar lg:w-60 lg:shrink-0 lg:flex-col lg:sticky lg:top-0 lg:h-[100dvh] border-r p-3 gap-2"
@@ -171,9 +178,10 @@ export function AppShell(): JSX.Element {
           );
         })}
       </nav>
-
-      {/* Toast */}
-      {toastBanner}
     </div>
+    {readingBook && <ReaderHost book={readingBook} />}
+    {/* Toast */}
+    {toastBanner}
+    </>
   );
 }

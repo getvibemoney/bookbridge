@@ -37,6 +37,8 @@ export interface CatalogSearchOptions {
   format?: string;
   searchField?: CatalogSearchField;
   feedId?: string;
+  page?: number;
+  pageSize?: number;
   signal?: AbortSignal;
 }
 

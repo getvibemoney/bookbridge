@@ -58,7 +58,10 @@ export class ArxivAdapter implements CatalogAdapter {
   async browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
     if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return [];
     if (opts?.format && opts.format !== "all" && opts.format !== "pdf") return [];
-    const url = "https://export.arxiv.org/api/query?search_query=cat:cs.CL+OR+cat:math.HO&start=0&max_results=12&sortBy=submittedDate&sortOrder=descending";
+    const page = Math.max(1, opts?.page ?? 1);
+    const pageSize = Math.max(10, opts?.pageSize ?? BOOKBRIDGE_CONFIG.catalog.federated.page_size ?? 40);
+    const start = (page - 1) * pageSize;
+    const url = `https://export.arxiv.org/api/query?search_query=cat:cs.CL+OR+cat:math.HO&start=${start}&max_results=${pageSize}&sortBy=submittedDate&sortOrder=descending`;
     const resp = await catalogFetch(url, { signal: opts?.signal });
     return parseArxivAtom(await resp.text(), this.label, this.id);
   }
@@ -69,8 +72,11 @@ export class ArxivAdapter implements CatalogAdapter {
     const q = query.trim();
     if (!q) return this.browseFeatured(opts);
     if ((!opts?.lang || opts.lang === "all") && isNonLatinScriptQuery(q)) return [];
+    const page = Math.max(1, opts?.page ?? 1);
+    const pageSize = Math.max(10, opts?.pageSize ?? BOOKBRIDGE_CONFIG.catalog.federated.page_size ?? 40);
+    const start = (page - 1) * pageSize;
     const prefix = opts?.searchField === "title" ? "ti:" : opts?.searchField === "author" ? "au:" : "all:";
-    const url = `https://export.arxiv.org/api/query?search_query=${prefix}${encodeURIComponent(q)}&start=0&max_results=14&sortBy=relevance`;
+    const url = `https://export.arxiv.org/api/query?search_query=${prefix}${encodeURIComponent(q)}&start=${start}&max_results=${pageSize}&sortBy=relevance`;
     const resp = await catalogFetch(url, { signal: opts?.signal });
     return parseArxivAtom(await resp.text(), this.label, this.id);
   }

@@ -129,6 +129,7 @@ export class WikisourceAdapter implements CatalogAdapter {
   readonly languages = this.cfg.languages;
 
   async browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
+    if ((opts?.page ?? 1) > 1) return [];
     const lang = opts?.lang && opts.lang !== "all" ? opts.lang : "all";
     const starters = BOOKBRIDGE_CONFIG.catalog.starter_books.filter(
       (b) => b.adapter_id === "wikisource" && (lang === "all" || b.lang === lang),
@@ -168,6 +169,10 @@ export class WikisourceAdapter implements CatalogAdapter {
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
     const q = query.trim();
     if (!q) return this.browseFeatured(opts);
+    const page = Math.max(1, opts?.page ?? 1);
+    const pageSize = Math.max(10, opts?.pageSize ?? BOOKBRIDGE_CONFIG.catalog.federated.page_size ?? 40);
+    const srlimit = Math.min(50, pageSize);
+    const sroffset = (page - 1) * srlimit;
     const detected = detectQueryScriptLanguages(q);
     const supported = BOOKBRIDGE_CONFIG.languages as Record<string, string>;
     const lang =
@@ -176,7 +181,7 @@ export class WikisourceAdapter implements CatalogAdapter {
         : detected.find((c) => c in supported) || "en";
     const srsearch = opts?.searchField === "title" ? `intitle:${q}` : q;
     const runQuery = async (term: string) => {
-      const apiUrl = `https://${lang}.wikisource.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(term)}&srnamespace=0&srlimit=24&format=json`;
+      const apiUrl = `https://${lang}.wikisource.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(term)}&srnamespace=0&srlimit=${srlimit}&sroffset=${sroffset}&format=json`;
       const resp = await catalogFetch(apiUrl, { signal: opts?.signal });
       const data = (await resp.json()) as { query?: { search?: WikisourceSearchHit[] } };
       return data.query?.search || [];
@@ -203,7 +208,7 @@ export class WikisourceAdapter implements CatalogAdapter {
         };
       });
     const fieldFiltered = mapped.filter((entry) => matchesSearchField(entry, q, opts?.searchField));
-    return (fieldFiltered.length ? fieldFiltered : mapped).slice(0, 16);
+    return fieldFiltered.length ? fieldFiltered : mapped;
   }
 
   async resolveBook(entry: CatalogBookEntry): Promise<CatalogResolvedBook> {
@@ -243,7 +248,8 @@ export class WikisourceAdapter implements CatalogAdapter {
       }
 
       if (extracted.paragraphCount < 5 && subLinks.length > 0) {
-        const toFetch = subLinks.slice(0, 24);
+        const maxChapters = BOOKBRIDGE_CONFIG.catalog.federated.max_wikisource_chapters ?? 200;
+        const toFetch = subLinks.slice(0, maxChapters);
         for (let i = 0; i < toFetch.length; i += 4) {
           const batch = toFetch.slice(i, i + 4);
           const pages = await Promise.all(batch.map((p) => fetchWikiParse(lang, p, signal).catch(() => null)));

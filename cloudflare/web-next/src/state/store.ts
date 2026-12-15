@@ -1,7 +1,8 @@
-import { computed, signal } from "@preact/signals";
+import { computed, effect, signal } from "@preact/signals";
+import type { ProviderStreamStatus } from "../adapters/catalog/federated-search";
 import { downloadCatalogBook } from "../adapters/catalog/proxy-fetch";
 import { getCatalogAdapter } from "../adapters/catalog/registry";
-import type { CatalogBookEntry, CatalogResolvedBook } from "../adapters/catalog/types";
+import type { CatalogBookEntry, CatalogResolvedBook, CatalogSearchField } from "../adapters/catalog/types";
 import { CloudR2SyncAdapter } from "../adapters/storage/cloud-r2-adapter";
 import { LocalOpfsAdapter } from "../adapters/storage/local-opfs-adapter";
 import type { AiConfigState, AppearanceState, BookRecord, StorageAdapter, StorageUsage } from "../adapters/storage/types";
@@ -51,6 +52,43 @@ export const syncStatusSignal = signal<{ state: "local" | "online" | "offline" |
   state: "local",
   label: "Локально · Офлайн",
 });
+const LIBRARY_SEARCH_SESSION_KEY = "bookbridge.library.search";
+const CATALOG_SESSION_KEY = "bookbridge.catalog.session";
+
+function readSessionValue(key: string): string {
+  try {
+    return typeof sessionStorage !== "undefined" ? sessionStorage.getItem(key) || "" : "";
+  } catch {
+    return "";
+  }
+}
+
+function readCatalogSession(): {
+  queryInput?: string;
+  activeQuery?: string;
+  sourceId?: string;
+  langFilter?: string;
+  formatFilter?: string;
+  searchField?: CatalogSearchField;
+  selectedFeedId?: string;
+  entries?: CatalogBookEntry[];
+  statuses?: ProviderStreamStatus[];
+  page?: number;
+  hasMore?: boolean;
+  cacheKey?: string;
+} {
+  try {
+    const raw = readSessionValue(CATALOG_SESSION_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as ReturnType<typeof readCatalogSession>) : {};
+  } catch {
+    return {};
+  }
+}
+
+const initialCatalogSession = readCatalogSession();
+
 export const activeTabSignal = signal<AppTab>("library");
 export const librarySubTabSignal = signal<LibrarySubTab>("books");
 export const readingBookSignal = signal<BookRecord | null>(null);
@@ -58,7 +96,76 @@ export const booksSignal = signal<BookRecord[]>([]);
 export const loadingBooksSignal = signal<boolean>(true);
 export const uploadingSignal = signal<string>("");
 export const importingCatalogIdSignal = signal<string>("");
-export const searchQuerySignal = signal<string>("");
+export const searchQuerySignal = signal<string>(readSessionValue(LIBRARY_SEARCH_SESSION_KEY));
+export const catalogQueryInputSignal = signal<string>(initialCatalogSession.queryInput || "");
+export const catalogActiveQuerySignal = signal<string>(initialCatalogSession.activeQuery || "");
+export const catalogSourceIdSignal = signal<string>(initialCatalogSession.sourceId || "all");
+export const catalogLangFilterSignal = signal<string>(initialCatalogSession.langFilter || "all");
+export const catalogFormatFilterSignal = signal<string>(initialCatalogSession.formatFilter || "all");
+export const catalogSearchFieldSignal = signal<CatalogSearchField>(initialCatalogSession.searchField || "all");
+export const catalogSelectedFeedIdSignal = signal<string>(initialCatalogSession.selectedFeedId || "");
+export const catalogResultsCacheSignal = signal<{
+  key: string;
+  entries: CatalogBookEntry[];
+  statuses: ProviderStreamStatus[];
+  page: number;
+  hasMore: boolean;
+} | null>(
+  initialCatalogSession.cacheKey && Array.isArray(initialCatalogSession.entries)
+    ? {
+        key: initialCatalogSession.cacheKey,
+        entries: initialCatalogSession.entries,
+        statuses: Array.isArray(initialCatalogSession.statuses) ? initialCatalogSession.statuses : [],
+        page: initialCatalogSession.page || 1,
+        hasMore: Boolean(initialCatalogSession.hasMore),
+      }
+    : null,
+);
+
+effect(() => {
+  const q = searchQuerySignal.value;
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      if (q) sessionStorage.setItem(LIBRARY_SEARCH_SESSION_KEY, q);
+      else sessionStorage.removeItem(LIBRARY_SEARCH_SESSION_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors.
+  }
+});
+
+effect(() => {
+  const cache = catalogResultsCacheSignal.value;
+  const payload = {
+    queryInput: catalogQueryInputSignal.value,
+    activeQuery: catalogActiveQuerySignal.value,
+    sourceId: catalogSourceIdSignal.value,
+    langFilter: catalogLangFilterSignal.value,
+    formatFilter: catalogFormatFilterSignal.value,
+    searchField: catalogSearchFieldSignal.value,
+    selectedFeedId: catalogSelectedFeedIdSignal.value,
+    cacheKey: cache?.key || "",
+    entries: cache?.entries?.slice(0, 120) || [],
+    statuses: cache?.statuses || [],
+    page: cache?.page || 1,
+    hasMore: cache?.hasMore || false,
+  };
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(CATALOG_SESSION_KEY, JSON.stringify(payload));
+    }
+  } catch {
+    // Ignore storage quota errors (retry without cached entries if oversized).
+    try {
+      sessionStorage.setItem(
+        CATALOG_SESSION_KEY,
+        JSON.stringify({ ...payload, cacheKey: "", entries: [], statuses: [] }),
+      );
+    } catch {
+      // Ignore.
+    }
+  }
+});
 export const filterChipSignal = signal<FilterChip>("all");
 export const formatFilterSignal = signal<string>("all");
 export const showTrashSignal = signal<boolean>(false);

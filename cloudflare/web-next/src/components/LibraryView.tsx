@@ -21,6 +21,7 @@ import {
   openBookInReader,
   openCatalogTab,
   quickDarkSignal,
+  readingBookSignal,
   refreshBooks,
   searchQuerySignal,
   showTrashSignal,
@@ -91,7 +92,7 @@ export function LibraryView(): JSX.Element {
 
   useEffect(() => {
     let dragDepth = 0;
-    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types || []).includes("Files");
+    const hasFiles = (e: DragEvent) => !readingBookSignal.value && Array.from(e.dataTransfer?.types || []).includes("Files");
     const onDragEnter = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();

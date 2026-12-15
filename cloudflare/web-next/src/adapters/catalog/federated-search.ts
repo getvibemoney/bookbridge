@@ -19,6 +19,8 @@ export interface FederatedStreamUpdate {
   entries: CatalogBookEntry[];
   statuses: ProviderStreamStatus[];
   done: boolean;
+  page: number;
+  hasMore: boolean;
 }
 
 function formatRank(format: string): number {
@@ -106,6 +108,7 @@ export function deduplicateCatalogEntries(entries: CatalogBookEntry[]): CatalogB
     const primary = preferNew ? item : existing;
     byKey.set(key, {
       ...primary,
+      id: existing.id,
       coverUrl: primary.coverUrl || existing.coverUrl || item.coverUrl,
       summary: primary.summary || existing.summary || item.summary,
       isbn: primary.isbn || existing.isbn || item.isbn,
@@ -138,11 +141,14 @@ function withTimeoutSignal(outer?: AbortSignal, timeoutMs = 12_000): { signal: A
 export async function streamFederatedSearch(
   adapters: readonly CatalogAdapter[],
   query: string,
-  opts: CatalogSearchOptions & { timeoutMs?: number },
+  opts: CatalogSearchOptions & { timeoutMs?: number; existingEntries?: CatalogBookEntry[] },
   onUpdate: (update: FederatedStreamUpdate) => void,
 ): Promise<void> {
+  const page = Math.max(1, opts.page ?? 1);
+  const pageSize = Math.max(10, opts.pageSize ?? BOOKBRIDGE_CONFIG.catalog.federated.page_size ?? 40);
+  const baseEntries = opts.existingEntries || [];
   if (adapters.length === 0) {
-    onUpdate({ entries: [], statuses: [], done: true });
+    onUpdate({ entries: baseEntries, statuses: [], done: true, page, hasMore: false });
     return;
   }
 
@@ -153,20 +159,24 @@ export async function streamFederatedSearch(
     state: "pending",
     count: 0,
   }));
-  const rawCollected: CatalogBookEntry[] = [];
+  const rawCollected: CatalogBookEntry[] = [...baseEntries];
+  const prevCount = deduplicateCatalogEntries(baseEntries).length;
   let finished = 0;
+  let maybeMore = false;
+  const moreThreshold = Math.min(12, Math.floor(pageSize * 0.4));
 
-  onUpdate({ entries: [], statuses: [...statuses], done: false });
+  onUpdate({ entries: baseEntries, statuses: [...statuses], done: false, page, hasMore: false });
 
   await Promise.all(
     adapters.map(async (adapter, idx) => {
       const { signal, cleanup } = withTimeoutSignal(opts.signal, timeoutMs);
       try {
         const rows = query.trim()
-          ? await adapter.search(query, { ...opts, signal })
-          : await adapter.browseFeatured({ ...opts, signal });
+          ? await adapter.search(query, { ...opts, page, pageSize, signal })
+          : await adapter.browseFeatured({ ...opts, page, pageSize, signal });
         if (opts.signal?.aborted) return;
         rawCollected.push(...rows);
+        if (rows.length >= moreThreshold) maybeMore = true;
         statuses[idx] = {
           id: adapter.id,
           label: adapter.label,
@@ -186,10 +196,15 @@ export async function streamFederatedSearch(
         cleanup();
         finished++;
         if (!opts.signal?.aborted) {
+          const deduped = deduplicateCatalogEntries(rawCollected);
+          const done = finished === adapters.length;
+          const gained = deduped.length > prevCount;
           onUpdate({
-            entries: deduplicateCatalogEntries(rawCollected),
+            entries: deduped,
             statuses: [...statuses],
-            done: finished === adapters.length,
+            done,
+            page,
+            hasMore: maybeMore && (!done || gained || page === 1),
           });
         }
       }

@@ -65,18 +65,22 @@ export class OpenLibraryAdapter implements CatalogAdapter {
 
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
     const q = query.trim() || "classic";
+    const page = Math.max(1, opts?.page ?? 1);
+    const pageSize = Math.max(10, opts?.pageSize ?? BOOKBRIDGE_CONFIG.catalog.federated.page_size ?? 40);
+    const timeoutMs = BOOKBRIDGE_CONFIG.catalog.federated.adapter_timeout_ms ?? 12_000;
     const fieldParam = opts?.searchField === "title" ? "title" : opts?.searchField === "author" ? "author" : "q";
     const runQuery = async (strictPublic: boolean) => {
       const params = new URLSearchParams({
         [fieldParam]: q,
         has_fulltext: "true",
-        limit: "18",
+        limit: String(pageSize),
+        page: String(page),
         fields: "key,title,author_name,cover_i,ia,language,first_publish_year,ebook_access",
       });
       if (strictPublic) params.set("ebook_access", "public");
       const iso3 = toIso3(opts?.lang);
       if (iso3) params.set("language", iso3);
-      const timer = AbortSignal.timeout(6000);
+      const timer = AbortSignal.timeout(timeoutMs);
       const sig = opts?.signal && typeof AbortSignal.any === "function" ? AbortSignal.any([opts.signal, timer]) : opts?.signal || timer;
       const resp = await catalogFetch(`https://openlibrary.org/search.json?${params.toString()}`, {
         signal: sig,
@@ -87,7 +91,7 @@ export class OpenLibraryAdapter implements CatalogAdapter {
     let results = await runQuery(true);
     if (results.length === 0) results = await runQuery(false);
     const filtered = results.filter((entry) => matchesSearchField(entry, q, opts?.searchField));
-    return (filtered.length ? filtered : results).slice(0, 16);
+    return filtered.length ? filtered : results;
   }
 
   async resolveBook(entry: CatalogBookEntry, signal?: AbortSignal): Promise<CatalogResolvedBook> {

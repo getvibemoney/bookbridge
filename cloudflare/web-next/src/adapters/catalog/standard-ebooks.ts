@@ -24,6 +24,7 @@ export class StandardEbooksAdapter implements CatalogAdapter {
   readonly languages = this.cfg.languages;
 
   async browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
+    if ((opts?.page ?? 1) > 1) return [];
     if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return [];
     const resp = await catalogFetch(`${BASE}/feeds/atom/new-releases`, { signal: opts?.signal });
     const xmlText = await resp.text();
@@ -31,7 +32,7 @@ export class StandardEbooksAdapter implements CatalogAdapter {
     const entries = Array.from(doc.getElementsByTagNameNS("*", "entry"));
 
     const results: CatalogBookEntry[] = [];
-    for (const entry of entries.slice(0, 20)) {
+    for (const entry of entries) {
       const id = entry.getElementsByTagNameNS("*", "id")[0]?.textContent?.trim() || "";
       const title = entry.getElementsByTagNameNS("*", "title")[0]?.textContent?.trim() || "";
       const author =
@@ -76,13 +77,15 @@ export class StandardEbooksAdapter implements CatalogAdapter {
     if (!q) return this.browseFeatured(opts);
     if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return [];
     if ((!opts?.lang || opts.lang === "all") && isNonLatinScriptQuery(q)) return [];
-    const resp = await catalogFetch(`${BASE}/ebooks?query=${encodeURIComponent(q)}`, { signal: opts?.signal });
+    const page = Math.max(1, opts?.page ?? 1);
+    const pageParam = page > 1 ? `&page=${page}` : "";
+    const resp = await catalogFetch(`${BASE}/ebooks?query=${encodeURIComponent(q)}${pageParam}`, { signal: opts?.signal });
     const htmlText = await resp.text();
     const doc = new DOMParser().parseFromString(htmlText, "text/html");
     const items = Array.from(doc.querySelectorAll("ol.ebooks-list > li[about]"));
 
     const results: CatalogBookEntry[] = [];
-    for (const li of items.slice(0, 20)) {
+    for (const li of items) {
       const slug = li.getAttribute("about") || "";
       const title =
         li.querySelector('p a[property="schema:url"] span[property="schema:name"]')?.textContent?.trim() ||

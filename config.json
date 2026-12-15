@@ -3505,6 +3505,8 @@
     "federated": {
       "adapter_timeout_ms": 12000,
       "gutendex_fallback_timeout_ms": 4500,
+      "page_size": 40,
+      "max_wikisource_chapters": 200,
       "max_variants_per_book": 6,
       "preview_max_chars": 3600,
       "preview_page_chars": 1100,

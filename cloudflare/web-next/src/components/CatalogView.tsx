@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { streamFederatedSearch, type ProviderStreamStatus } from "../adapters/catalog/federated-search";
+import { deduplicateCatalogEntries, streamFederatedSearch, type ProviderStreamStatus } from "../adapters/catalog/federated-search";
 import { listOpdsFeeds, removeOpdsFeed, saveOpdsFeed } from "../adapters/catalog/opds-universal";
 import { CATALOG_LANGUAGES } from "../adapters/catalog/languages";
 import { loadCatalogBookRamPreview, type RamPreviewResult } from "../adapters/catalog/ram-preview";
@@ -18,10 +18,21 @@ import { matchesFormatFilter } from "../lib/formats";
 import {
   FORMAT_FILTERS,
   activeTabSignal,
+  catalogActiveQuerySignal,
+  catalogFormatFilterSignal,
+  catalogLangFilterSignal,
+  catalogQueryInputSignal,
+  catalogResultsCacheSignal,
+  catalogSearchFieldSignal,
+  catalogSelectedFeedIdSignal,
+  catalogSourceIdSignal,
   importCatalogBook,
   importingCatalogIdSignal,
   librarySubTabSignal,
+  setViewMode,
   showToast,
+  viewModeSignal,
+  type ViewMode,
 } from "../state/store";
 import { BookCover } from "./BookCover";
 import { BottomSheet } from "./BottomSheet";
@@ -37,6 +48,19 @@ const SEARCH_FIELDS: ReadonlyArray<{ id: CatalogSearchField; label: string }> = 
   { id: "title", label: "Название" },
   { id: "author", label: "Автор" },
 ];
+
+function catalogCoverBook(entry: CatalogBookEntry) {
+  return {
+    id: entry.id,
+    sha256: entry.id,
+    title: entry.title,
+    author: entry.author,
+    name: entry.title,
+    format: entry.format,
+    progress: 0,
+    hasCover: false,
+  };
+}
 
 export function CatalogBookSheet({
   entry,
@@ -101,16 +125,7 @@ export function CatalogBookSheet({
       <div class="flex gap-4 items-start">
         <div class="w-24 shrink-0">
           <BookCover
-            book={{
-              id: activeEntry.id,
-              sha256: activeEntry.id,
-              title: activeEntry.title,
-              author: activeEntry.author,
-              name: activeEntry.title,
-              format: activeEntry.format,
-              progress: 0,
-              hasCover: false,
-            }}
+            book={catalogCoverBook(activeEntry)}
             imageUrl={activeEntry.coverUrl || entry.coverUrl}
             compact
           />
@@ -321,26 +336,53 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
   const [enabledIds, setEnabledIds] = useState<Set<string>>(
     () => new Set(allAdapters.filter((a) => a.enabledByDefault).map((a) => a.id)),
   );
-  const [sourceId, setSourceId] = useState<string>("all");
-  const [langFilter, setLangFilter] = useState<string>("all");
-  const [formatFilter, setFormatFilter] = useState<string>("all");
-  const [searchField, setSearchField] = useState<CatalogSearchField>("all");
-  const [queryInput, setQueryInput] = useState<string>("");
-  const [activeQuery, setActiveQuery] = useState<string>("");
-  const [entries, setEntries] = useState<CatalogBookEntry[]>(() => getStarterCatalogBooks());
-  const [streamStatuses, setStreamStatuses] = useState<ProviderStreamStatus[]>([]);
+  const sourceId = catalogSourceIdSignal.value;
+  const langFilter = catalogLangFilterSignal.value;
+  const formatFilter = catalogFormatFilterSignal.value;
+  const searchField = catalogSearchFieldSignal.value;
+  const queryInput = catalogQueryInputSignal.value;
+  const activeQuery = catalogActiveQuerySignal.value;
+  const selectedFeedId = catalogSelectedFeedIdSignal.value;
+  const viewMode = viewModeSignal.value;
+
+  const setSourceId = (v: string) => { catalogSourceIdSignal.value = v; };
+  const setLangFilter = (v: string) => { catalogLangFilterSignal.value = v; };
+  const setFormatFilter = (v: string) => { catalogFormatFilterSignal.value = v; };
+  const setSearchField = (v: CatalogSearchField) => { catalogSearchFieldSignal.value = v; };
+  const setQueryInput = (v: string) => { catalogQueryInputSignal.value = v; };
+  const setActiveQuery = (v: string) => { catalogActiveQuerySignal.value = v; };
+  const setSelectedFeedId = (v: string) => { catalogSelectedFeedIdSignal.value = v; };
+
+  const [opdsFeeds, setOpdsFeeds] = useState<CustomOpdsFeed[]>([]);
+  const cacheKey = JSON.stringify([
+    sourceId,
+    langFilter,
+    formatFilter,
+    searchField,
+    activeQuery.trim(),
+    selectedFeedId,
+    [...enabledIds].sort(),
+    opdsFeeds.length,
+  ]);
+  const initialCache = catalogResultsCacheSignal.peek();
+  const initialHit = initialCache?.key === cacheKey ? initialCache : null;
+
+  const [entries, setEntries] = useState<CatalogBookEntry[]>(() => initialHit?.entries ?? getStarterCatalogBooks());
+  const [streamStatuses, setStreamStatuses] = useState<ProviderStreamStatus[]>(() => initialHit?.statuses ?? []);
+  const [page, setPage] = useState<number>(() => initialHit?.page ?? 1);
+  const [hasMore, setHasMore] = useState<boolean>(() => initialHit?.hasMore ?? false);
+  const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [selectedBook, setSelectedBook] = useState<CatalogBookEntry | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState<boolean>(false);
   const [filtersOpen, setFiltersOpen] = useState<boolean>(!embedded);
 
-  const [opdsFeeds, setOpdsFeeds] = useState<CustomOpdsFeed[]>([]);
-  const [selectedFeedId, setSelectedFeedId] = useState<string>("");
   const [opdsLabel, setOpdsLabel] = useState<string>("");
   const [opdsUrl, setOpdsUrl] = useState<string>("");
   const [opdsUser, setOpdsUser] = useState<string>("");
   const [opdsPass, setOpdsPass] = useState<string>("");
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const refreshOpdsFeeds = async () => {
     const list = await listOpdsFeeds();
@@ -358,10 +400,25 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
     void refreshOpdsFeeds().catch(() => {});
   }, []);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const load = async () => {
-      setErrorMsg("");
+  const pageSize = BOOKBRIDGE_CONFIG.catalog.federated.page_size ?? 40;
+  const moreThreshold = Math.min(12, Math.floor(pageSize * 0.4));
+
+  const runFetch = async (targetPage: number, append: boolean, controller: AbortController, baseEntries: CatalogBookEntry[]) => {
+    setErrorMsg("");
+    if (append) setLoadingMore(true);
+    else setLoading(true);
+
+    const commitCache = (nextEntries: CatalogBookEntry[], nextStatuses: ProviderStreamStatus[], nextHasMore: boolean) => {
+      catalogResultsCacheSignal.value = {
+        key: cacheKey,
+        entries: nextEntries,
+        statuses: nextStatuses,
+        page: targetPage,
+        hasMore: nextHasMore,
+      };
+    };
+
+    try {
       if (sourceId === "all") {
         const starters = getStarterCatalogBooks().filter(
           (b) =>
@@ -372,10 +429,13 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
         if (!activeQuery.trim()) {
           setStreamStatuses([]);
           setEntries(starters);
+          setPage(1);
+          setHasMore(false);
           setLoading(false);
+          setLoadingMore(false);
+          commitCache(starters, [], false);
           return;
         }
-        setLoading(true);
         const searchTargets = allAdapters.filter(
           (a) => enabledIds.has(a.id) && (a.id !== "opds" || opdsFeeds.length > 0),
         );
@@ -387,6 +447,9 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
             format: formatFilter,
             searchField,
             feedId: selectedFeedId || undefined,
+            page: targetPage,
+            pageSize,
+            existingEntries: append ? baseEntries : [],
             signal: controller.signal,
             timeoutMs: BOOKBRIDGE_CONFIG.catalog.federated.adapter_timeout_ms,
           },
@@ -394,9 +457,13 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
             if (controller.signal.aborted) return;
             setStreamStatuses(update.statuses);
             setEntries(update.entries);
+            setPage(update.page);
+            setHasMore(update.hasMore);
             if (update.entries.length > 0) setLoading(false);
             if (update.done) {
               setLoading(false);
+              setLoadingMore(false);
+              commitCache(update.entries, update.statuses, update.hasMore);
               if (update.entries.length === 0) {
                 const firstErr = update.statuses.find((s) => s.state === "error")?.error;
                 if (firstErr) setErrorMsg(firstErr);
@@ -412,40 +479,80 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
       if (adapter.id === "opds" && opdsFeeds.length === 0) {
         setStreamStatuses([]);
         setEntries([]);
+        setPage(1);
+        setHasMore(false);
         setLoading(false);
+        setLoadingMore(false);
         return;
       }
 
-      setLoading(true);
       setStreamStatuses([{ id: adapter.id, label: adapter.label, state: "pending", count: 0 }]);
-      try {
-        const opts = {
-          lang: langFilter,
-          format: formatFilter,
-          searchField,
-          feedId: selectedFeedId || undefined,
-          signal: controller.signal,
-        };
-        const items = activeQuery.trim()
-          ? await adapter.search(activeQuery, opts)
-          : await adapter.browseFeatured(opts);
-        if (controller.signal.aborted) return;
-        setEntries(items);
-        setStreamStatuses([{ id: adapter.id, label: adapter.label, state: "done", count: items.length }]);
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        setEntries([]);
-        const msg = err instanceof Error ? err.message : String(err);
-        setErrorMsg(msg);
-        setStreamStatuses([{ id: adapter.id, label: adapter.label, state: "error", count: 0, error: msg }]);
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
+      const opts = {
+        lang: langFilter,
+        format: formatFilter,
+        searchField,
+        feedId: selectedFeedId || undefined,
+        page: targetPage,
+        pageSize,
+        signal: controller.signal,
+      };
+      const items = activeQuery.trim()
+        ? await adapter.search(activeQuery, opts)
+        : await adapter.browseFeatured(opts);
+      if (controller.signal.aborted) return;
+      const merged = append ? deduplicateCatalogEntries([...baseEntries, ...items]) : items;
+      const nextHasMore = items.length >= moreThreshold && (!append || merged.length > baseEntries.length);
+      const nextStatuses: ProviderStreamStatus[] = [
+        { id: adapter.id, label: adapter.label, state: "done", count: items.length },
+      ];
+      setEntries(merged);
+      setPage(targetPage);
+      setHasMore(nextHasMore);
+      setStreamStatuses(nextStatuses);
+      commitCache(merged, nextStatuses, nextHasMore);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      if (!append) setEntries([]);
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      setStreamStatuses((prev) =>
+        prev.length
+          ? prev.map((s) => (s.id === sourceId ? { ...s, state: "error", error: msg } : s))
+          : [{ id: sourceId, label: sourceId, state: "error", count: 0, error: msg }],
+      );
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setLoadingMore(false);
       }
-    };
+    }
+  };
 
-    void load();
+  useEffect(() => {
+    const cached = catalogResultsCacheSignal.peek();
+    if (cached && cached.key === cacheKey) {
+      setEntries(cached.entries);
+      setStreamStatuses(cached.statuses);
+      setPage(cached.page);
+      setHasMore(cached.hasMore);
+      setLoading(false);
+      setLoadingMore(false);
+      return;
+    }
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    void runFetch(1, false, controller, []);
     return () => controller.abort();
-  }, [sourceId, langFilter, formatFilter, searchField, activeQuery, enabledIds, selectedFeedId, opdsFeeds.length]);
+  }, [cacheKey]);
+
+  const handleLoadMore = () => {
+    if (loading || loadingMore || !hasMore) return;
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    void runFetch(page + 1, true, controller, entries);
+  };
 
   const onSubmitSearch = (e: Event) => {
     e.preventDefault();
@@ -588,20 +695,36 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
           )}
         </form>
 
-        {/* Search Field Scope (All / Title / Author) & Source Chips */}
-        <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Поле поиска">
-          {SEARCH_FIELDS.map((sf) => (
-            <button
-              key={sf.id}
-              type="button"
-              class="bb-chip"
-              data-search-field={sf.id}
-              aria-pressed={searchField === sf.id}
-              onClick={() => setSearchField(sf.id)}
-            >
-              {sf.label}
-            </button>
-          ))}
+        {/* Search Field Scope (All / Title / Author) & View Mode (Tiles / List from SSOT) */}
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Поле поиска">
+            {SEARCH_FIELDS.map((sf) => (
+              <button
+                key={sf.id}
+                type="button"
+                class="bb-chip"
+                data-search-field={sf.id}
+                aria-pressed={searchField === sf.id}
+                onClick={() => setSearchField(sf.id)}
+              >
+                {sf.label}
+              </button>
+            ))}
+          </div>
+          <div class="flex items-center gap-1.5" role="group" aria-label="Вид каталога">
+            {BOOKBRIDGE_CONFIG.ui.library.views.map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                class="bb-chip"
+                data-catalog-view={v.id}
+                aria-pressed={viewMode === v.id}
+                onClick={() => setViewMode(v.id as ViewMode)}
+              >
+                {v.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Source Chips */}
@@ -783,52 +906,99 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
             </p>
           </div>
         ) : (
-          <div
-            id="catalogResults"
-            class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-x-3.5 gap-y-5"
-          >
-            {visibleEntries.map((entry) => {
-              const formatBadge = entry.variants?.length
-                ? [...new Set(entry.variants.map((v) => v.format.toUpperCase()))].join(" · ")
-                : entry.format.toUpperCase();
-              return (
-                <article key={entry.id} class="bb-book-card min-w-0">
-                  <button
-                    type="button"
-                    class="bb-cover-btn"
-                    data-catalog-entry={entry.id}
-                    onClick={() => setSelectedBook(entry)}
-                  >
-                    <BookCover
-                      book={{
-                        id: entry.id,
-                        sha256: entry.id,
-                        title: entry.title,
-                        author: entry.author,
-                        name: entry.title,
-                        format: entry.format,
-                        progress: 0,
-                        hasCover: false,
-                      }}
-                      imageUrl={entry.coverUrl}
-                    />
-                    <div class="mt-2 min-w-0">
-                      <div class="text-xs sm:text-sm font-semibold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
-                        {entry.title}
+          <>
+            {viewMode === "tiles" ? (
+              <div
+                id="catalogResults"
+                class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-x-3.5 gap-y-5"
+              >
+                {visibleEntries.map((entry) => {
+                  const formatBadge = entry.variants?.length
+                    ? [...new Set(entry.variants.map((v) => v.format.toUpperCase()))].join(" · ")
+                    : entry.format.toUpperCase();
+                  return (
+                    <article key={entry.id} class="bb-book-card min-w-0">
+                      <button
+                        type="button"
+                        class="bb-cover-btn"
+                        data-catalog-entry={entry.id}
+                        onClick={() => setSelectedBook(entry)}
+                      >
+                        <BookCover book={catalogCoverBook(entry)} imageUrl={entry.coverUrl} />
+                        <div class="mt-2 min-w-0">
+                          <div class="text-xs sm:text-sm font-semibold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
+                            {entry.title}
+                          </div>
+                          <div class="text-[11px] truncate mt-0.5" style={{ color: "var(--color-muted)" }}>
+                            {entry.author || entry.sourceLabel || formatBadge}
+                          </div>
+                          <div class="text-[11px] font-semibold uppercase truncate mt-0.5" style={{ color: "var(--color-primary-text)" }}>
+                            {formatBadge}
+                            {entry.sources && entry.sources.length > 1 ? ` · ${entry.sources.length} ист.` : ""}
+                          </div>
+                        </div>
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <div
+                id="catalogResults"
+                class="rounded-[var(--radius-lg)] border overflow-hidden divide-y"
+                style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
+              >
+                {visibleEntries.map((entry) => {
+                  const formatBadge = entry.variants?.length
+                    ? [...new Set(entry.variants.map((v) => v.format.toUpperCase()))].join(" · ")
+                    : entry.format.toUpperCase();
+                  const meta = [
+                    entry.author,
+                    formatBadge,
+                    formatFileSize(entry.sizeBytes),
+                    entry.sources?.length ? entry.sources.join(", ") : entry.sourceLabel,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      class="bb-list-row-btn w-full text-left"
+                      data-catalog-entry={entry.id}
+                      onClick={() => setSelectedBook(entry)}
+                    >
+                      <div class="w-12 shrink-0">
+                        <BookCover book={catalogCoverBook(entry)} imageUrl={entry.coverUrl} mini />
                       </div>
-                      <div class="text-[11px] truncate mt-0.5" style={{ color: "var(--color-muted)" }}>
-                        {entry.author || entry.sourceLabel || formatBadge}
+                      <div class="min-w-0 flex-1 space-y-1">
+                        <div class="text-sm font-semibold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
+                          {entry.title}
+                        </div>
+                        <div class="text-xs truncate italic tabular-nums" style={{ color: "var(--color-muted)" }}>
+                          {meta}
+                        </div>
                       </div>
-                      <div class="text-[11px] font-semibold uppercase truncate mt-0.5" style={{ color: "var(--color-primary-text)" }}>
-                        {formatBadge}
-                        {entry.sources && entry.sources.length > 1 ? ` · ${entry.sources.length} ист.` : ""}
-                      </div>
-                    </div>
-                  </button>
-                </article>
-              );
-            })}
-          </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {hasMore && (
+              <div class="pt-3 flex justify-center">
+                <button
+                  id="catalogLoadMore"
+                  type="button"
+                  disabled={loadingMore}
+                  class="bb-pill-btn bb-pill-btn-soft"
+                  onClick={handleLoadMore}
+                >
+                  {loadingMore ? "Загружаю ещё…" : "Загрузить ещё"}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
 

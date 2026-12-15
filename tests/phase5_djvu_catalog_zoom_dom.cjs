@@ -724,3 +724,338 @@ test('Wave 3 SSOT formats, 32-language multilingual search, and Apple HIG icon p
   const popSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/SelectionPopover.tsx'), 'utf8');
   assert.ok(!popSrc.includes('🔊'), 'SelectionPopover must use SVG IconSpeaker instead of raw emoji');
 });
+
+test('FB2 parser preserves annotations, body paragraphs, poem inline markup, and non-notes secondary bodies', async () => {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'http://127.0.0.1:8765/',
+    runScripts: 'outside-only',
+  });
+  const w = dom.window;
+  const prev = { window: global.window, document: global.document, DOMParser: global.DOMParser, Blob: global.Blob, URL: global.URL };
+  Object.assign(global, {
+    window: w,
+    document: w.document,
+    DOMParser: w.DOMParser,
+    Blob: w.Blob,
+    URL: { createObjectURL: () => 'blob:fb2-test', revokeObjectURL: () => {} },
+  });
+  try {
+    const { makeFB2 } = await import(`${pathToFileURL(path.join(ROOT, 'static/reader/foliate/fb2.js')).href}?t=${Date.now()}`);
+    const fb2Xml = `<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <description><title-info><book-title>Test</book-title><lang>ru</lang></title-info></description>
+  <body>
+    <p>Direct body intro</p>
+    <section>
+      <title><p>Глава 1</p></title>
+      <annotation><p>Important annotation text</p></annotation>
+      <poem><stanza><v>Line with <emphasis>italic</emphasis> word</v></stanza></poem>
+      <date>2026</date>
+    </section>
+  </body>
+  <body>
+    <section><title><p>Часть 2</p></title><p>Second body linear text</p></section>
+  </body>
+  <body name="notes">
+    <section id="n1"><p>Footnote text</p></section>
+  </body>
+</FictionBook>`;
+    const blob = { arrayBuffer: async () => new TextEncoder().encode(fb2Xml).buffer };
+    const book = await makeFB2(blob);
+    assert.equal(book.sections.length, 4, 'must emit direct body p, section 1, linear body 2 section, and notes body');
+    assert.notEqual(book.sections[2].linear, 'no', 'second non-notes body must remain linear');
+    assert.equal(book.sections[3].linear, 'no', 'notes body must remain linear: no');
+
+    const sec1Doc = book.sections[1].createDocument();
+    const sec1Text = sec1Doc.body.textContent;
+    assert.match(sec1Text, /Important annotation text/, 'annotation contents must not be dropped');
+    assert.match(sec1Text, /Line with italic word/, 'poem line text must preserve inline elements');
+    assert.match(sec1Text, /2026/, 'date inside section must be preserved');
+    assert.ok(sec1Doc.querySelector('em'), 'emphasis inside <v> must convert to <em>');
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete global[k];
+      else global[k] = v;
+    }
+    w.close();
+  }
+});
+
+test('Paginator, paper zoom guard, mobile bilingual tile, and catalog search/covers/persistence contracts', async () => {
+  const dom = new JSDOM(
+    '<main id="readingSurface"><div id="viewerContainer"><div id="viewer"></div></div></main><select id="paperFormat"></select><span id="paperLabel"></span>',
+    { url: 'http://127.0.0.1:8765/', runScripts: 'outside-only' },
+  );
+  const w = dom.window;
+  const d = w.document;
+  const prev = { window: global.window, document: global.document, ResizeObserver: global.ResizeObserver };
+  Object.assign(global, {
+    window: w,
+    document: d,
+    ResizeObserver: class { observe() {} disconnect() {} },
+  });
+  d.getElementById('readingSurface').getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 700 });
+  try {
+    const { configureReaderPaper } = await import(`${pathToFileURL(path.join(ROOT, 'static/reader/paper.mjs')).href}?t=${Date.now()}`);
+    const paper = configureReaderPaper({
+      reader: config.ui.reader,
+      session: { settings: { paper: 'a5', zoom: 0.91 }, set() {} },
+      allowZoom: false,
+      onChange() {},
+      onError(e) { throw e; },
+    });
+    assert.equal(paper.zoom, 1, 'reflowable paper with allowZoom:false must ignore stale zoom=0.91');
+    assert.equal(d.getElementById('viewerContainer').style.getPropertyValue('--paper-zoom'), '1');
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete global[k];
+      else global[k] = v;
+    }
+    w.close();
+  }
+
+  const pagSrc = fs.readFileSync(path.join(ROOT, 'static/reader/foliate/paginator.js'), 'utf8');
+  assert.match(pagSrc, /clientWidth/, 'paginator must read unscaled clientWidth');
+  assert.match(pagSrc, /offsetWidth/, 'paginator must read unscaled offsetWidth');
+  assert.match(pagSrc, /MutationObserver/, 'paginator must re-expand on DOM mutations');
+  assert.match(pagSrc, /bb-scroll-nav/, 'paginator must provide scrolled chapter boundary navigation');
+
+  const appSrc = fs.readFileSync(path.join(ROOT, 'static/reader/appearance.mjs'), 'utf8');
+  assert.match(appSrc, /appearanceBilingualTile/, 'appearance dialog must expose bilingual toggle tile on mobile');
+
+  const fed = loadTsModule('cloudflare/web-next/src/adapters/catalog/federated-search.ts');
+  const merged = fed.deduplicateCatalogEntries([
+    { id: 'se:1', adapterId: 'standard_ebooks', title: 'Onegin', author: 'Pushkin', format: 'epub', sourceLabel: 'SE' },
+    { id: 'ol:1', adapterId: 'open_library', title: 'Onegin', author: 'Pushkin', format: 'epub', coverUrl: 'https://img/1.jpg', summary: 'Long summary text for dedup test', sourceLabel: 'OL' },
+  ]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].id, 'se:1', 'deduplicateCatalogEntries must preserve existing.id to prevent cover flicker');
+  assert.equal(merged[0].coverUrl, 'https://img/1.jpg', 'merged entry must still enrich coverUrl');
+
+  const pagesSeen = [];
+  const fakeAdapter = {
+    id: 'fake',
+    label: 'Fake',
+    badge: 'Fake',
+    description: 'Fake',
+    protocol: 'gutendex',
+    enabledByDefault: true,
+    supportsSearch: true,
+    languages: ['ru'],
+    async browseFeatured() { return []; },
+    async search(_q, opts) {
+      pagesSeen.push({ page: opts.page, pageSize: opts.pageSize });
+      return Array.from({ length: 25 }, (_, i) => ({
+        id: `fake:${opts.page}:${i}`,
+        adapterId: 'fake',
+        title: `Pushkin Book ${opts.page}-${i}`,
+        author: 'Pushkin',
+        format: 'epub',
+        sourceLabel: 'Fake',
+      }));
+    },
+    async resolveBook() { throw new Error('unused'); },
+  };
+  let lastUpdate = null;
+  await fed.streamFederatedSearch([fakeAdapter], 'Pushkin', { page: 2, pageSize: 40 }, (u) => { lastUpdate = u; });
+  assert.deepEqual(pagesSeen, [{ page: 2, pageSize: 40 }]);
+  assert.equal(lastUpdate.entries.length, 25, 'federated search must not cap results at 14-20');
+  assert.equal(lastUpdate.hasMore, true);
+
+  const catSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/CatalogView.tsx'), 'utf8');
+  assert.match(catSrc, /viewModeSignal/, 'CatalogView must share viewModeSignal with LibraryView');
+  assert.match(catSrc, /catalogLoadMore/, 'CatalogView must support loading additional pages');
+
+  const coverSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/BookCover.tsx'), 'utf8');
+  assert.match(coverSrc, /loadedCoverUrls/, 'BookCover must cache loaded URLs to prevent flicker');
+
+  const storeSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/state/store.ts'), 'utf8');
+  assert.match(storeSrc, /bookbridge\.catalog\.session/, 'store must persist catalog search state in sessionStorage');
+});
+
+test('selectionHost popover deduplicates menu, auto-dismisses on location/clear, and foliar search drops red outline', async () => {
+  const { JSDOM } = require('./node_modules/jsdom');
+  const { pathToFileURL } = require('node:url');
+  const dom = new JSDOM('<!doctype html><html><body><div id="viewerContainer"><div id="viewer"><div class="page" data-page-number="1"><div class="textLayer"><p>Hello selection world</p></div></div></div></div><div id="readerOptions"><div class="dialog-content"></div></div><p id="message"></p></body></html>', {
+    url: 'https://book.33startups.com/reader/index.html',
+  });
+  const w = dom.window;
+  const d = w.document;
+  const posted = [];
+  Object.defineProperty(w, 'frameElement', { value: { dataset: { selectionHost: 'popover' }, ownerDocument: d } });
+  Object.defineProperty(w, 'parent', { value: { postMessage: (msg) => posted.push(msg) } });
+  const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+  const selAddon = cfg.ui.reader.addons.find((a) => a.id === 'selection');
+  w.BookBridge = {
+    events: {
+      selection: 'bookbridge:selection',
+      selectionLocal: 'bookbridge:selection-local',
+      contentReady: 'bookbridge:content-ready',
+      location: 'bookbridge:location',
+      annotations: 'bookbridge:annotations-changed',
+      annotationActivate: 'bookbridge:annotation-activate',
+    },
+    message: (k) => cfg.ui.copy[k] || k,
+    text: (obj, k, vars) => String(obj[k] || k).replace(/\{(\w+)\}/g, (_, n) => String(vars?.[n] ?? '')),
+    icon: (el, name, label) => { el.dataset.icon = name; el.setAttribute('aria-label', label || ''); return el; },
+    dialog: ({ className = '' } = {}) => {
+      const dialog = d.createElement('dialog');
+      dialog.className = className;
+      dialog.close = () => { dialog.open = false; };
+      const heading = d.createElement('h2');
+      const content = d.createElement('div');
+      dialog.append(heading, content);
+      return { dialog, heading, content };
+    },
+    request: async () => ({ marks: [] }),
+    selectionActions: [],
+  };
+  globalThis.window = w;
+  globalThis.document = d;
+  globalThis.CustomEvent = w.CustomEvent;
+  globalThis.parent = w.parent;
+  globalThis.location = w.location;
+  globalThis.MutationObserver = w.MutationObserver;
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  const { install } = await import(pathToFileURL(path.join(ROOT, 'static/reader/selection.mjs')).href);
+  await install({
+    reader: cfg.ui.reader,
+    addon: selAddon,
+    kind: 'source',
+    id: '0123456789abcdef0123456789abcdef',
+    documentId: '0123456789abcdef0123456789abcdef',
+    selectionLimit: 500,
+  });
+
+  const p = d.querySelector('.textLayer p');
+  const range = d.createRange();
+  range.selectNodeContents(p.firstChild);
+  w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.selectionLocal, {
+    detail: { text: 'Hello', range, root: d.querySelector('.textLayer'), scope: 'epub:0', mode: 'tap' },
+  }));
+  assert.equal(d.querySelector('.selection-menu').hidden, true, 'delegated popover host must hide duplicate .selection-menu');
+  assert.equal(posted.filter((m) => m.text === 'Hello').length, 1, 'must post single selection payload to parent');
+
+  // Location initialization then page turn must auto-clear popover.
+  w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.location, { detail: { location: { type: 'epub_cfi', value: 'epubcfi(/6/2!/4/2)' } } }));
+  w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.location, { detail: { location: { type: 'epub_cfi', value: 'epubcfi(/6/4!/4/2)' } } }));
+  assert.ok(posted.some((m) => m.clear === true), 'page navigation must auto-clear host selectionPopover');
+
+  w.close();
+  delete globalThis.window;
+  delete globalThis.document;
+  delete globalThis.MutationObserver;
+  delete globalThis.ResizeObserver;
+
+  const foliateSrc = fs.readFileSync(path.join(ROOT, 'static/reader/foliate-reader.mjs'), 'utf8');
+  assert.match(foliateSrc, /Overlayer\.highlight/, 'foliate-reader search must use Overlayer.highlight instead of red outline');
+  assert.match(foliateSrc, /clearSearchHighlights/, 'foliate-reader must clear search highlights on relocate/escape/clear');
+  assert.match(foliateSrc, /isTapZonesLocked/, 'edge double-click word lookup unlocks when tap zones are disabled');
+
+  const hostSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/ReaderHost.tsx'), 'utf8');
+  assert.match(hostSrc, /selectionHost\s*=\s*"popover"/, 'ReaderHost must declare delegated selectionHost="popover"');
+  assert.match(hostSrc, /--safe-top/, 'ReaderHost must bridge safe-area insets into iframe');
+
+  const appShellSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/AppShell.tsx'), 'utf8');
+  assert.match(appShellSrc, /readingBook \? "hidden"/, 'AppShell must keep library mounted while reading so covers never reload');
+
+  const coverSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/BookCover.tsx'), 'utf8');
+  assert.match(coverSrc, /cloudCoverUrlCache/, 'BookCover must keep cloud cover object URLs in memory cache');
+  assert.match(coverSrc, /bookbridge-covers-v1/, 'BookCover must cache cloud covers in Cache API');
+
+  const readerCss = fs.readFileSync(path.join(ROOT, 'static/reader/reader.css'), 'utf8');
+  assert.match(readerCss, /--safe-top:\s*env\(safe-area-inset-top/, 'reader.css must expose --safe-* custom properties');
+});
+
+test('1-finger TouchEvent swipes without zooming, 2-finger pinches, paginator expands html, and SelectionPopover translates only on tap', async () => {
+  const { JSDOM } = require('./node_modules/jsdom');
+  const { pathToFileURL } = require('node:url');
+  const dom = new JSDOM('<main id="surface" style="width:390px;height:800px"><p id="txt">Book</p></main><button id="zoomHud" hidden></button>', {
+    url: 'https://book.33startups.com/reader/index.html',
+  });
+  const w = dom.window;
+  const d = w.document;
+  const surface = d.getElementById('surface');
+  const prev = { window: globalThis.window, document: globalThis.document };
+  globalThis.window = w;
+  globalThis.document = d;
+
+  const { createReaderZoom } = await import(pathToFileURL(path.join(ROOT, 'static/reader/zoom.mjs')).href);
+  const { createReaderInput } = await import(pathToFileURL(path.join(ROOT, 'static/reader/ui.mjs')).href);
+
+  const zooms = [];
+  const turns = [];
+  let scale = 18;
+  const zoom = createReaderZoom({
+    reader: config.ui.reader,
+    min: 12,
+    max: 36,
+    current: () => scale,
+    apply: (v) => { scale = v; zooms.push(v); },
+    settle: () => {},
+    reset: () => { scale = 18; },
+    isEnabled: () => true,
+  });
+  zoom.bind(surface);
+
+  const bindInput = createReaderInput({
+    gestures: config.ui.reader.gestures,
+    canTurn: () => true,
+    canSwipe: () => !zoom.busy,
+    canWheel: () => false,
+    hasSelection: () => false,
+    step: (dir) => turns.push(dir),
+  });
+  bindInput(surface, ['pointerdown', 'pointerup']);
+
+  const touchEv = (type, touches, changed = touches) => {
+    const ev = new w.Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(ev, 'touches', { value: touches });
+    Object.defineProperty(ev, 'changedTouches', { value: changed });
+    surface.dispatchEvent(ev);
+    return ev;
+  };
+
+  // 1-finger touch swipe left must turn page forward (+1) and NEVER zoom
+  touchEv('touchstart', [{ identifier: 1, clientX: 300, clientY: 400 }]);
+  touchEv('touchmove', [{ identifier: 1, clientX: 160, clientY: 405 }]);
+  touchEv('touchend', [], [{ identifier: 1, clientX: 160, clientY: 405 }]);
+  assert.deepEqual(turns, [1], '1-finger TouchEvent swipe must turn page');
+  assert.equal(zooms.length, 0, '1-finger touch swipe must never zoom');
+  assert.equal(zoom.busy, false, 'zoom.busy stays false on 1-finger swipe');
+
+  // Consecutive rapid 1-finger touches must still never pinch
+  touchEv('touchstart', [{ identifier: 2, clientX: 120, clientY: 400 }]);
+  touchEv('touchmove', [{ identifier: 2, clientX: 250, clientY: 400 }]);
+  touchEv('touchend', [], [{ identifier: 2, clientX: 250, clientY: 400 }]);
+  assert.deepEqual(turns, [1, -1], 'consecutive 1-finger swipe right turns back');
+  assert.equal(zooms.length, 0, 'consecutive 1-finger touches must never trigger 2-finger pinch');
+
+  // 2-finger pinch must zoom cleanly and NOT turn pages
+  touchEv('touchstart', [{ identifier: 10, clientX: 150, clientY: 400 }, { identifier: 11, clientX: 250, clientY: 400 }]);
+  assert.equal(zoom.busy, true);
+  touchEv('touchmove', [{ identifier: 10, clientX: 100, clientY: 400 }, { identifier: 11, clientX: 300, clientY: 400 }]);
+  assert.ok(scale > 18 && zooms.length === 1, '2-finger pinch must zoom');
+  touchEv('touchend', [{ identifier: 10, clientX: 100, clientY: 400 }], [{ identifier: 11, clientX: 300, clientY: 400 }]);
+  touchEv('touchend', [], [{ identifier: 10, clientX: 100, clientY: 400 }]);
+  assert.deepEqual(turns, [1, -1], 'pinch release must not turn page');
+
+  // Next 1-finger swipe clears zoom.busy and turns again
+  touchEv('touchstart', [{ identifier: 20, clientX: 300, clientY: 400 }]);
+  assert.equal(zoom.busy, false);
+  touchEv('touchmove', [{ identifier: 20, clientX: 150, clientY: 400 }]);
+  touchEv('touchend', [], [{ identifier: 20, clientX: 150, clientY: 400 }]);
+  assert.deepEqual(turns, [1, -1, 1], '1-finger swipe works after pinch completes');
+
+  w.close();
+  globalThis.window = prev.window;
+  globalThis.document = prev.document;
+
+  const pagSrc = fs.readFileSync(path.join(ROOT, 'static/reader/foliate/paginator.js'), 'utf8');
+  assert.match(pagSrc, /'overflow': 'visible'/, 'columnize must keep overflow visible so columns are not clipped');
+  assert.match(pagSrc, /documentElement\.style\.removeProperty\(side\)/, 'View.expand must not clamp documentElement to 1 page width');
+
+  const popSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/SelectionPopover.tsx'), 'utf8');
+  assert.match(popSrc, /useState<boolean>\(payload\.mode === "tap"\)/, 'SelectionPopover must open translation immediately only for tap');
+  assert.match(popSrc, /id="popoverTranslateBtn"/, 'SelectionPopover compact toolbar must offer explicit Translate button');
+});

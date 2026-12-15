@@ -517,14 +517,21 @@ export async function handleBooksRoutes(
     if (!book || !book.cover_r2_key) return new Response(null, { status: 204 });
     const obj = await env.BOOKS.get(book.cover_r2_key);
     if (!obj) return new Response(null, { status: 204 });
+    const etag = obj.httpEtag;
+    const headers: Record<string, string> = {
+      "content-type": obj.httpMetadata?.contentType || "image/png",
+      "cache-control": "private, max-age=86400, stale-while-revalidate=604800",
+      "etag": etag,
+      "vary": "Cookie, Authorization",
+      "x-content-type-options": "nosniff",
+    };
+    const inm = request.headers.get("if-none-match");
+    if (inm && etag && (inm === etag || inm === `*`)) {
+      return new Response(null, { status: 304, headers });
+    }
     return new Response(method === "HEAD" ? null : obj.body, {
       status: 200,
-      headers: {
-        "content-type": obj.httpMetadata?.contentType || "image/png",
-        "cache-control": "private, max-age=3600",
-        "vary": "Cookie, Authorization",
-        "x-content-type-options": "nosniff",
-      },
+      headers,
     });
   }
 

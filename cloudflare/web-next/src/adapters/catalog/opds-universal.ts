@@ -228,6 +228,7 @@ export class OpdsUniversalAdapter implements CatalogAdapter {
   }
 
   async browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
+    if ((opts?.page ?? 1) > 1) return [];
     const feed = await this.pickFeed(opts?.feedId);
     if (!feed) return [];
     const { entries } = await this.loadFeed(feed, feed.url, opts?.signal);
@@ -235,6 +236,7 @@ export class OpdsUniversalAdapter implements CatalogAdapter {
   }
 
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
+    if ((opts?.page ?? 1) > 1) return [];
     const feed = await this.pickFeed(opts?.feedId);
     if (!feed) return [];
     const q = query.trim();
