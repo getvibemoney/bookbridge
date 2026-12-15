@@ -18,6 +18,8 @@ import { recordSyncEvent } from "../core/sync-log";
 import {
   deleteR2ObjectIfUnreferenced,
   getUserStorageUsed,
+  MAX_SINGLE_PART_BYTES,
+  MULTIPART_PART_BYTES,
   putBookStreamWithExpectedHash,
   putUploadStream,
   getEffectiveQuotaBytes,
@@ -323,6 +325,127 @@ export async function handleBooksRoutes(
     return fail("Method not allowed.", 405);
   }
 
+  // -- R2 Multipart upload for large books (>80 MiB, avoids 100 MiB single-request Worker limit) --
+  const mpStartMatch = path.match(/^\/api\/books\/([^/]+)\/file\/multipart\/start$/);
+  if (mpStartMatch && method === "POST") {
+    const bookId = safeDecode(mpStartMatch[1]);
+    if (!bookId) return fail("Malformed book id.", 400);
+    const body = await asObject(request);
+    const totalSize = num(body?.size);
+    if (totalSize === null || !Number.isInteger(totalSize) || totalSize <= 0) {
+      return fail("Valid positive integer size is required.", 400);
+    }
+    const book = await db
+      .prepare("SELECT id, sha256, format FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
+      .bind(userId, bookId)
+      .first<{ id: string; sha256: string; format: string }>();
+    if (!book) return fail("Book not found.", 404);
+    const [used, quota] = await Promise.all([
+      getUserStorageUsed(env, userId, book.id),
+      getEffectiveQuotaBytes(env, userId),
+    ]);
+    if (used + totalSize > quota) {
+      return fail("Storage quota exceeded.", 413);
+    }
+    const key = `${userId}/${book.sha256}`;
+    const contentType = FORMAT_MIME[book.format] ?? "application/octet-stream";
+    const mp = await env.BOOKS.createMultipartUpload(key, { httpMetadata: { contentType } });
+    return json({ uploadId: mp.uploadId, key, partSize: MULTIPART_PART_BYTES }, 201);
+  }
+
+  const mpPartMatch = path.match(/^\/api\/books\/([^/]+)\/file\/multipart\/part$/);
+  if (mpPartMatch && method === "PUT") {
+    const bookId = safeDecode(mpPartMatch[1]);
+    if (!bookId) return fail("Malformed book id.", 400);
+    const uploadId = url.searchParams.get("uploadId") ?? "";
+    const partNumber = Number(url.searchParams.get("partNumber") ?? "");
+    if (!uploadId || !Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000) {
+      return fail("Valid uploadId and partNumber are required.", 400);
+    }
+    const declared = Number(request.headers.get("content-length") ?? "");
+    if (!Number.isInteger(declared) || declared <= 0 || declared > MAX_SINGLE_PART_BYTES || !request.body) {
+      return fail("Valid part Content-Length and body are required.", 400);
+    }
+    const book = await db
+      .prepare("SELECT id, sha256 FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
+      .bind(userId, bookId)
+      .first<{ id: string; sha256: string }>();
+    if (!book) return fail("Book not found.", 404);
+    const key = `${userId}/${book.sha256}`;
+    const mp = env.BOOKS.resumeMultipartUpload(key, uploadId);
+    const fixed = new FixedLengthStream(declared);
+    const [, uploaded] = await Promise.all([
+      request.body.pipeTo(fixed.writable),
+      mp.uploadPart(partNumber, fixed.readable),
+    ]);
+    return json({ partNumber: uploaded.partNumber, etag: uploaded.etag });
+  }
+
+  const mpCompleteMatch = path.match(/^\/api\/books\/([^/]+)\/file\/multipart\/complete$/);
+  if (mpCompleteMatch && method === "POST") {
+    const bookId = safeDecode(mpCompleteMatch[1]);
+    if (!bookId) return fail("Malformed book id.", 400);
+    const body = await asObject(request);
+    const uploadId = str(body?.uploadId, 500);
+    const rawParts = Array.isArray(body?.parts) ? body.parts : [];
+    if (!uploadId || !rawParts.length) {
+      return fail("uploadId and parts are required.", 400);
+    }
+    const parts: R2UploadedPart[] = [];
+    for (const p of rawParts) {
+      if (!p || typeof p !== "object") return fail("Malformed multipart entry.", 400);
+      const pn = Number((p as { partNumber?: unknown }).partNumber);
+      const etag = typeof (p as { etag?: unknown }).etag === "string" ? (p as { etag: string }).etag : "";
+      if (!Number.isInteger(pn) || pn < 1 || !etag) return fail("Malformed multipart entry.", 400);
+      parts.push({ partNumber: pn, etag });
+    }
+    const book = await db
+      .prepare("SELECT id, sha256 FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
+      .bind(userId, bookId)
+      .first<{ id: string; sha256: string }>();
+    if (!book) return fail("Book not found.", 404);
+    const key = `${userId}/${book.sha256}`;
+    const mp = env.BOOKS.resumeMultipartUpload(key, uploadId);
+    const completed = await mp.complete(parts);
+    const finalSize = completed.size;
+
+    await db
+      .prepare("UPDATE books SET r2_key = ?, size_bytes = ?, uploaded = 1, updated_at = ? WHERE user_id = ? AND id = ?")
+      .bind(key, finalSize, ts, userId, book.id)
+      .run();
+
+    const [used, quota] = await Promise.all([
+      getUserStorageUsed(env, userId),
+      getEffectiveQuotaBytes(env, userId),
+    ]);
+    if (used > quota) {
+      await db
+        .prepare("UPDATE books SET uploaded = 0, size_bytes = 0 WHERE user_id = ? AND id = ?")
+        .bind(userId, book.id)
+        .run();
+      await deleteR2ObjectIfUnreferenced(env, userId, key);
+      return fail("Storage quota exceeded.", 413);
+    }
+
+    await recordSyncEvent(env, ctx, userId, "book", book.id, book.id, ts);
+    return json({ key, size: finalSize });
+  }
+
+  const mpAbortMatch = path.match(/^\/api\/books\/([^/]+)\/file\/multipart$/);
+  if (mpAbortMatch && method === "DELETE") {
+    const bookId = safeDecode(mpAbortMatch[1]);
+    const uploadId = url.searchParams.get("uploadId") ?? "";
+    if (!bookId || !uploadId) return fail("Malformed multipart abort request.", 400);
+    const book = await db
+      .prepare("SELECT id, sha256 FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
+      .bind(userId, bookId)
+      .first<{ id: string; sha256: string }>();
+    if (!book) return fail("Book not found.", 404);
+    const key = `${userId}/${book.sha256}`;
+    await env.BOOKS.resumeMultipartUpload(key, uploadId).abort().catch(() => {});
+    return json({ ok: true });
+  }
+
   // -- Prepared EPUB cache for FB2/TXT/DOCX (keeps original byte-identical) -
   const prepMatch = path.match(/^\/api\/books\/([^/]+)\/prepared-epub$/);
   if (prepMatch && method === "PUT") {
@@ -353,15 +476,16 @@ export async function handleBooksRoutes(
     if (!["image/png", "image/jpeg", "image/webp"].includes(ct.split(";")[0].trim())) {
       return fail("Cover must be PNG, JPEG or WebP.", 400);
     }
+    const maxCoverBytes = BOOKBRIDGE_CONFIG.ui.library.cover_client.max_upload_bytes;
     if (!request.body) {
-      return fail("Cover must be between 1 byte and 2 MiB.", 400);
+      return fail("Cover must be non-empty and within the configured size limit.", 400);
     }
     const lenHeader = request.headers.get("content-length");
     const key = `${userId}/cover-${bookId}`;
     if (lenHeader !== null) {
       const len = Number(lenHeader);
-      if (!Number.isInteger(len) || len <= 0 || len > 2 * 1024 * 1024) {
-        return fail("Cover must be between 1 byte and 2 MiB.", 400);
+      if (!Number.isInteger(len) || len <= 0 || len > maxCoverBytes) {
+        return fail("Cover exceeds maximum allowed size.", 400);
       }
       const fixed = new FixedLengthStream(len);
       await Promise.all([
@@ -370,8 +494,8 @@ export async function handleBooksRoutes(
       ]);
     } else {
       const buf = await request.arrayBuffer();
-      if (buf.byteLength <= 0 || buf.byteLength > 2 * 1024 * 1024) {
-        return fail("Cover must be between 1 byte and 2 MiB.", 400);
+      if (buf.byteLength <= 0 || buf.byteLength > maxCoverBytes) {
+        return fail("Cover exceeds maximum allowed size.", 400);
       }
       await env.BOOKS.put(key, buf, { httpMetadata: { contentType: ct } });
     }

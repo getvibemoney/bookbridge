@@ -208,15 +208,19 @@ export async function handleCatalogRoutes(request: Request, url: URL): Promise<R
       reqHeaders.set("authorization", opdsAuth);
     }
 
+    const headerCtrl = new AbortController();
+    const headerTimer = setTimeout(() => headerCtrl.abort(), proxyCfg.timeout_ms);
     try {
       upstream = await fetch(currentUrl.toString(), {
         method: request.method,
         headers: reqHeaders,
         redirect: "manual",
-        signal: AbortSignal.timeout(proxyCfg.timeout_ms),
+        signal: headerCtrl.signal,
       });
     } catch {
       return fail("External catalog request failed or timed out.", 502);
+    } finally {
+      clearTimeout(headerTimer);
     }
 
     if (upstream.status >= 300 && upstream.status < 400) {
@@ -249,9 +253,10 @@ export async function handleCatalogRoutes(request: Request, url: URL): Promise<R
   }
 
   const declaredLength = Number(upstream.headers.get("content-length") ?? "");
-  if (Number.isFinite(declaredLength) && declaredLength > proxyCfg.max_bytes) {
+  const maxBytes = typeof proxyCfg.max_bytes === "number" && proxyCfg.max_bytes > 0 ? proxyCfg.max_bytes : 0;
+  if (maxBytes > 0 && Number.isFinite(declaredLength) && declaredLength > maxBytes) {
     await upstream.body?.cancel().catch(() => {});
-    return fail("External file exceeds 50 MiB limit.", 413);
+    return fail(`External file exceeds ${(maxBytes / (1024 * 1024)).toFixed(0)} MiB limit.`, 413);
   }
 
   const rawType = upstream.headers.get("content-type") || "application/octet-stream";
@@ -275,7 +280,11 @@ export async function handleCatalogRoutes(request: Request, url: URL): Promise<R
   headers.set("cache-control", opdsAuth ? "private, no-store" : "public, max-age=300");
 
   const body =
-    request.method === "HEAD" || !upstream.body ? null : limitStream(upstream.body, proxyCfg.max_bytes);
+    request.method === "HEAD" || !upstream.body
+      ? null
+      : maxBytes > 0
+        ? limitStream(upstream.body, maxBytes)
+        : upstream.body;
 
   return new Response(body, {
     status: upstream.status,

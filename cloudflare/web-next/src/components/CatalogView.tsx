@@ -13,6 +13,7 @@ import {
 } from "../adapters/catalog/registry";
 import type { CatalogBookEntry, CatalogSearchField, CustomOpdsFeed } from "../adapters/catalog/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
+import { formatFileSize } from "../lib/format-size";
 import { matchesFormatFilter } from "../lib/formats";
 import {
   FORMAT_FILTERS,
@@ -148,6 +149,17 @@ export function CatalogBookSheet({
                 }}
               >
                 {activeEntry.year}
+              </span>
+            )}
+            {formatFileSize(activeEntry.sizeBytes || previewState.result?.file.size) && (
+              <span
+                class="px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums"
+                style={{
+                  background: "color-mix(in srgb, var(--color-muted) 12%, transparent)",
+                  color: "var(--color-muted)",
+                }}
+              >
+                {formatFileSize(activeEntry.sizeBytes || previewState.result?.file.size)}
               </span>
             )}
             {(entry.sources?.length ? entry.sources : [activeEntry.sourceLabel]).filter(Boolean).map((src) => (
@@ -807,7 +819,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
                       <div class="text-[11px] truncate mt-0.5" style={{ color: "var(--color-muted)" }}>
                         {entry.author || entry.sourceLabel || formatBadge}
                       </div>
-                      <div class="text-[10px] font-semibold uppercase truncate mt-0.5" style={{ color: "var(--color-primary-text)" }}>
+                      <div class="text-[11px] font-semibold uppercase truncate mt-0.5" style={{ color: "var(--color-primary-text)" }}>
                         {formatBadge}
                         {entry.sources && entry.sources.length > 1 ? ` · ${entry.sources.length} ист.` : ""}
                       </div>

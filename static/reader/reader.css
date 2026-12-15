@@ -40,9 +40,11 @@ dialog.reader-dialog, dialog.reader-search-dialog, dialog.reader-footnote { --di
 #viewerContainer[data-reading-mode=pages][data-zoomed=true] { touch-action: pan-x pan-y; }
 #viewerContainer[data-reading-mode=vertical] { touch-action: pan-y; }
 #readerBrightnessDimmer { position: fixed; inset: 0; z-index: 40; pointer-events: none; background: rgb(0 0 0); opacity: calc(1 - var(--reader-brightness, 1)); transition: opacity 100ms linear; }
-.pdfViewer { display: flex; flex-direction: column; align-items: safe center; }
-.pdfViewer.scrollHorizontal { display: flex; flex-direction: row; align-items: safe center; justify-content: flex-start; min-height: 100%; }
+.pdfViewer { display: flex; flex-direction: column; align-items: safe center; min-width: 100%; }
+.pdfViewer.scrollHorizontal { display: flex; flex-direction: row; align-items: safe center; justify-content: flex-start; min-height: 100%; min-width: 100%; width: max-content; gap: var(--space-3); padding-inline: var(--space-3); box-sizing: border-box; }
 .pdfViewer:not(.scrollHorizontal) .page { margin: var(--space-3) auto !important; border: 0 !important; }
+.pdfViewer.scrollHorizontal .page { margin: 0 !important; border: 0 !important; }
+.pdfViewer .page, .pdfViewer .spread { flex-shrink: 0; }
 .pdfViewer .page { box-shadow: var(--shadow-sheet); background: var(--color-surface); contain: layout style paint; }
 html:not([data-reader-theme="paper"]):not([data-reader-theme="gray"]) .pdfViewer .page canvas { filter: var(--reader-page-filter, none); }
 .pdfViewer .spread { display: flex; align-items: center; justify-content: center; gap: var(--space-2); }

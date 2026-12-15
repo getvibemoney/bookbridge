@@ -1,7 +1,9 @@
 import type { AppEnv } from "../env";
+import { BOOKBRIDGE_CONFIG } from "../generated/config";
 import { parseByteRange } from "../core/http";
 
-export const MAX_BOOK_BYTES = 100 * 1024 * 1024;
+export const MULTIPART_PART_BYTES = BOOKBRIDGE_CONFIG.ui.library.upload.multipart_part_bytes;
+export const MAX_SINGLE_PART_BYTES = BOOKBRIDGE_CONFIG.ui.library.upload.multipart_max_part_bytes;
 export const MAX_FONT_BYTES = 20 * 1024 * 1024;
 export const DEFAULT_MAX_USER_STORAGE_BYTES = 2 * 1024 * 1024 * 1024;
 
@@ -71,14 +73,11 @@ export async function putBookStreamWithExpectedHash(
   if (!Number.isInteger(declared) || declared <= 0) {
     return { ok: false, status: 400, error: "Valid Content-Length header is required." };
   }
-  if (declared > MAX_BOOK_BYTES) {
-    return { ok: false, status: 413, error: "Book file is too large." };
-  }
   if (!request.body) {
     return { ok: false, status: 400, error: "Request body is required." };
   }
 
-  const quota = storageQuotaBytes(env);
+  const quota = await getEffectiveQuotaBytes(env, userId);
   const used = await getUserStorageUsed(env, userId, bookId);
   if (used + declared > quota) {
     return { ok: false, status: 413, error: "Storage quota exceeded." };
@@ -119,14 +118,11 @@ export async function putUploadStream(
   if (!Number.isInteger(declared) || declared <= 0) {
     return { ok: false, status: 400, error: "Valid Content-Length header is required." };
   }
-  if (declared > MAX_BOOK_BYTES) {
-    return { ok: false, status: 413, error: "Book file is too large." };
-  }
   if (!request.body) {
     return { ok: false, status: 400, error: "Request body is required." };
   }
 
-  const quota = storageQuotaBytes(env);
+  const quota = await getEffectiveQuotaBytes(env, userId);
   const used = await getUserStorageUsed(env, userId);
   if (used + declared > quota) {
     return { ok: false, status: 413, error: "Storage quota exceeded." };

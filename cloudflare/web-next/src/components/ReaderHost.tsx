@@ -101,6 +101,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         type?: string;
         id?: string;
         page?: number;
+        total?: number;
         value?: number;
         action?: string;
         text?: string;
@@ -118,10 +119,11 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         setSelectionPayload(null);
         recordLocalReadingWrite(book.id);
         const nextPage = d.page!;
+        const totalPages = Number.isInteger(d.total) && (d.total ?? 0) > 0 ? d.total : undefined;
         window.clearTimeout(posTimer);
         posTimer = window.setTimeout(() => {
           recordLocalReadingWrite(book.id);
-          adapter.savePosition(book.id, nextPage).catch((err) => console.warn(err));
+          adapter.savePosition(book.id, nextPage, totalPages).catch((err) => console.warn(err));
         }, delay);
         return;
       }

@@ -23,6 +23,7 @@ export interface CatalogBookEntry {
   license?: string;
   isbn?: string;
   year?: number;
+  sizeBytes?: number;
   opdsFeedId?: string;
   opdsAuth?: string;
   iaId?: string;
@@ -45,6 +46,7 @@ export interface CatalogResolvedBook {
   format: string;
   downloadUrl: string;
   coverUrl?: string;
+  sizeBytes?: number;
   opdsAuth?: string;
   filename?: string;
 }

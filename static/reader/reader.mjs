@@ -84,9 +84,9 @@ try{
  mSel.onchange=()=>{curMode=mSel.value;applyMode();savePrefs();};
  sSel.onchange=()=>{curSpread=sSel.value;applyMode();savePrefs();};
  eventBus.on('pagesinit',()=>{
+  applyMode();
   const p=Number(params.get('page'));
   if(Number.isInteger(p)&&p>=1)viewer.currentPageNumber=Math.min(p,viewer.pagesCount);
-  applyMode();
   ready=true;
   window.dispatchEvent(new CustomEvent(window.BookBridge.events.documentReady,{detail:{unit:'page',total:doc.numPages,current:()=>viewer.currentPageNumber-1,preview:previewPage,navigate:navigatePage}}));
   syncProgress();
@@ -98,7 +98,7 @@ try{
   if(curMode==='pages'&&viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance){vc.scrollTop=0;vc.scrollLeft=0;const raf=typeof requestAnimationFrame==='function'?requestAnimationFrame:fn=>setTimeout(fn,0);raf(()=>{if(vc.isConnected&&curMode==='pages'&&viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance){vc.scrollTop=0;vc.scrollLeft=0;}});}
   syncProgress();
   if(ready&&!applying)window.dispatchEvent(new CustomEvent(window.BookBridge.events.location,{detail:{location:{type:'pdf_page',value:e.pageNumber-1},caption:L.page+' '+e.pageNumber}}));
-  if(kind==='source'&&ready&&!applying)parent.postMessage({type:window.BookBridge.events.position,kind,id,page:e.pageNumber-1},location.origin);
+  if(kind==='source'&&ready&&!applying)parent.postMessage({type:window.BookBridge.events.position,kind,id,page:e.pageNumber-1,total:doc.numPages},location.origin);
   clearTimeout(prefetchTimer);
   prefetchTimer=setTimeout(()=>{
    if(typeof doc?.getPage!=='function')return;

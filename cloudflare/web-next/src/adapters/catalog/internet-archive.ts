@@ -17,6 +17,7 @@ interface IaDoc {
 interface ArchiveFileMeta {
   name?: string;
   format?: string;
+  size?: string;
 }
 
 function firstStr(v: string | string[] | undefined): string {
@@ -152,12 +153,14 @@ export class InternetArchiveAdapter implements CatalogAdapter {
       throw new Error("В Internet Archive не найден открытый файл (EPUB/PDF/DjVu/TXT).");
     }
     const ext = chosen.name.split(".").pop()?.toLowerCase() || want;
+    const sizeNum = chosen.size ? Number(chosen.size) : undefined;
     return {
       title: entry.title,
       author: entry.author,
       format: ext === "djv" ? "djvu" : ext,
       downloadUrl: `https://archive.org/download/${encodeURIComponent(entry.iaId)}/${encodeURIComponent(chosen.name)}`,
       coverUrl: entry.coverUrl,
+      sizeBytes: Number.isFinite(sizeNum) && (sizeNum ?? 0) > 0 ? sizeNum : undefined,
     };
   }
 }

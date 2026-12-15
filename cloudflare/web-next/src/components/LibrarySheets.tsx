@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import type { BookRecord } from "../adapters/storage/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { openAllAnnotationsModal } from "../lib/annotations-bridge";
+import { formatFileSize } from "../lib/format-size";
 import {
   FORMAT_FILTERS,
   activeSheetSignal,
@@ -356,8 +357,45 @@ function ManageBookSheet({ book, onClose }: { book: BookRecord; onClose: () => v
     }
   };
 
+  const sizeLabel = formatFileSize(book.sizeBytes);
+  const pct = Math.round(Math.min(1, Math.max(0, book.progress || 0)) * 100);
+
   return (
     <BottomSheet open title="Управление книгой" onClose={onClose}>
+      <div
+        class="rounded-[var(--radius-lg)] border p-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5"
+        style={{ background: "var(--color-background)", borderColor: "var(--color-border)" }}
+      >
+        <div class="min-w-0">
+          <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
+            Формат
+          </div>
+          <div class="text-sm font-bold uppercase mt-0.5">{book.format}</div>
+        </div>
+        <div class="min-w-0">
+          <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
+            Размер
+          </div>
+          <div class="text-sm font-bold tabular-nums mt-0.5" data-book-size="">
+            {sizeLabel || "—"}
+          </div>
+        </div>
+        {book.pages ? (
+          <div class="min-w-0">
+            <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
+              Страниц
+            </div>
+            <div class="text-sm font-bold tabular-nums mt-0.5">{book.pages}</div>
+          </div>
+        ) : null}
+        <div class="min-w-0">
+          <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
+            Прогресс
+          </div>
+          <div class="text-sm font-bold tabular-nums mt-0.5">{pct}%</div>
+        </div>
+      </div>
+
       <form class="space-y-3" onSubmit={saveMeta}>
         <label class="block space-y-1">
           <span class="text-xs font-semibold" style={{ color: "var(--color-muted)" }}>
@@ -392,7 +430,9 @@ function ManageBookSheet({ book, onClose }: { book: BookRecord; onClose: () => v
         style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
       >
         <button type="button" class="bb-sheet-row-btn" onClick={handleDownload} disabled={busy}>
-          <span class="text-sm font-medium">Скачать оригинал ({book.format.toUpperCase()})</span>
+          <span class="text-sm font-medium">
+            Скачать оригинал ({[book.format.toUpperCase(), sizeLabel].filter(Boolean).join(" · ")})
+          </span>
         </button>
         <button type="button" class="bb-sheet-row-btn" onClick={handleTrashToggle} disabled={busy}>
           <span class="text-sm font-medium">{book.trashed ? "Восстановить из корзины" : "Убрать в корзину"}</span>

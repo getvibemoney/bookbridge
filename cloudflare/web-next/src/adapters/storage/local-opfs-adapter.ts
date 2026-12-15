@@ -4,7 +4,7 @@
 import { APPEARANCE_TOKENS, BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { extractCoverBlob } from "../../lib/cover-extractor";
 import { exportAnnotationsMarkdown, exportAnnotationsW3C } from "../../lib/export-protocols";
-import { convertToPreparedEpub, extractMetadata, randomHex32, sha256Hex } from "../../lib/format-converter";
+import { convertToPreparedEpub, extractMetadata, randomHex32, sha256BlobHex } from "../../lib/format-converter";
 import {
   FORMAT_MIME as MIME_BY_FORMAT,
   PREPARED_EPUB_FORMATS as PREPARED_FORMATS,
@@ -171,8 +171,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
       throw new Error(`Формат .${ext || "?"} не поддерживается. Доступны: ${BOOKBRIDGE_CONFIG.formats.input.map((f) => f.toUpperCase()).join(", ")}.`);
     }
 
-    const [buf, meta] = await Promise.all([file.arrayBuffer(), extractMetadata(file, ext)]);
-    const sha256 = await sha256Hex(buf);
+    const [sha256, meta] = await Promise.all([sha256BlobHex(file), extractMetadata(file, ext)]);
     const nowSec = Math.floor(Date.now() / 1000);
     const baseFallback = name.replace(/\.[^.]+$/, "");
     const resolvedTitle =
@@ -298,6 +297,14 @@ export class LocalOpfsAdapter implements StorageAdapter {
     return opfsFiles.getFile(coverBlobKey(id));
   }
 
+  async saveCover(id: string, blob: Blob): Promise<boolean> {
+    const book = await this.getBook(id);
+    if (!book) return false;
+    await opfsFiles.putFile(coverBlobKey(id), blob);
+    await idbPut(STORES.BOOKS, { ...book, hasCover: true });
+    return true;
+  }
+
   async getPreparedEpubBlob(id: string): Promise<Blob | null> {
     return opfsFiles.getFile(prepBlobKey(id));
   }
@@ -322,13 +329,15 @@ export class LocalOpfsAdapter implements StorageAdapter {
     return false;
   }
 
-  async savePosition(id: string, page: number): Promise<void> {
+  async savePosition(id: string, page: number, pages?: number): Promise<void> {
     const book = await this.getBook(id);
     if (!book) return;
+    const effectivePages = pages && Number.isInteger(pages) && pages > 0 ? pages : book.pages;
     const progress =
-      book.pages && book.pages > 1 ? Math.min(1, Math.max(0, page / (book.pages - 1))) : book.progress;
+      effectivePages && effectivePages > 1 ? Math.min(1, Math.max(0, page / (effectivePages - 1))) : book.progress;
     await idbPut(STORES.BOOKS, {
       ...book,
+      pages: effectivePages ?? null,
       position: page,
       progress,
       location: { type: "pdf_page", value: page },
@@ -542,7 +551,8 @@ export class LocalOpfsAdapter implements StorageAdapter {
       if (pathname === "/api/library/position" && method === "POST") {
         const id = typeof body?.id === "string" ? body.id : "";
         const page = typeof body?.page === "number" ? body.page : 0;
-        await this.savePosition(id, page);
+        const pages = typeof body?.pages === "number" ? body.pages : undefined;
+        await this.savePosition(id, page, pages);
         return jsonResp(await this.getBook(id));
       }
 

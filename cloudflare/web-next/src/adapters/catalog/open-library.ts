@@ -36,7 +36,11 @@ export class OpenLibraryAdapter implements CatalogAdapter {
     for (const d of docs) {
       const iaId = d.ia?.find((id) => Boolean(id) && !id.startsWith("bwb_")) || d.ia?.[0];
       if (!d.title || !iaId) continue;
-      const coverUrl = d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg` : undefined;
+      const coverUrl = d.cover_i
+        ? `https://covers.openlibrary.org/b/id/${d.cover_i}-M.jpg?default=false`
+        : iaId
+          ? `https://archive.org/services/img/${encodeURIComponent(iaId)}`
+          : undefined;
       out.push({
         id: `ol:${d.key || iaId}`,
         adapterId: this.id,
@@ -111,12 +115,14 @@ export class OpenLibraryAdapter implements CatalogAdapter {
       throw new Error("В Internet Archive не найдено открытого EPUB или PDF файла для этой книги.");
     }
     const ext = chosen.name.toLowerCase().endsWith(".pdf") ? "pdf" : "epub";
+    const sizeNum = chosen.size ? Number(chosen.size) : undefined;
     return {
       title: entry.title,
       author: entry.author,
       format: ext,
       downloadUrl: `https://archive.org/download/${encodeURIComponent(entry.iaId)}/${encodeURIComponent(chosen.name)}`,
       coverUrl: entry.coverUrl,
+      sizeBytes: Number.isFinite(sizeNum) && (sizeNum ?? 0) > 0 ? sizeNum : undefined,
     };
   }
 }

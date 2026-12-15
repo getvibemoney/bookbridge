@@ -361,8 +361,8 @@ function main() {
   fs.writeFileSync(path.join(WEB_NEXT_GENERATED, "ssot.ts"), ts, "utf8");
 
   // 4. Build Preact + Signals + Tailwind CSS v4 frontend (cloudflare/web-next -> .assets/cloud)
-  const viteBin = path.join(CF_ROOT, "node_modules", ".bin", process.platform === "win32" ? "vite.cmd" : "vite");
-  execFileSync(viteBin, ["build", "--config", path.join(WEB_NEXT_DIR, "vite.config.ts")], {
+  const viteCli = path.join(CF_ROOT, "node_modules", "vite", "bin", "vite.js");
+  execFileSync(process.execPath, [viteCli, "build", "--config", path.join(WEB_NEXT_DIR, "vite.config.ts")], {
     cwd: CF_ROOT,
     stdio: "inherit",
   });

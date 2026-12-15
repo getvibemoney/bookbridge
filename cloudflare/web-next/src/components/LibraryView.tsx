@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { getStarterCatalogBooks } from "../adapters/catalog/registry";
 import type { CatalogBookEntry } from "../adapters/catalog/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
+import { formatFileSize } from "../lib/format-size";
 import {
   ACCEPTED_FILE_EXTENSIONS,
   FORMAT_FILTERS,
@@ -237,7 +238,7 @@ export function LibraryView(): JSX.Element {
               <BookCover book={heroBook} compact />
             </button>
             <div class="min-w-0 flex-1 space-y-1.5">
-              <div class="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--color-muted)" }}>
+              <div class="text-[11px] font-bold uppercase tracking-wider" style={{ color: "var(--color-muted)" }}>
                 Вы недавно читали:
               </div>
               <div class="text-sm sm:text-base font-bold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
@@ -245,7 +246,13 @@ export function LibraryView(): JSX.Element {
               </div>
               <div class="flex items-center justify-between gap-2 pt-0.5">
                 <span class="text-xs font-semibold tabular-nums" style={{ color: "var(--color-muted)" }}>
-                  {Math.round((heroBook.progress || 0) * 100)}%
+                  {[
+                    `${Math.round((heroBook.progress || 0) * 100)}%`,
+                    heroBook.format.toUpperCase(),
+                    formatFileSize(heroBook.sizeBytes),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </span>
                 <button
                   type="button"
@@ -544,8 +551,13 @@ export function LibraryView(): JSX.Element {
                           <div class="text-xs sm:text-sm font-semibold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
                             {book.title || book.name}
                           </div>
-                          <div class="text-[11px] truncate mt-0.5" style={{ color: "var(--color-muted)" }}>
-                            {book.author || book.format.toUpperCase()}
+                          {book.author && (
+                            <div class="text-[11px] truncate mt-0.5" style={{ color: "var(--color-muted)" }}>
+                              {book.author}
+                            </div>
+                          )}
+                          <div class="text-[11px] font-medium truncate mt-0.5 tabular-nums" style={{ color: "var(--color-muted)" }}>
+                            {[book.format.toUpperCase(), formatFileSize(book.sizeBytes)].filter(Boolean).join(" · ")}
                           </div>
                         </div>
                       </button>
@@ -584,8 +596,8 @@ export function LibraryView(): JSX.Element {
                             <div class="text-sm font-semibold leading-snug line-clamp-2 break-words">
                               {book.title || book.name}
                             </div>
-                            <div class="text-xs truncate italic" style={{ color: "var(--color-muted)" }}>
-                              {[book.author, book.format.toUpperCase()].filter(Boolean).join(" · ")}
+                            <div class="text-xs truncate italic tabular-nums" style={{ color: "var(--color-muted)" }}>
+                              {[book.author, book.format.toUpperCase(), formatFileSize(book.sizeBytes)].filter(Boolean).join(" · ")}
                             </div>
                             <div class="h-1 rounded-full overflow-hidden" style={{ background: "color-mix(in srgb, var(--color-muted) 16%, transparent)" }}>
                               <div class="h-full rounded-full" style={{ width: `${pct}%`, background: "var(--color-primary)" }} />

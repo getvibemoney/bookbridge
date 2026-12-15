@@ -15,6 +15,7 @@ import {
   type ByocSyncConfig,
 } from "../adapters/sync/webdav-s3-adapter";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
+import { formatFileSize } from "../lib/format-size";
 import { openAllAnnotationsModal } from "../lib/annotations-bridge";
 import { CustomPluginsModal } from "../plugins/CustomPluginsModal";
 import {
@@ -32,13 +33,6 @@ import {
   trainerRevisionSignal,
   userSignal,
 } from "../state/store";
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 МБ";
-  const mb = bytes / (1024 * 1024);
-  if (mb < 1024) return `${mb.toFixed(1)} МБ`;
-  return `${(mb / 1024).toFixed(2)} ГБ`;
-}
 
 export function SettingsView(): JSX.Element {
   const mode = modeSignal.value;
@@ -402,7 +396,7 @@ export function SettingsView(): JSX.Element {
                   <div class="h-full" style={{ width: `${pct}%`, background: "var(--color-primary)" }} />
                 </div>
                 <div class="text-xs" style={{ color: "var(--color-muted)" }}>
-                  Использовано {formatBytes(usage.usedBytes)} из {formatBytes(usage.quotaBytes)} ({pct}%)
+                  Использовано {formatFileSize(usage.usedBytes, { empty: "0 МБ", minUnit: "MB" })} из {formatFileSize(usage.quotaBytes, { empty: "0 МБ", minUnit: "MB" })} ({pct}%)
                 </div>
               </div>
               <div class="flex flex-wrap gap-2 pt-1">
@@ -433,7 +427,7 @@ export function SettingsView(): JSX.Element {
                 Бесплатный автономный режим: книги и заметки сохраняются локально ({usage.kind === "opfs" ? "OPFS" : "IndexedDB"}). Для синхронизации между устройствами и облачного AI войдите в кабинет.
               </p>
               <div class="text-xs" style={{ color: "var(--color-muted)" }}>
-                Занято локально: {formatBytes(usage.usedBytes)}
+                Занято локально: {formatFileSize(usage.usedBytes, { empty: "0 МБ", minUnit: "MB" })}
               </div>
               <div class="pt-1 flex flex-wrap gap-2">
                 <a href="/cabinet" class="bb-pill-btn bb-pill-btn-primary no-underline">

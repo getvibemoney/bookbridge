@@ -64,8 +64,9 @@ export interface StorageAdapter {
   deletePermanently(id: string): Promise<void>;
   getOriginalBlob(id: string): Promise<Blob | null>;
   getCoverBlob?(id: string): Promise<Blob | null>;
+  saveCover?(id: string, blob: Blob): Promise<boolean>;
   ensureReadable(book: BookRecord): Promise<boolean>;
-  savePosition(id: string, page: number): Promise<void>;
+  savePosition(id: string, page: number, pages?: number): Promise<void>;
   saveProgress(id: string, progress: number): Promise<void>;
   getAppearance(): Promise<AppearanceState>;
   saveAppearance(overrides: Record<string, unknown>): Promise<AppearanceState>;

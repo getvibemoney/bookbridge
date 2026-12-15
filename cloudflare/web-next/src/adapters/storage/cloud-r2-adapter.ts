@@ -1,8 +1,9 @@
 // Cloud StorageAdapter backed by Cloudflare Workers (D1 + R2 + Durable Object WebSocket + Workers AI).
 
+import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { enqueueOfflineOp } from "../../lib/cloud-sync";
 import { extractCoverBlob } from "../../lib/cover-extractor";
-import { CLOUD_FORMATS, convertToPreparedEpub, extractMetadata, sha256Hex } from "../../lib/format-converter";
+import { CLOUD_FORMATS, convertToPreparedEpub, extractMetadata, sha256BlobHex } from "../../lib/format-converter";
 import { isNativeReadableFormat, isPreparedEpubFormat } from "../../lib/formats";
 import type { LocalOpfsAdapter } from "./local-opfs-adapter";
 import type {
@@ -102,6 +103,51 @@ export class CloudR2SyncAdapter implements StorageAdapter {
     }
   }
 
+  private async uploadBookBlob(bookId: string, blob: Blob): Promise<void> {
+    const uploadCfg = BOOKBRIDGE_CONFIG.ui.library.upload;
+    if (blob.size <= uploadCfg.single_max_bytes) {
+      await this.apiJson(`/api/books/${encodeURIComponent(bookId)}/file`, blob, {
+        method: "PUT",
+        contentType: blob.type || "application/octet-stream",
+      });
+      return;
+    }
+
+    const started = await this.apiJson<{ uploadId: string; partSize: number }>(
+      `/api/books/${encodeURIComponent(bookId)}/file/multipart/start`,
+      { size: blob.size },
+    );
+    const partSize = Math.max(
+      uploadCfg.multipart_min_part_bytes,
+      started.partSize || uploadCfg.multipart_part_bytes,
+    );
+    const parts: Array<{ partNumber: number; etag: string }> = [];
+    try {
+      let partNumber = 1;
+      for (let offset = 0; offset < blob.size; offset += partSize) {
+        const chunk = blob.slice(offset, Math.min(blob.size, offset + partSize));
+        const res = await this.apiJson<{ partNumber: number; etag: string }>(
+          `/api/books/${encodeURIComponent(bookId)}/file/multipart/part?uploadId=${encodeURIComponent(started.uploadId)}&partNumber=${partNumber}`,
+          chunk,
+          { method: "PUT", contentType: "application/octet-stream" },
+        );
+        parts.push(res);
+        partNumber++;
+      }
+      await this.apiJson(`/api/books/${encodeURIComponent(bookId)}/file/multipart/complete`, {
+        uploadId: started.uploadId,
+        parts,
+      });
+    } catch (err) {
+      await this.apiJson(
+        `/api/books/${encodeURIComponent(bookId)}/file/multipart?uploadId=${encodeURIComponent(started.uploadId)}`,
+        undefined,
+        { method: "DELETE" },
+      ).catch(() => {});
+      throw err;
+    }
+  }
+
   async addFile(file: File, opts?: { title?: string; author?: string; coverUrl?: string }): Promise<BookRecord> {
     const name = file.name || "book";
     const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
@@ -109,8 +155,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
       throw new Error(`Формат .${ext || "?"} не поддерживается в облаке.`);
     }
 
-    const [buf, meta] = await Promise.all([file.arrayBuffer(), extractMetadata(file, ext)]);
-    const sha256 = await sha256Hex(buf);
+    const [sha256, meta] = await Promise.all([sha256BlobHex(file), extractMetadata(file, ext)]);
     const baseFallback = name.replace(/\.[^.]+$/, "");
     const resolvedTitle =
       (meta.title && meta.title !== baseFallback ? meta.title : opts?.title || meta.title) || baseFallback;
@@ -125,10 +170,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
       ...(meta.characters ? { characters: meta.characters } : {}),
     });
 
-    await this.apiJson(`/api/books/${encodeURIComponent(created.id)}/file`, file, {
-      method: "PUT",
-      contentType: file.type || "application/octet-stream",
-    });
+    await this.uploadBookBlob(created.id, file);
 
     if (isPreparedEpubFormat(ext)) {
       const epubBlob = await convertToPreparedEpub(file, ext, {
@@ -174,6 +216,18 @@ export class CloudR2SyncAdapter implements StorageAdapter {
     return resp.blob();
   }
 
+  async saveCover(id: string, blob: Blob): Promise<boolean> {
+    try {
+      await this.apiJson(`/api/books/${encodeURIComponent(id)}/cover`, blob, {
+        method: "PUT",
+        contentType: blob.type || "image/png",
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async ensureReadable(book: BookRecord): Promise<boolean> {
     if (isNativeReadableFormat(book.format)) return true;
     if (!isPreparedEpubFormat(book.format)) return false;
@@ -198,8 +252,8 @@ export class CloudR2SyncAdapter implements StorageAdapter {
     return true;
   }
 
-  async savePosition(id: string, page: number): Promise<void> {
-    await this.apiJson("/api/library/position", { id, page });
+  async savePosition(id: string, page: number, pages?: number): Promise<void> {
+    await this.apiJson("/api/library/position", pages && pages > 0 ? { id, page, pages } : { id, page });
   }
 
   async saveProgress(id: string, progress: number): Promise<void> {
@@ -283,10 +337,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
         format: book.format,
         ...(book.characters ? { characters: book.characters } : {}),
       });
-      await this.apiJson(`/api/books/${encodeURIComponent(created.id)}/file`, blob, {
-        method: "PUT",
-        contentType: blob.type || "application/octet-stream",
-      });
+      await this.uploadBookBlob(created.id, blob);
       const prep = await local.getPreparedEpubBlob(book.id);
       if (prep) {
         await this.apiJson(`/api/books/${encodeURIComponent(created.id)}/prepared-epub`, prep, {

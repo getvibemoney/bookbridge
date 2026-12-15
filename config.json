@@ -1018,9 +1018,32 @@
         "width": 240,
         "height": 360,
         "max_source_bytes": 33554432,
-        "max_image_bytes": 16777216,
+        "max_image_bytes": 33554432,
         "max_image_pixels": 20000000,
         "max_zip_entries": 10000
+      },
+      "cover_client": {
+        "max_upload_bytes": 2097152,
+        "min_dimension_px": 3,
+        "pdf_timeout_ms": 20000,
+        "pdf_range_threshold_bytes": 4194304,
+        "auto_backfill_max_bytes": 52428800,
+        "formats": [
+          "epub",
+          "fb2",
+          "pdf",
+          "cbz",
+          "djvu",
+          "djv"
+        ]
+      },
+      "upload": {
+        "single_max_bytes": 83886080,
+        "multipart_part_bytes": 20971520,
+        "multipart_min_part_bytes": 5242880,
+        "multipart_max_part_bytes": 99614720,
+        "hash_stream_threshold_bytes": 67108864,
+        "hash_chunk_bytes": 4194304
       },
       "picker_title": "Выбрать книгу",
       "picker_open": "Библиотека",
@@ -3474,8 +3497,8 @@
   },
   "catalog": {
     "proxy": {
-      "max_bytes": 52428800,
-      "timeout_ms": 25000,
+      "max_bytes": 0,
+      "timeout_ms": 30000,
       "max_redirects": 3,
       "rate_limit_per_min": 60
     },

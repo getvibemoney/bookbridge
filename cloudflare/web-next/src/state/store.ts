@@ -6,7 +6,9 @@ import { CloudR2SyncAdapter } from "../adapters/storage/cloud-r2-adapter";
 import { LocalOpfsAdapter } from "../adapters/storage/local-opfs-adapter";
 import type { AiConfigState, AppearanceState, BookRecord, StorageAdapter, StorageUsage } from "../adapters/storage/types";
 import { APPEARANCE_TOKENS, BOOKBRIDGE_CONFIG } from "../generated/ssot";
+import { invalidateLocalCoverCache } from "../components/BookCover";
 import { createCloudSync, type CloudSyncHandle } from "../lib/cloud-sync";
+import { backfillBookCoverOnOpen, scheduleMissingCoversBackfill } from "../lib/cover-backfill";
 import {
   FORMAT_FILTERS,
   INPUT_FORMATS,
@@ -235,6 +237,10 @@ export async function refreshBooks(opts?: { silent?: boolean }) {
     if (!showTrashSignal.value) {
       const uid = userSignal.value?.id || "local";
       writeCachedBooks(`bookbridge.booksCache:${uid}`, books);
+      scheduleMissingCoversBackfill(books, adapterSignal.value, (bookId) => {
+        invalidateLocalCoverCache(bookId);
+        booksSignal.value = booksSignal.value.map((b) => (b.id === bookId ? { ...b, hasCover: true } : b));
+      });
     }
   } finally {
     loadingBooksSignal.value = false;
@@ -337,6 +343,10 @@ export async function openBookInReader(book: BookRecord) {
     toastSignal.value = "";
     toastActionSignal.value = null;
     readingBookSignal.value = targetBook;
+    backfillBookCoverOnOpen(targetBook, adapterSignal.value, (bookId) => {
+      invalidateLocalCoverCache(bookId);
+      booksSignal.value = booksSignal.value.map((b) => (b.id === bookId ? { ...b, hasCover: true } : b));
+    });
   } catch (err) {
     showToast(err instanceof Error ? err.message : String(err));
   }

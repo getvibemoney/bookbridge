@@ -316,6 +316,7 @@ export async function handleReaderRoutes(
     const body = await asObject(request);
     const bookId = str(body?.id, 200);
     const page = num(body?.page);
+    const reportedPages = num(body?.pages);
     if (!bookId || page === null || !Number.isInteger(page) || page < 0) {
       return fail("Страница должна быть неотрицательным целым числом.");
     }
@@ -324,13 +325,18 @@ export async function handleReaderRoutes(
       .bind(userId, bookId)
       .first<{ pages: number | null }>();
     if (!book) return fail("Книга не найдена.", 404);
-    const pages = book.pages && book.pages > 1 ? book.pages : 0;
+    const validReported =
+      reportedPages !== null && Number.isInteger(reportedPages) && reportedPages > 0 ? reportedPages : null;
+    const effectivePages = validReported ?? book.pages ?? null;
+    const pages = effectivePages && effectivePages > 1 ? effectivePages : 0;
     const progress = pages ? Math.min(1, Math.max(0, page / (pages - 1))) : 0;
 
     await db.batch([
       db
-        .prepare("UPDATE books SET position = ?, opened_at = ?, updated_at = ? WHERE user_id = ? AND id = ?")
-        .bind(page, ts, ts, userId, bookId),
+        .prepare(
+          "UPDATE books SET position = ?, pages = COALESCE(?, pages), opened_at = ?, updated_at = ? WHERE user_id = ? AND id = ?",
+        )
+        .bind(page, validReported, ts, ts, userId, bookId),
       db
         .prepare(
           `INSERT INTO reading_state (user_id, book_id, location, progress, writer, seq, updated_at)
