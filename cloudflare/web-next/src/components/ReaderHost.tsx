@@ -82,7 +82,6 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
 
     frame.dataset.readerConfig = JSON.stringify(BOOKBRIDGE_CONFIG.ui.reader);
     frame.dataset.readerHost = "true";
-    frame.dataset.selectionHost = "popover";
     frame.dataset.readerTitle = book.title || book.name;
     frame.dataset.readerMeta = [book.author, book.format.toUpperCase()].filter(Boolean).join(" · ");
 
@@ -242,7 +241,6 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         <SelectionPopover
           bookId={book.id}
           payload={selectionPayload}
-          readerFrame={frameRef.current}
           onClose={closeSelection}
         />
       )}

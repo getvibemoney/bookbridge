@@ -215,6 +215,7 @@ const setStylesImportant = (el, styles) => {
 class View {
     #observer = new ResizeObserver(() => this.#scheduleExpand())
     #mutationObserver = null
+    #lastExpandedKey = ''
     #expandRaf = 0
     #onDocLoad = null
     #onFontsDone = null
@@ -291,9 +292,6 @@ class View {
                 this.#mutationObserver.observe(doc.body, {
                     childList: true,
                     subtree: true,
-                    characterData: true,
-                    attributes: true,
-                    attributeFilter: ['style', 'class', 'hidden', 'data-bb-bi-mode'],
                 })
                 this.#onDocLoad = () => {
                     this.setImageSize()
@@ -322,6 +320,7 @@ class View {
     }
     scrolled({ gap, columnWidth }) {
         const vertical = this.#vertical
+        this.#lastExpandedKey = ''
         const doc = this.document
         if (!doc?.documentElement) return
         setStylesImportant(doc.documentElement, {
@@ -341,21 +340,20 @@ class View {
     columnize({ width, height, gap, columnWidth }) {
         const vertical = this.#vertical
         this.#size = vertical ? height : width
+        this.#lastExpandedKey = ''
 
         const doc = this.document
         if (!doc?.documentElement) return
-        doc.documentElement.style.removeProperty(vertical ? 'height' : 'width')
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
             'column-width': `${Math.trunc(columnWidth)}px`,
             'column-count': 'auto',
             'column-gap': `${gap}px`,
             'column-fill': 'auto',
-            ...(vertical
-                ? { 'width': `${width}px` }
-                : { 'height': `${height}px` }),
+            'height': `${height}px`,
+            'width': `${width}px`,
             'padding': vertical ? `${gap / 2}px 0` : `0 ${gap / 2}px`,
-            'overflow': 'visible',
+            'overflow': 'hidden',
             // force wrap long words
             'overflow-wrap': 'break-word',
             // reset some potentially problematic props
@@ -402,11 +400,9 @@ class View {
         if (!this.document?.documentElement || !this.document?.body) return
         const { documentElement } = this.document
         if (this.#column) {
+            if (!this.#size || this.#size < 1) return
             const side = this.#vertical ? 'height' : 'width'
             const otherSide = this.#vertical ? 'width' : 'height'
-            this.#contentRange.selectNodeContents(this.document.body)
-            documentElement.style.removeProperty(side)
-            this.#iframe.style[side] = `${this.#size}px`
             const contentRect = this.#contentRange.getBoundingClientRect()
             const rootRect = documentElement.getBoundingClientRect()
             // offset caused by column break at the start of the page
@@ -415,9 +411,12 @@ class View {
                 : this.#rtl ? rootRect.right - contentRect.right : contentRect.left - rootRect.left
             const rangeSize = contentRect[side] > 0 ? contentStart + contentRect[side] : 0
             const scrollSide = this.#vertical ? 'scrollHeight' : 'scrollWidth'
-            const contentSize = Math.max(rangeSize, documentElement[scrollSide] || 0, this.document.body[scrollSide] || 0)
+            const contentSize = Math.max(rangeSize, documentElement[scrollSide] || 0)
             const pageCount = Math.max(1, Math.ceil((contentSize - 0.25) / this.#size))
             const expandedSize = pageCount * this.#size
+            const expandKey = `c:${this.#size}:${expandedSize}`
+            if (expandKey === this.#lastExpandedKey) return
+            this.#lastExpandedKey = expandKey
             this.#element.style.padding = '0'
             this.#iframe.style[side] = `${expandedSize}px`
             this.#element.style[side] = `${expandedSize + this.#size * 2}px`
@@ -437,14 +436,17 @@ class View {
             this.#iframe.style[side] = '1px'
             const rectSize = documentElement.getBoundingClientRect()[side]
             const contentSize = Math.max(rectSize, documentElement[scrollSide] || 0, this.document.body[scrollSide] || 0)
-            const expandedSize = Math.ceil(contentSize)
+            const expandedSize = Math.max(1, Math.ceil(contentSize))
             const { margin } = this.#layout
+            const expandKey = `s:${margin}:${expandedSize}`
             const padding = this.#vertical ? `0 ${margin}px` : `${margin}px 0`
             this.#element.style.padding = padding
             this.#iframe.style[side] = `${expandedSize}px`
             this.#element.style[side] = `${expandedSize}px`
             this.#iframe.style[otherSide] = '100%'
             this.#element.style[otherSide] = '100%'
+            if (expandKey === this.#lastExpandedKey) return
+            this.#lastExpandedKey = expandKey
             if (this.#overlayer) {
                 this.#overlayer.element.style.margin = padding
                 this.#overlayer.element.style.left = '0'
@@ -828,6 +830,7 @@ export class Paginator extends HTMLElement {
         const rawBox = this.#container.getBoundingClientRect()
         const rawW = Math.floor(this.#container.clientWidth || rawBox.width)
         const rawH = Math.floor(this.#container.clientHeight || rawBox.height)
+        if (rawW < 1 || rawH < 1) return null
         const rawSize = vertical ? rawH : rawW
 
         const style = getComputedStyle(this.#top)
@@ -886,10 +889,12 @@ export class Paginator extends HTMLElement {
     }
     render() {
         if (!this.#view) return
-        this.#view.render(this.#beforeRender({
+        const layout = this.#beforeRender({
             vertical: this.#vertical,
             rtl: this.#rtl,
-        }))
+        })
+        if (!layout) return
+        this.#view.render(layout)
         this.#syncScrollNav()
         this.#scrollToAnchor(this.#anchor)
     }
@@ -925,10 +930,10 @@ export class Paginator extends HTMLElement {
         return this.start + this.size
     }
     get page() {
-        return Math.floor(((this.start + this.end) / 2) / this.size)
+        return this.size > 0 ? Math.floor(((this.start + this.end) / 2) / this.size) : 0
     }
     get pages() {
-        return Math.round(this.viewSize / this.size)
+        return this.size > 0 ? Math.round(this.viewSize / this.size) : 0
     }
     scrollBy(dx, dy) {
         const delta = this.#vertical ? dy : dx
@@ -971,26 +976,58 @@ export class Paginator extends HTMLElement {
             } : null
         }
         if (this.hasAttribute('no-touch-drag')) return
-        const touch = e.changedTouches[0]
-        this.#touchState = {
-            x: touch?.screenX, y: touch?.screenY,
-            t: e.timeStamp,
-            vx: 0, xy: 0,
+        if (this.#locked || e.touches?.length !== 1) {
+            this.#touchState = null
+            return
         }
+        if (e.target?.closest?.('a,button,input,select,textarea,dialog,.selection-menu,.reader-bar,#readerProgress')) {
+            this.#touchState = null
+            return
+        }
+        if (String(this.#view?.document?.getSelection?.() || '').trim().length > 0) {
+            this.#touchState = null
+            return
+        }
+        const touch = e.touches[0] || e.changedTouches[0]
+        this.#touchState = touch ? {
+            x: touch.screenX, y: touch.screenY,
+            startX: touch.screenX, startY: touch.screenY,
+            t: e.timeStamp,
+            vx: 0, vy: 0,
+            dragging: false,
+            pinched: false,
+        } : null
     }
     #onTouchMove(e) {
         if (this.hasAttribute('no-touch-drag')) return
         const state = this.#touchState
         if (!state || state.pinched) return
-        state.pinched = (globalThis.visualViewport?.scale ?? 1) > 1.05
-        if (this.scrolled || state.pinched) return
-        if (e.touches.length > 1) {
-            if (this.#touchScrolled) e.preventDefault()
+        if (e.touches.length > 1 || (globalThis.visualViewport?.scale ?? 1) > 1.05) {
+            state.pinched = true
+            if (this.#touchScrolled) {
+                this.#touchScrolled = false
+                this.snap(0, 0)
+            }
             return
         }
-        e.preventDefault()
+        if (this.scrolled) return
         const touch = e.changedTouches[0]
+        if (!touch) return
         const x = touch.screenX, y = touch.screenY
+        if (!state.dragging) {
+            const totalDx = Math.abs(x - state.startX)
+            const totalDy = Math.abs(y - state.startY)
+            const primary = this.#vertical ? totalDy : totalDx
+            const cross = this.#vertical ? totalDx : totalDy
+            if (primary < 8 && cross < 8) return
+            if (cross > primary * 1.1) {
+                state.pinched = true
+                return
+            }
+            state.dragging = true
+            this.#touchScrolled = true
+        }
+        e.preventDefault()
         const dx = state.x - x, dy = state.y - y
         const dt = Math.max(1, e.timeStamp - state.t)
         state.x = x
@@ -998,7 +1035,6 @@ export class Paginator extends HTMLElement {
         state.t = e.timeStamp
         state.vx = dx / dt
         state.vy = dy / dt
-        this.#touchScrolled = true
         this.scrollBy(dx, dy)
     }
     #onTouchEnd(e) {
@@ -1026,21 +1062,27 @@ export class Paginator extends HTMLElement {
             }
         }
         if (this.hasAttribute('no-touch-drag')) return
+        const state = this.#touchState
+        const wasDragging = this.#touchScrolled
         this.#touchScrolled = false
-        if (this.scrolled || this.#locked) return
+        this.#touchState = null
+        if (this.scrolled || this.#locked || !wasDragging || !state || state.pinched) return
+        if (typeof window !== 'undefined') window.__bbLastTurnAt = Date.now()
 
         // XXX: Firefox seems to report scale as 1... sometimes...?
         // at this point I'm basically throwing `requestAnimationFrame` at
         // anything that doesn't work
         requestAnimationFrame(() => {
-            if (Math.abs((globalThis.visualViewport?.scale ?? 1) - 1) < 0.05 && this.#touchState)
-                this.snap(this.#touchState.vx, this.#touchState.vy)
+            if (Math.abs((globalThis.visualViewport?.scale ?? 1) - 1) < 0.05)
+                this.snap(state.vx, state.vy)
         })
     }
     #onTouchCancel() {
         if (this.hasAttribute('no-touch-drag')) return
+        const wasDragging = this.#touchScrolled
         this.#touchScrolled = false
-        if (!this.scrolled && !this.#locked) this.snap(0, 0)
+        this.#touchState = null
+        if (wasDragging && !this.scrolled && !this.#locked) this.snap(0, 0)
     }
     // allows one to process rects as if they were LTR and horizontal
     #getRectMapper() {
@@ -1079,8 +1121,10 @@ export class Paginator extends HTMLElement {
         // FIXME: vertical-rl only, not -lr
         if (this.scrolled && this.#vertical) offset = -offset
         const animMs = this.hasAttribute('animation-ms') ? Number(this.getAttribute('animation-ms')) : 220
-        if ((reason === 'snap' || smooth) && this.hasAttribute('animated') && animMs > 0) return animate(
-            element[scrollProp], offset, animMs, easeOutQuad,
+        const snapMs = this.hasAttribute('snap-ms') ? Number(this.getAttribute('snap-ms')) : 220
+        const duration = reason === 'snap' ? snapMs : animMs
+        if ((reason === 'snap' || smooth) && this.hasAttribute('animated') && duration > 0) return animate(
+            element[scrollProp], offset, duration, easeOutQuad,
             x => element[scrollProp] = x,
             fn => { this.#animCancel = fn },
         ).then(() => {

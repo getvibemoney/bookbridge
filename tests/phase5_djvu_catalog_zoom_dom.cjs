@@ -873,7 +873,7 @@ test('Paginator, paper zoom guard, mobile bilingual tile, and catalog search/cov
   assert.match(storeSrc, /bookbridge\.catalog\.session/, 'store must persist catalog search state in sessionStorage');
 });
 
-test('selectionHost popover deduplicates menu, auto-dismisses on location/clear, and foliar search drops red outline', async () => {
+test('floating selection-menu shows on selection, Translate posts to host, location change clears popover, and search drops red outline', async () => {
   const { JSDOM } = require('./node_modules/jsdom');
   const { pathToFileURL } = require('node:url');
   const dom = new JSDOM('<!doctype html><html><body><div id="viewerContainer"><div id="viewer"><div class="page" data-page-number="1"><div class="textLayer"><p>Hello selection world</p></div></div></div></div><div id="readerOptions"><div class="dialog-content"></div></div><p id="message"></p></body></html>', {
@@ -882,7 +882,7 @@ test('selectionHost popover deduplicates menu, auto-dismisses on location/clear,
   const w = dom.window;
   const d = w.document;
   const posted = [];
-  Object.defineProperty(w, 'frameElement', { value: { dataset: { selectionHost: 'popover' }, ownerDocument: d } });
+  Object.defineProperty(w, 'frameElement', { value: { dataset: {}, ownerDocument: d } });
   Object.defineProperty(w, 'parent', { value: { postMessage: (msg) => posted.push(msg) } });
   const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
   const selAddon = cfg.ui.reader.addons.find((a) => a.id === 'selection');
@@ -917,7 +917,7 @@ test('selectionHost popover deduplicates menu, auto-dismisses on location/clear,
   globalThis.location = w.location;
   globalThis.MutationObserver = w.MutationObserver;
   globalThis.ResizeObserver = class { observe() {} disconnect() {} };
-  const { install } = await import(pathToFileURL(path.join(ROOT, 'static/reader/selection.mjs')).href);
+  const { install } = await import(`${pathToFileURL(path.join(ROOT, 'static/reader/selection.mjs')).href}?v=${Date.now()}`);
   await install({
     reader: cfg.ui.reader,
     addon: selAddon,
@@ -933,13 +933,19 @@ test('selectionHost popover deduplicates menu, auto-dismisses on location/clear,
   w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.selectionLocal, {
     detail: { text: 'Hello', range, root: d.querySelector('.textLayer'), scope: 'epub:0', mode: 'tap' },
   }));
-  assert.equal(d.querySelector('.selection-menu').hidden, true, 'delegated popover host must hide duplicate .selection-menu');
-  assert.equal(posted.filter((m) => m.text === 'Hello').length, 1, 'must post single selection payload to parent');
+  const menu = d.querySelector('.selection-menu');
+  assert.equal(menu.hidden, false, 'floating .selection-menu must show directly on selection');
+  assert.equal(posted.filter((m) => m.text === 'Hello').length, 0, 'selecting text must not auto-open translation drawer');
+
+  // Clicking Translate inside .selection-menu opens host translation card and hides .selection-menu.
+  d.getElementById('translateSelection').click();
+  assert.equal(menu.hidden, true, 'clicking Translate hides .selection-menu');
+  assert.equal(posted.filter((m) => m.text === 'Hello' && m.mode === 'translate').length, 1, 'clicking Translate posts payload to parent');
 
   // Location initialization then page turn must auto-clear popover.
   w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.location, { detail: { location: { type: 'epub_cfi', value: 'epubcfi(/6/2!/4/2)' } } }));
   w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.location, { detail: { location: { type: 'epub_cfi', value: 'epubcfi(/6/4!/4/2)' } } }));
-  assert.ok(posted.some((m) => m.clear === true), 'page navigation must auto-clear host selectionPopover');
+  assert.ok(posted.some((m) => m.clear === true), 'page navigation must auto-clear host SelectionPopover');
 
   w.close();
   delete globalThis.window;
@@ -951,9 +957,10 @@ test('selectionHost popover deduplicates menu, auto-dismisses on location/clear,
   assert.match(foliateSrc, /Overlayer\.highlight/, 'foliate-reader search must use Overlayer.highlight instead of red outline');
   assert.match(foliateSrc, /clearSearchHighlights/, 'foliate-reader must clear search highlights on relocate/escape/clear');
   assert.match(foliateSrc, /isTapZonesLocked/, 'edge double-click word lookup unlocks when tap zones are disabled');
+  assert.match(foliateSrc, /removeAttribute\('no-touch-drag'\)/, 'foliate-reader must enable native paginator live drag carousel');
 
   const hostSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/ReaderHost.tsx'), 'utf8');
-  assert.match(hostSrc, /selectionHost\s*=\s*"popover"/, 'ReaderHost must declare delegated selectionHost="popover"');
+  assert.ok(!/selectionHost\s*=\s*"popover"/.test(hostSrc), 'ReaderHost must not suppress floating .selection-menu');
   assert.match(hostSrc, /--safe-top/, 'ReaderHost must bridge safe-area insets into iframe');
 
   const appShellSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/AppShell.tsx'), 'utf8');
@@ -963,8 +970,13 @@ test('selectionHost popover deduplicates menu, auto-dismisses on location/clear,
   assert.match(coverSrc, /cloudCoverUrlCache/, 'BookCover must keep cloud cover object URLs in memory cache');
   assert.match(coverSrc, /bookbridge-covers-v1/, 'BookCover must cache cloud covers in Cache API');
 
+  const readerSrc = fs.readFileSync(path.join(ROOT, 'static/reader/reader.mjs'), 'utf8');
+  assert.match(readerSrc, /pages:\s*ScrollMode\.HORIZONTAL/, 'PDF pages mode must use ScrollMode.HORIZONTAL carousel');
+
   const readerCss = fs.readFileSync(path.join(ROOT, 'static/reader/reader.css'), 'utf8');
   assert.match(readerCss, /--safe-top:\s*env\(safe-area-inset-top/, 'reader.css must expose --safe-* custom properties');
+  assert.match(readerCss, /scroll-snap-type:\s*x mandatory/, 'PDF pages carousel must snap horizontally when unzoomed');
+  assert.match(readerCss, /\[data-zoomed=true\][^}]*scroll-snap-type:\s*none/, 'PDF carousel must disable snap while zoomed for free panning');
 });
 
 test('1-finger TouchEvent swipes without zooming, 2-finger pinches, paginator expands html, and SelectionPopover translates only on tap', async () => {
@@ -1052,10 +1064,13 @@ test('1-finger TouchEvent swipes without zooming, 2-finger pinches, paginator ex
   globalThis.document = prev.document;
 
   const pagSrc = fs.readFileSync(path.join(ROOT, 'static/reader/foliate/paginator.js'), 'utf8');
-  assert.match(pagSrc, /'overflow': 'visible'/, 'columnize must keep overflow visible so columns are not clipped');
-  assert.match(pagSrc, /documentElement\.style\.removeProperty\(side\)/, 'View.expand must not clamp documentElement to 1 page width');
+  assert.match(pagSrc, /'overflow': 'hidden'/, 'columnize must keep root overflow hidden to avoid ResizeObserver loops');
+  assert.match(pagSrc, /#lastExpandedKey/, 'View.expand must be idempotent when expandedSize is unchanged');
+  assert.ok(!/documentElement\.style\.removeProperty\(side\)/.test(pagSrc), 'View.expand must not unpin documentElement width');
+  assert.match(pagSrc, /if \(rawW < 1 \|\| rawH < 1\) return null/, '#beforeRender must skip zero-size transient frames');
 
   const popSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/SelectionPopover.tsx'), 'utf8');
-  assert.match(popSrc, /useState<boolean>\(payload\.mode === "tap"\)/, 'SelectionPopover must open translation immediately only for tap');
-  assert.match(popSrc, /id="popoverTranslateBtn"/, 'SelectionPopover compact toolbar must offer explicit Translate button');
+  assert.match(popSrc, /SELECTION_LABELS\.panel_busy/, 'SelectionPopover must use SSOT config labels');
+  assert.ok(!/data-popover-color/.test(popSrc), 'SelectionPopover must not duplicate .selection-menu highlight palette');
+  assert.ok(!/popoverNoteInput/.test(popSrc), 'SelectionPopover must not duplicate .selection-menu note editor');
 });

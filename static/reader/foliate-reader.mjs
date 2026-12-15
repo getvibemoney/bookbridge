@@ -297,6 +297,15 @@ try {
   let wide = innerWidth >= cfg.spread_min_width;
   let selText = '';
   let paper = null;
+  let searchGen = 0;
+  let hasSearchHighlights = false;
+  let searchJumping = false;
+  function clearSearchHighlights() {
+    if (!hasSearchHighlights) return;
+    hasSearchHighlights = false;
+    searchJumping = false;
+    try { view.clearSearch?.(); } catch {}
+  }
   const loadedDocs = new Map();
 
   function themeColors() {
@@ -337,7 +346,6 @@ try {
         );
       }
     }
-    requestAnimationFrame(() => view.renderer?.expand?.());
   }
 
   function applyLayoutAttributes() {
@@ -364,9 +372,10 @@ try {
     const setAttr = (name, val) => {
       if (view.renderer.getAttribute(name) !== val) view.renderer.setAttribute(name, val);
     };
-    setAttr('no-touch-drag', '');
+    view.renderer.removeAttribute('no-touch-drag');
     setAttr('animated', '');
     setAttr('animation-ms', String(G.page_turn_animation_ms));
+    setAttr('snap-ms', String(G.drag_snap_ms ?? 220));
     setAttr('lock-ms', String(G.page_turn_lock_ms));
     setAttr('flow', curMode === 'vertical' ? 'scrolled' : 'paginated');
     setAttr('max-column-count', twoCols && curMode !== 'vertical' ? '2' : '1');
@@ -512,7 +521,6 @@ try {
       session.set('font_size', font);
       applyLayoutAttributes();
       if (paper?.active) paper.refresh(true);
-      requestAnimationFrame(() => view.renderer?.expand?.());
     }
     syncFontControls();
   }
@@ -571,7 +579,7 @@ try {
   const bindInput = createReaderInput({
     gestures: G,
     canTurn: () => Boolean(view.renderer),
-    canSwipe: () => curMode !== 'vertical' && Boolean(view.renderer) && !zoom.busy && (!fixedLayout || (paper?.zoom || 1) <= N.pdf_swipe_scale_tolerance),
+    canSwipe: () => fixedLayout && curMode !== 'vertical' && Boolean(view.renderer) && !zoom.busy && (paper?.zoom || 1) <= N.pdf_swipe_scale_tolerance,
     canWheel: () => curMode !== 'vertical' && Boolean(view.renderer) && (!fixedLayout || (paper?.zoom || 1) <= N.pdf_swipe_scale_tolerance),
     hasSelection: () => Boolean(selText),
     step,
@@ -918,15 +926,6 @@ try {
     }
   };
 
-  let searchGen = 0;
-  let hasSearchHighlights = false;
-  let searchJumping = false;
-  function clearSearchHighlights() {
-    if (!hasSearchHighlights) return;
-    hasSearchHighlights = false;
-    searchJumping = false;
-    try { view.clearSearch?.(); } catch {}
-  }
   async function runSearch(query) {
     const g = ++searchGen;
     clearSearchHighlights();

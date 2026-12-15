@@ -15,7 +15,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   const copy=action('copy',L.copy),note=action('note',L.note),dismiss=action('close',window.BookBridge.message('close'));
   const actions=make('div',null,'selection-actions'),palette=make('div',null,'selection-palette');palette.hidden=true;palette.setAttribute('role','group');palette.setAttribute('aria-label',L.color);
   actions.append(translate,copy);menu.append(actions);document.body.append(menu);
-  const message=document.getElementById('message'),host=window.frameElement?.ownerDocument.defaultView;let current=null,ownError='',manager,contentWindow=null,lastLocation=null,lastLocationKey=null,lastEmittedKey='',lastEmittedAt=0;
+  const message=document.getElementById('message'),host=window.frameElement?.ownerDocument.defaultView;let current=null,ownError='',manager,contentWindow=null,lastLocation=null,lastLocationKey=null,lastEmittedKey='',lastEmittedAt=0,postedToHost=false;
   function trackContent(win){if(win===contentWindow)return;contentWindow?.removeEventListener('scroll',place,true);contentWindow=win;contentWindow?.addEventListener('scroll',place,true);}
   function error(text){ownError=text;if(message)message.textContent=text;}
   const enabled=kind==='source'&&addon.annotations?.enabled;
@@ -38,7 +38,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
       b.onclick=()=>{const snap=current;if(!snap?.text)return;let job;try{job=a.run({...snap});}catch(e){error(e?.message||L.error);}Promise.resolve(job).catch(e=>error(e?.message||L.error));clear(snap);};
     }
   }
-  function postClear(){if(delegatedHost&&window.parent!==window)parent.postMessage({type:window.BookBridge.events.selection,clear:true},location.origin);}
+  function postClear(){postedToHost=false;if(window.parent!==window)parent.postMessage({type:window.BookBridge.events.selection,clear:true},location.origin);}
   function hide(){menu.hidden=true;translate.hidden=true;trackContent(null);}
   function clear(snap,notifyHost=true){
     try{
@@ -73,7 +73,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   }
   function update(detail){
     const text=typeof detail?.text==='string'?detail.text.trim():'';
-    if(!text){hide();current=null;lastEmittedKey='';if(delegatedHost)postClear();if(message?.textContent===ownError)message.textContent='';return;}
+    if(!text){hide();current=null;lastEmittedKey='';if(delegatedHost||postedToHost)postClear();if(message?.textContent===ownError)message.textContent='';return;}
     if(window.__bbLastTurnAt&&Date.now()-window.__bbLastTurnAt<(reader?.gestures?.double_click_ms||280)){clear(detail);return;}
     if(text.length>selectionLimit){hide();current=null;error(window.BookBridge.text(L,'too_long',{count:selectionLimit}));return;}
     current={...detail,text};current.anchor=detail.range&&detail.root?anchorRange(detail.root,detail.range,detail.scope):null;
@@ -84,7 +84,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
       hide();
       const emitKey=JSON.stringify([text,current.anchor?.scope||'',current.anchor?.start??-1,current.anchor?.end??-1]),now=Date.now();
       if(emitKey===lastEmittedKey&&now-lastEmittedAt<600)return;
-      lastEmittedKey=emitKey;lastEmittedAt=now;
+      lastEmittedKey=emitKey;lastEmittedAt=now;postedToHost=true;
       if(window.parent!==window)parent.postMessage(buildPayload(current),location.origin);
       return;
     }
@@ -130,7 +130,8 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   }
   translate.onclick=()=>{
     if(!current?.text)return;
-    parent.postMessage(buildPayload(current),location.origin);hide();
+    postedToHost=true;
+    parent.postMessage(buildPayload({...current,mode:'translate'}),location.origin);hide();
   };
   copy.onclick=async()=>{try{await navigator.clipboard.writeText(current.text);hide();}catch{error(L.panel_copy_error||L.error);}};
   if(annotations){

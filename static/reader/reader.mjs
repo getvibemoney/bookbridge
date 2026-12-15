@@ -16,7 +16,7 @@ try{
  if(!cfg||typeof cfg!=='object')throw Error(window.BookBridge.message('error_bad_server_response'));
  L=cfg.labels;
  let session,paper=null,appearanceWarning='';const sessionPromise=openReaderSession({kind,id:kind==='source'?(params.get('book')||id):id,engine:'pdf',reader:cfg,onError:e=>{appearanceWarning=e.message;$('message').textContent=e.message;},onSaved:()=>{if($('message').textContent===appearanceWarning)$('message').textContent='';appearanceWarning='';}});
- const pdfModes={vertical:ScrollMode.VERTICAL,horizontal:ScrollMode.HORIZONTAL,pages:ScrollMode.PAGE},modes=cfg.modes.filter(m=>Object.hasOwn(pdfModes,m.id)),spreads=cfg.spreads;
+ const pdfModes={vertical:ScrollMode.VERTICAL,horizontal:ScrollMode.HORIZONTAL,pages:ScrollMode.HORIZONTAL},modes=cfg.modes.filter(m=>Object.hasOwn(pdfModes,m.id)),spreads=cfg.spreads;
  if(!modes.length||!spreads.length)throw Error(window.BookBridge.message('error_bad_server_response'));
  let curMode=result.mode,curSpread=result.spread;
  const hasSpread=spreads.some(s=>s.id===curSpread);
@@ -99,7 +99,6 @@ try{
   $('page').value=e.pageNumber;
   try{getSelection()?.removeAllRanges();}catch{}
   if(hasSearchHighlights){if(searchJumpPending)searchJumpPending=false;else clearSearchHighlights();}
-  if(curMode==='pages'&&viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance){vc.scrollTop=0;vc.scrollLeft=0;const raf=typeof requestAnimationFrame==='function'?requestAnimationFrame:fn=>setTimeout(fn,0);raf(()=>{if(vc.isConnected&&curMode==='pages'&&viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance){vc.scrollTop=0;vc.scrollLeft=0;}});}
   syncProgress();
   if(ready&&!applying)window.dispatchEvent(new CustomEvent(window.BookBridge.events.location,{detail:{location:{type:'pdf_page',value:e.pageNumber-1},caption:L.page+' '+e.pageNumber}}));
   if(kind==='source'&&ready&&!applying)parent.postMessage({type:window.BookBridge.events.position,kind,id,page:e.pageNumber-1,total:doc.numPages},location.origin);
@@ -127,7 +126,7 @@ try{
  document.addEventListener('keydown',e=>{if(e.key==='Escape')clearSearchHighlights();});
  $('readingSurface').addEventListener('pointerdown',e=>{if(hasSearchHighlights&&!e.target?.closest?.('a,button,input,select,dialog,.selection-menu'))clearSearchHighlights();},true);
  window.addEventListener('resize',()=>{const wChanged=innerWidth!==lastInnerW,hDelta=Math.abs(innerHeight-lastInnerH);lastInnerW=innerWidth;lastInnerH=innerHeight;if(!wChanged&&hDelta>0&&hDelta<G.resize_jitter_px)return;applyMode();});
- const bindInput=createReaderInput({gestures:G,canTurn:()=>true,canSwipe:()=>curMode==='pages'&&!zoom.busy&&viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance,canWheel:()=>curMode==='horizontal'&&viewer.currentScale<=fitted,hasSelection:()=>String(getSelection()||'').length>0,
+ const bindInput=createReaderInput({gestures:G,canTurn:()=>true,canSwipe:()=>curMode==='pages'&&!zoom.busy&&viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance&&vc.scrollWidth<=vc.clientWidth+2,canWheel:()=>curMode==='horizontal'&&viewer.currentScale<=fitted,hasSelection:()=>String(getSelection()||'').length>0,
   step:dir=>dir<0?viewer.previousPage():viewer.nextPage(),first:()=>{viewer.currentPageNumber=1;},last:()=>{viewer.currentPageNumber=doc.numPages;},zoomIn:()=>{viewer.increaseScale();rememberScale();},zoomOut:()=>{viewer.decreaseScale();rememberScale();},zoomReset:()=>{session.set('scale',null);applyMode();}});
  bindInput(document,['keydown']);bindInput($('readingSurface'),['pointerdown','pointercancel','pointerup','wheel']);
  $('readingSurface').addEventListener('dblclick',e=>{

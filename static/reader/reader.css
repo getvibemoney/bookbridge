@@ -36,23 +36,28 @@ dialog.reader-dialog, dialog.reader-search-dialog, dialog.reader-footnote { --di
 #tocItems, #searchResults { display: grid; gap: var(--space-2); }
 #tocItems button, #searchResults button { text-align: start; white-space: normal; overflow-wrap: anywhere; }
 #tocItems ul { padding-inline-start: var(--space-4); }
-#viewerContainer[data-reading-mode=pages] { touch-action: none; }
-#viewerContainer[data-reading-mode=pages][data-zoomed=true] { touch-action: pan-x pan-y; }
+html[data-reader-engine=pdf] #viewerContainer[data-reading-mode=pages]:not([data-zoomed=true]) { touch-action: pan-x; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+html[data-reader-engine=pdf] #viewerContainer[data-reading-mode=pages][data-zoomed=true] { touch-action: pan-x pan-y; scroll-snap-type: none; }
+html[data-reader-engine=pdf] #viewerContainer[data-reading-mode=horizontal]:not([data-zoomed=true]) { touch-action: pan-x; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+html[data-reader-engine=djvu] #viewerContainer[data-reading-mode=pages] { touch-action: none; }
+html[data-reader-engine=djvu] #viewerContainer[data-reading-mode=pages][data-zoomed=true] { touch-action: pan-x pan-y; }
 #viewerContainer[data-reading-mode=vertical] { touch-action: pan-y; }
 #readerBrightnessDimmer { position: fixed; inset: 0; z-index: 40; pointer-events: none; background: rgb(0 0 0); opacity: calc(1 - var(--reader-brightness, 1)); transition: opacity 100ms linear; }
 .pdfViewer { display: flex; flex-direction: column; align-items: safe center; min-width: 100%; }
-.pdfViewer.scrollHorizontal { display: flex; flex-direction: row; align-items: safe center; justify-content: flex-start; min-height: 100%; min-width: 100%; width: max-content; gap: var(--space-3); padding-inline: var(--space-3); box-sizing: border-box; }
-.pdfViewer:not(.scrollHorizontal) .page { margin: var(--space-3) auto !important; border: 0 !important; }
-.pdfViewer.scrollHorizontal .page { margin: 0 !important; border: 0 !important; }
+.pdfViewer.scrollHorizontal { display: flex; flex-direction: row; align-items: safe center; justify-content: flex-start; min-height: 100%; min-width: 100%; width: max-content; gap: var(--space-4); padding-inline: 0; box-sizing: border-box; }
+.pdfViewer.scrollHorizontal::before, .pdfViewer.scrollHorizontal::after { content: ''; flex: 0 0 max(var(--space-4), 8vw); }
+html[data-reader-engine=pdf] #viewerContainer[data-reading-mode=pages] .pdfViewer.scrollHorizontal :is(.page, .spread) { scroll-snap-align: center; scroll-snap-stop: always; }
+.pdfViewer:not(.scrollHorizontal) .page { margin: var(--space-3) auto !important; }
+.pdfViewer.scrollHorizontal .page { margin: 0 !important; }
 .pdfViewer .page, .pdfViewer .spread { flex-shrink: 0; }
-.pdfViewer .page { box-shadow: var(--shadow-sheet); background: var(--color-surface); contain: layout style paint; }
+.pdfViewer .page { border-radius: var(--radius-sm, 6px); border: 1px solid color-mix(in srgb, var(--color-ink) 12%, transparent) !important; box-shadow: var(--shadow-sheet); background: var(--color-surface); overflow: hidden; contain: layout style paint; }
 html:not([data-reader-theme="paper"]):not([data-reader-theme="gray"]) .pdfViewer .page canvas { filter: var(--reader-page-filter, none); }
-.pdfViewer .spread { display: flex; align-items: center; justify-content: center; gap: var(--space-2); }
+.pdfViewer .spread { display: flex; align-items: center; justify-content: center; gap: var(--space-3); }
 .pdfViewer .spread .page { margin-inline: 0 !important; }
 html:is([data-reader-engine=epub],[data-reader-engine=foliate]) #viewerContainer { overflow: hidden; background: var(--color-surface); }
 html:is([data-reader-engine=pdf],[data-reader-engine=djvu]) #viewerContainer[data-paper=screen]:not([data-measure]) { inset: 0; }
-html:is([data-reader-engine=pdf],[data-reader-engine=djvu]) #viewerContainer[data-reading-mode=pages] :is(.pdfViewer, .djvu-stage) { display: flex; flex-direction: column; justify-content: safe center; align-items: safe center; min-height: 100%; min-width: 100%; width: max-content; box-sizing: border-box; padding: 0 !important; }
-html:is([data-reader-engine=pdf],[data-reader-engine=djvu]) #viewerContainer[data-reading-mode=pages] :is(.pdfViewer .page, .pdfViewer .spread, .pdfViewer .spread .page, .djvu-page-wrap, .djvu-spread) { margin: 0 !important; }
+html[data-reader-engine=djvu] #viewerContainer[data-reading-mode=pages] .djvu-stage { display: flex; flex-direction: column; justify-content: safe center; align-items: safe center; min-height: 100%; min-width: 100%; width: max-content; box-sizing: border-box; padding: 0 !important; }
+html[data-reader-engine=djvu] #viewerContainer[data-reading-mode=pages] :is(.djvu-page-wrap, .djvu-spread) { margin: 0 !important; }
 .djvu-stage { display: flex; flex-direction: column; align-items: safe center; gap: var(--space-3); padding: var(--space-3); min-width: 100%; box-sizing: border-box; }
 #viewerContainer[data-reading-mode=horizontal] .djvu-stage { flex-direction: row; align-items: safe center; min-height: 100%; width: max-content; }
 .djvu-spread { display: flex; flex-direction: row; align-items: center; gap: var(--space-2); }

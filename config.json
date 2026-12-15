@@ -1374,7 +1374,13 @@
             "saving": "Сохраняю…",
             "undo": "Отменить удаление",
             "export": "Экспорт пометок",
-            "export_help": "Все пометки выбранной книги; без фильтра — всех книг."
+            "export_help": "Все пометки выбранной книги; без фильтра — всех книг.",
+            "speak": "Произнести",
+            "tts_short": "TTS",
+            "tts_unavailable": "Озвучка недоступна в этом браузере.",
+            "cached": "кэш",
+            "configure_api": "Настроить API",
+            "in_trainer": "В тренажёре"
           },
           "annotations": {
             "enabled": true,
@@ -1871,6 +1877,7 @@
         "resize_jitter_px": 100,
         "pinch_stale_ms": 1500,
         "page_turn_animation_ms": 0,
+        "drag_snap_ms": 220,
         "page_turn_lock_ms": 0
       },
       "navigation": {
