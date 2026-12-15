@@ -201,9 +201,39 @@ try {
   // EPUB.js titles its chapter iframes "EPUB.js"; browsers show that as a
   // tooltip over open drawers. The name has no descriptive value, so drop it.
   function stripFrameTitle(contents){contents.window?.frameElement?.removeAttribute?.('title');}
+  // EPUB.js counts a chapter's columns once, when it loads. Web fonts, injected chapter CSS, bold anchors and late images then change the
+  // text length, and the tail that no longer fits the counted columns is never shown. Re-count whenever the chapter's real width changes.
+  function watchChapterSize(contents) {
+    if (fixedLayout || curMode === 'vertical') return () => {};
+    const doc = contents.document, win = contents.window;
+    let timer = 0, gone = false;
+    const recount = () => {
+      timer = 0;
+      const viewsObj = rendition?.views?.();
+      const list = typeof viewsObj?.all === 'function' ? viewsObj.all() : viewsObj?._views || [];
+      const view = Array.isArray(list) ? list.find(v => v.contents === contents) : null;
+      if (gone || !view?.iframe) return;
+      const needed = Math.ceil(doc.documentElement.scrollWidth);
+      if (needed > view.iframe.offsetWidth + 2) view.expand();
+    };
+    const schedule = () => {if (!timer && !gone) timer = setTimeout(recount, 120);};
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(schedule) : null;
+    observer?.observe(doc.documentElement, {childList: true, subtree: true, characterData: true});
+    doc.fonts?.ready?.then(schedule);
+    win?.addEventListener?.('load', schedule);
+    doc.addEventListener?.('load', schedule, true);
+    const settle = [300, 1000, 2500].map(ms => setTimeout(schedule, ms));
+    return () => {
+      gone = true; clearTimeout(timer); settle.forEach(clearTimeout);
+      observer?.disconnect();
+      win?.removeEventListener?.('load', schedule);
+      doc.removeEventListener?.('load', schedule, true);
+    };
+  }
   function hookContent(contents) {
     const win = contents.window, doc = contents.document;
     stripFrameTitle(contents);
+    const unwatchSize = watchChapterSize(contents);
     window.dispatchEvent(new CustomEvent(window.BookBridge.events.contentReady,{detail:{...selectionDetail(contents),fixed:fixedLayout}}));
     const unbindInput=bindInput(doc,undefined,win.frameElement),unbindZoom=zoom.bind(doc,win.frameElement);doc.documentElement.style.touchAction=touch();
     const onSelect = () => {
@@ -215,7 +245,7 @@ try {
     win.addEventListener('mouseup', onSelect);
     win.addEventListener('touchend', onSelect);
     contents.on('unload', () => {
-      unbindInput();unbindZoom();
+      unbindInput();unbindZoom();unwatchSize();
       doc.removeEventListener('selectionchange', onSelect);
       win.removeEventListener('mouseup', onSelect);
       win.removeEventListener('touchend', onSelect);
@@ -250,7 +280,18 @@ try {
     rendition.on('layout',layout=>{if(g===gen)vc.dataset.columns=String(layout.divisor===2?2:1);});
     rendition.on('relocated', location => {
       if (g !== gen || !location || !location.start) return;
+      const moved = Boolean(lastCfi && location.start.cfi !== lastCfi);
       lastCfi = location.start.cfi;
+      if (moved) {
+        try {
+          const contents = typeof rendition.getContents === 'function' ? rendition.getContents() : [];
+          for (const c of Array.isArray(contents) ? contents : []) c?.window?.getSelection?.()?.removeAllRanges();
+        } catch {}
+        if (selText) {
+          selText = '';
+          window.dispatchEvent(new CustomEvent(window.BookBridge.events.selectionLocal, { detail: { text: '' } }));
+        }
+      }
       noticeOnce('');
       lastLocation=location;syncProgress();
       $('page').value = location.start.index + 1;

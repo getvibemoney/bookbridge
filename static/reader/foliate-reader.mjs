@@ -14,6 +14,8 @@ import {
   isZoomGesturesEnabled,
 } from './ui.mjs';
 import './foliate/view.js';
+import { Overlayer } from './foliate/overlayer.js';
+import { isTapZonesLocked } from './navigation.mjs';
 
 const $ = (id) => document.getElementById(id);
 
@@ -315,11 +317,12 @@ try {
         ? []
         : [
             `html { font-size: ${px}px !important; }`,
-            `body { font-size: 1em; }`,
-            `body, body > * { max-width: 100% !important; box-sizing: border-box !important; }`,
-            `img, svg { max-width: 100%; height: auto; }`,
-            `table img { max-width: 100% !important; }`,
-            `pre { white-space: pre-wrap; }`,
+            `body { font-size: 1rem !important; height: auto !important; min-height: 0 !important; overflow: visible !important; }`,
+            `body, body section, body article, body main, body div { max-height: none !important; }`,
+            `body, body * { max-width: 100% !important; box-sizing: border-box !important; }`,
+            `img, svg, video, canvas { max-width: 100% !important; height: auto !important; }`,
+            `table { max-width: 100% !important; word-break: break-word; }`,
+            `pre, code { white-space: pre-wrap !important; overflow-wrap: anywhere !important; }`,
           ]),
     ].join('\n');
     if (typeof view.renderer.setStyles === 'function') {
@@ -334,6 +337,7 @@ try {
         );
       }
     }
+    requestAnimationFrame(() => view.renderer?.expand?.());
   }
 
   function applyLayoutAttributes() {
@@ -353,19 +357,22 @@ try {
 
     const measureEm = Number(document.documentElement.dataset.readerMeasure) || 32;
     const rawInline = Math.round(measureEm * font * (paper?.scale || 1));
-    const maxInline = innerWidth < 400 ? Math.min(innerWidth, Math.max(240, rawInline)) : Math.max(360, rawInline);
     const compact = innerWidth < cfg.spread_min_width;
+    const maxInline = compact ? innerWidth : Math.max(360, rawInline);
     const gapPct = Number(document.documentElement.dataset.readerMarginGap) || (compact ? 7 : 5);
-    const padPx = Number(document.documentElement.dataset.readerMarginPad) || (compact ? 18 : 24);
-    view.renderer.setAttribute('no-touch-drag', '');
-    view.renderer.setAttribute('animated', '');
-    view.renderer.setAttribute('animation-ms', String(G.page_turn_animation_ms));
-    view.renderer.setAttribute('lock-ms', String(G.page_turn_lock_ms));
-    view.renderer.setAttribute('flow', curMode === 'vertical' ? 'scrolled' : 'paginated');
-    view.renderer.setAttribute('max-column-count', twoCols && curMode !== 'vertical' ? '2' : '1');
-    view.renderer.setAttribute('max-inline-size', `${maxInline}px`);
-    view.renderer.setAttribute('gap', `${gapPct}%`);
-    view.renderer.setAttribute('margin', `${padPx}px`);
+    const padPx = Number(document.documentElement.dataset.readerMarginPad) || (compact ? 14 : 24);
+    const setAttr = (name, val) => {
+      if (view.renderer.getAttribute(name) !== val) view.renderer.setAttribute(name, val);
+    };
+    setAttr('no-touch-drag', '');
+    setAttr('animated', '');
+    setAttr('animation-ms', String(G.page_turn_animation_ms));
+    setAttr('lock-ms', String(G.page_turn_lock_ms));
+    setAttr('flow', curMode === 'vertical' ? 'scrolled' : 'paginated');
+    setAttr('max-column-count', twoCols && curMode !== 'vertical' ? '2' : '1');
+    setAttr('max-inline-size', `${maxInline}px`);
+    setAttr('gap', `${gapPct}%`);
+    setAttr('margin', `${padPx}px`);
     applyRendererStyles();
     syncTouch();
   }
@@ -425,8 +432,10 @@ try {
         : 'pan-x pan-y';
   const syncTouch = () => {
     vc.dataset.zoomed = String(fixedLayout && (paper?.zoom || 1) > 1);
+    const ta = touchAction();
     for (const { doc } of view.renderer?.getContents?.() || []) {
-      if (doc?.documentElement) doc.documentElement.style.touchAction = touchAction();
+      if (doc?.documentElement) doc.documentElement.style.touchAction = ta;
+      if (doc?.body) doc.body.style.touchAction = ta;
     }
   };
 
@@ -502,7 +511,8 @@ try {
       font = next;
       session.set('font_size', font);
       applyLayoutAttributes();
-      paper?.refresh(true);
+      if (paper?.active) paper.refresh(true);
+      requestAnimationFrame(() => view.renderer?.expand?.());
     }
     syncFontControls();
   }
@@ -549,6 +559,11 @@ try {
   });
 
   const step = (dir) => {
+    try { view.deselect?.(); } catch {}
+    if (selText) {
+      selText = '';
+      window.dispatchEvent(new CustomEvent(window.BookBridge.events.selectionLocal, { detail: { text: '' } }));
+    }
     const p = dir < 0 ? view.prev() : view.next();
     if (p && typeof p.catch === 'function') p.catch(showErr);
   };
@@ -639,7 +654,9 @@ try {
     const win = doc.defaultView;
     const unbindInput = bindInput(doc, undefined, frame);
     const unbindZoom = zoom.bind(doc, frame);
-    if (doc.documentElement) doc.documentElement.style.touchAction = touchAction();
+    const ta = touchAction();
+    if (doc.documentElement) doc.documentElement.style.touchAction = ta;
+    if (doc.body) doc.body.style.touchAction = ta;
 
     let selEmitTimer = 0;
     const emitSelectionNow = () => {
@@ -662,24 +679,27 @@ try {
       if (!doc.body) return false;
       const hit = wordAtPoint(doc, clientX, clientY);
       if (!hit) return false;
-      const anchor = anchorRange(doc.body, hit.range, `epub:${index}`);
-      const context = extractContextSentence(hit.range, doc.body, G.context_chars);
-      if (window.parent !== window) {
-        window.parent.postMessage(
-          {
-            type: window.BookBridge.events.selection,
-            kind,
-            id,
+      try {
+        const s = win?.getSelection?.();
+        if (s) {
+          s.removeAllRanges();
+          s.addRange(hit.range);
+        }
+      } catch {}
+      selText = hit.word;
+      window.dispatchEvent(
+        new CustomEvent(window.BookBridge.events.selectionLocal, {
+          detail: {
             text: hit.word,
-            context,
-            anchor,
-            position: lastCfi ? { type: 'epub_cfi', value: lastCfi } : null,
+            range: hit.range,
+            root: doc.body,
+            scope: `epub:${index}`,
+            frame,
             lang: doc.documentElement?.lang || view.language?.canonical || '',
             mode: 'tap',
           },
-          location.origin,
-        );
-      }
+        }),
+      );
       return true;
     };
 
@@ -694,6 +714,9 @@ try {
     const onPointerDown = (ev) => {
       clearLongPress();
       lastPointerType = ev.pointerType || 'mouse';
+      if (hasSearchHighlights && !ev.target?.closest?.('a,button,input,select,textarea,[contenteditable]')) {
+        clearSearchHighlights();
+      }
       if (ev.button !== 0 && ev.pointerType === 'mouse') {
         tapStart = null;
         return;
@@ -733,10 +756,12 @@ try {
     const onDblClick = (ev) => {
       if (lastPointerType !== 'mouse') return;
       if (ev.target?.closest?.('a,button,input,select,textarea,[contenteditable]')) return;
-      const box = $('readingSurface')?.getBoundingClientRect();
-      if (box && box.width > 0) {
-        const gx = ev.clientX + (frame?.getBoundingClientRect().left || 0) - box.left;
-        if (gx <= box.width * G.edge_fraction || gx >= box.width * (1 - G.edge_fraction)) return;
+      if (!isTapZonesLocked()) {
+        const box = $('readingSurface')?.getBoundingClientRect();
+        if (box && box.width > 0) {
+          const gx = ev.clientX + (frame?.getBoundingClientRect().left || 0) - box.left;
+          if (gx <= box.width * G.edge_fraction || gx >= box.width * (1 - G.edge_fraction)) return;
+        }
       }
       emitWordLookup(ev.clientX, ev.clientY);
     };
@@ -780,8 +805,19 @@ try {
   view.addEventListener('relocate', (e) => {
     const detail = e.detail;
     if (!detail) return;
+    const moved = Boolean(lastCfi && detail.cfi && detail.cfi !== lastCfi);
     lastRelocate = detail;
     if (detail.cfi) lastCfi = detail.cfi;
+    if (moved) {
+      try { view.deselect?.(); } catch {}
+      if (selText) {
+        selText = '';
+        window.dispatchEvent(new CustomEvent(window.BookBridge.events.selectionLocal, { detail: { text: '' } }));
+      }
+      if (hasSearchHighlights && !searchJumping) {
+        clearSearchHighlights();
+      }
+    }
     if (Number.isInteger(detail.section?.current)) {
       currentSection = detail.section.current;
       $('page').value = currentSection + 1;
@@ -798,6 +834,7 @@ try {
     session,
     getSpread: () => curSpread,
     reflow: !fixedLayout,
+    allowZoom: fixedLayout,
     measure: () => 0,
     onChange: () => {
       if (!tornDown) applyLayoutAttributes();
@@ -882,19 +919,29 @@ try {
   };
 
   let searchGen = 0;
+  let hasSearchHighlights = false;
+  let searchJumping = false;
+  function clearSearchHighlights() {
+    if (!hasSearchHighlights) return;
+    hasSearchHighlights = false;
+    searchJumping = false;
+    try { view.clearSearch?.(); } catch {}
+  }
   async function runSearch(query) {
     const g = ++searchGen;
+    clearSearchHighlights();
     searchResults.textContent = L.searching;
     let firstMatch = false;
     let count = 0;
     try {
-      for await (const res of view.search({ query })) {
+      for await (const res of view.search({ query, draw: Overlayer.highlight, drawOptions: { color: '#f5b800' } })) {
         if (g !== searchGen || tornDown) return;
         if (res === 'done') break;
         const items = res?.subitems || (res?.cfi ? [res] : []);
         for (const item of items) {
           if (count >= EP.search_limit) break;
           count++;
+          hasSearchHighlights = true;
           if (!firstMatch) {
             searchResults.textContent = '';
             firstMatch = true;
@@ -904,7 +951,12 @@ try {
           b.textContent = item.excerpt || item.cfi || '';
           b.onclick = () => {
             $('readerOptions').close();
-            if (item.cfi) view.goTo(item.cfi).catch(showErr);
+            if (item.cfi) {
+              searchJumping = true;
+              view.goTo(item.cfi).catch(showErr).finally(() => {
+                searchJumping = false;
+              });
+            }
           };
           searchResults.append(b);
         }
@@ -919,11 +971,21 @@ try {
   const find = () => {
     const q = $('search').value.trim();
     if (q) runSearch(q);
+    else clearSearchHighlights();
   };
   $('find').onclick = find;
   $('search').onkeydown = (e) => {
     if (e.key === 'Enter') find();
   };
+  $('search').addEventListener('input', () => {
+    if (!$('search').value.trim()) {
+      clearSearchHighlights();
+      searchResults.textContent = '';
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') clearSearchHighlights();
+  });
 
   let lastInnerW = innerWidth;
   let lastInnerH = innerHeight;

@@ -531,6 +531,7 @@ try {
   function goToPage(n) {
     const clamped = Math.min(numPages, Math.max(1, Math.round(n)));
     if (clamped === currentPage && viewer.childElementCount > 0) return;
+    try { getSelection()?.removeAllRanges(); } catch {}
     currentPage = clamped;
     announcePage();
     if (curMode === 'pages') {
@@ -697,8 +698,15 @@ try {
   $('search').onkeydown = (e) => { if (e.key === 'Enter') void find(); };
 
   document.addEventListener('selectionchange', () => {
-    const sel = String(getSelection() || '').trim();
-    window.dispatchEvent(new CustomEvent(window.BookBridge.events.selectionLocal, { detail: { text: sel } }));
+    const s = getSelection();
+    const sel = String(s || '').trim();
+    const range = s?.rangeCount ? s.getRangeAt(0).cloneRange() : null;
+    const anchor = s?.anchorNode;
+    const root = anchor ? (anchor.nodeType === 1 ? anchor : anchor.parentElement)?.closest('.djvu-text-layer') : null;
+    const pageNum = root?.closest?.('[data-page-number]')?.dataset?.pageNumber || currentPage;
+    window.dispatchEvent(new CustomEvent(window.BookBridge.events.selectionLocal, {
+      detail: { text: sel, range: root ? range : null, root: root || null, scope: root ? `djvu:${pageNum}` : null },
+    }));
   });
 
   window.addEventListener(window.BookBridge.events.navigate, (e) => {

@@ -312,6 +312,21 @@ export async function install({ addon }) {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !popover.hidden) setOpen(false);
   });
+  document.addEventListener('pointerdown', (e) => {
+    if (popover.hidden) return;
+    const t = e.target;
+    if (popover.contains(t) || toggle.contains(t) || t?.closest?.('#appearanceBilingualTile')) return;
+    setOpen(false);
+  }, true);
+  let lastLocKey = null;
+  window.addEventListener(bridge.events.location, (e) => {
+    const loc = e.detail?.location;
+    if (!loc) return;
+    const key = JSON.stringify(loc);
+    const moved = lastLocKey !== null && key !== lastLocKey;
+    lastLocKey = key;
+    if (moved && !popover.hidden) setOpen(false);
+  });
 
   updateButtons();
 

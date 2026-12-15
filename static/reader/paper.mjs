@@ -15,16 +15,17 @@ export function readerPaperBox(format,width,height,inset,columns=1,measure=0){
   return {width:w*scale,height:h*scale,scale,left:(width-w*scale)/2,top:(height-h*scale)/2};
 }
 
-export function configureReaderPaper({reader,session,getSpread=()=>reader.default_spread,measure=()=>0,reflow=false,onChange,onError}){
+export function configureReaderPaper({reader,session,getSpread=()=>reader.default_spread,measure=()=>0,reflow=false,allowZoom=true,onChange,onError}){
   const surface=document.getElementById('readingSurface'),pane=document.getElementById('viewerContainer'),select=document.getElementById('paperFormat');
-  const config=reader.paper,formats=config.formats.filter(p=>reflow||!p.ratio);let box=null,previousId=null,columns=1,stopped=false,zoom=session.settings.zoom||1;
+  const config=reader.paper,formats=config.formats.filter(p=>reflow||!p.ratio);let box=null,previousId=null,columns=1,stopped=false,zoom=allowZoom?(session.settings.zoom||1):1;
   document.getElementById('paperLabel').textContent=reader.labels.paper;select.setAttribute('aria-label',reader.labels.paper);select.title=reader.labels.paper_help;
   select.replaceChildren(...formats.map(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=p.label;return o;}));select.disabled=false;
   // A zoomed sheet stays centred while it fits and scrolls from its corner once it does not.
   function place(){
-    const bounds=surface.getBoundingClientRect(),w=box.width*zoom,h=box.height*zoom,edge=Math.min(config.inset,box.left,box.top);
+    const effectiveZoom=allowZoom?zoom:1;
+    const bounds=surface.getBoundingClientRect(),w=box.width*effectiveZoom,h=box.height*effectiveZoom,edge=Math.min(config.inset,box.left,box.top);
     pane.style.setProperty('--paper-left',(w+2*edge<=bounds.width?(bounds.width-w)/2:edge)+'px');pane.style.setProperty('--paper-top',(h+2*edge<=bounds.height?(bounds.height-h)/2:edge)+'px');
-    pane.style.setProperty('--paper-zoom',String(zoom));
+    pane.style.setProperty('--paper-zoom',String(effectiveZoom));
   }
   function update(notify=true){
     if(stopped)return;
@@ -51,8 +52,9 @@ export function configureReaderPaper({reader,session,getSpread=()=>reader.defaul
   select.onchange=()=>{session.set('paper',select.value);update();};
   const observer=new ResizeObserver(()=>{try{update();}catch(e){onError(e);}});observer.observe(surface);update(false);
   window.addEventListener('pagehide',e=>{if(!e.persisted){stopped=true;observer.disconnect();}});
-  return {get scale(){return box?.scale||1;},get columns(){return columns;},get active(){return pane.dataset.paper!=='screen';},get sheet(){return pane.dataset.paper!=='screen'||!!pane.dataset.measure;},get zoom(){return zoom;},refresh:(notify=false)=>update(notify),
+  return {get scale(){return box?.scale||1;},get columns(){return columns;},get active(){return pane.dataset.paper!=='screen';},get sheet(){return pane.dataset.paper!=='screen'||!!pane.dataset.measure;},get zoom(){return allowZoom?zoom:1;},refresh:(notify=false)=>update(notify),
     zoomTo(value,x,y){
+      if(!allowZoom)return;
       const before=pane.getBoundingClientRect(),fx=(x-before.left)/before.width,fy=(y-before.top)/before.height;zoom=value;place();
       const after=pane.getBoundingClientRect();surface.scrollLeft+=after.left+fx*after.width-x;surface.scrollTop+=after.top+fy*after.height-y;
     },

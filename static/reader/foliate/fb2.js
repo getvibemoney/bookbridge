@@ -48,7 +48,7 @@ const SECTION = {
     }],
     'epigraph': ['blockquote', 'self'],
     'image': 'image',
-    'annotation': ['aside'],
+    'annotation': ['aside', 'self'],
     'section': ['section', 'self'],
     'p': ['p', STYLE],
     'poem': ['blockquote', POEM],
@@ -57,6 +57,7 @@ const SECTION = {
     'empty-line': ['br'],
     'table': ['table', TABLE],
     'text-author': ['p', STYLE],
+    'date': ['p', STYLE],
 }
 POEM['epigraph'].push(SECTION)
 
@@ -68,6 +69,15 @@ const BODY = {
     }],
     'epigraph': ['section', SECTION],
     'section': ['section', SECTION],
+    'annotation': ['aside', SECTION],
+    'p': ['p', STYLE],
+    'subtitle': ['h2', STYLE],
+    'poem': ['blockquote', POEM],
+    'cite': ['blockquote', SECTION],
+    'table': ['table', TABLE],
+    'empty-line': ['br'],
+    'text-author': ['p', STYLE],
+    'date': ['p', STYLE],
 }
 
 class FB2Converter {
@@ -114,7 +124,12 @@ class FB2Converter {
             }],
         })
         for (const child of node.children) if (child.nodeName === 'v') {
-            el.append(this.doc.createTextNode(child.textContent))
+            let n = child.firstChild
+            while (n) {
+                const converted = this.convert(n, STYLE)
+                if (converted) el.append(converted)
+                n = n.nextSibling
+            }
             el.append(this.doc.createElement('br'))
         }
         return el
@@ -275,34 +290,35 @@ export const makeFB2 = async blob => {
     } else book.getCover = () => null
 
     // get convert each body
-    const bodyData = Array.from(doc.querySelectorAll('body'), body => {
+    const bodyData = Array.from(doc.querySelectorAll('body'), (body, bodyIndex) => {
         const converted = converter.convert(body, { body: ['body', BODY] })
+        const bodyName = (body.getAttribute('name') || '').trim().toLowerCase()
+        const isNotes = bodyIndex > 0 && Boolean(bodyName)
+            && /note|comment|примеч|сноск/.test(bodyName)
         return [Array.from(converted.children, el => {
             // get list of IDs in the section
             const ids = [el, ...el.querySelectorAll('[id]')].map(el => el.id)
             return { el, ids }
-        }), converted]
+        }), converted, isNotes]
     })
 
     const urls = []
-    const sectionData = bodyData[0][0]
-        // make a separate section for each section in the first body
-        .map(({ el, ids }) => {
-            // set up titles for TOC
-            const titles = Array.from(
-                el.querySelectorAll(':scope > section > .title'),
-                (el, index) => {
-                    el.setAttribute(dataID, index)
-                    return { title: getElementText(el), index }
-                })
-            return { ids, titles, el }
-        })
-        // for additional bodies, only make one section for each body
-        .concat(bodyData.slice(1).map(([sections, body]) => {
+    const mapLinearSections = sections => sections.map(({ el, ids }) => {
+        const titles = Array.from(
+            el.querySelectorAll(':scope > section > .title'),
+            (el, index) => {
+                el.setAttribute(dataID, index)
+                return { title: getElementText(el), index }
+            })
+        return { ids, titles, el }
+    })
+    const sectionData = bodyData
+        .flatMap(([sections, body, isNotes], idx) => {
+            if (idx === 0 || !isNotes) return mapLinearSections(sections)
             const ids = sections.map(s => s.ids).flat()
             body.classList.add('notesBodyType')
-            return { ids, el: body, linear: 'no' }
-        }))
+            return [{ ids, el: body, linear: 'no' }]
+        })
         .map(({ ids, titles, el, linear }) => {
             const str = template(el.outerHTML)
             const blob = new Blob([str], { type: MIME.XHTML })

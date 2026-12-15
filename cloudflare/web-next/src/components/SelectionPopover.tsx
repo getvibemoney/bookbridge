@@ -49,7 +49,8 @@ export function SelectionPopover({
   const [translation, setTranslation] = useState("");
   const [transModel, setTransModel] = useState("");
   const [transErr, setTransErr] = useState("");
-  const [translating, setTranslating] = useState(true);
+  const [translating, setTranslating] = useState(false);
+  const [showTranslation, setShowTranslation] = useState<boolean>(payload.mode === "tap");
   const [speaking, setSpeaking] = useState(false);
   const [savedColor, setSavedColor] = useState<string>("");
   const [showNote, setShowNote] = useState(false);
@@ -95,26 +96,34 @@ export function SelectionPopover({
     setTranslation("");
     setTransModel("");
     setTransErr("");
+    setTranslating(false);
     setSavedColor("");
     setShowNote(false);
     setNoteText("");
     setTrainerSaved(false);
-
-    let alive = true;
-    void lookupDictionary(payload.text, sourceLang).then((entry) => {
-      if (alive && entry) setDict(entry);
-    });
-    void runTranslate();
+    setShowTranslation(payload.mode === "tap");
+    reqIdRef.current++;
 
     return () => {
-      alive = false;
       try {
         window.speechSynthesis?.cancel();
       } catch {
         // Ignore TTS cancel errors.
       }
     };
-  }, [payload.text, bookId]);
+  }, [payload.text, payload.mode, bookId]);
+
+  useEffect(() => {
+    if (!showTranslation) return;
+    let alive = true;
+    void lookupDictionary(payload.text, sourceLang).then((entry) => {
+      if (alive && entry) setDict(entry);
+    });
+    void runTranslate();
+    return () => {
+      alive = false;
+    };
+  }, [showTranslation, payload.text, bookId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -164,6 +173,7 @@ export function SelectionPopover({
       setSavedColor(colorId);
       notifyFrameAnnotations();
       showToast("Пометка сохранена.");
+      if (!showNote || customNote !== undefined) onClose();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     } finally {
@@ -201,188 +211,232 @@ export function SelectionPopover({
     }
   };
 
+  const colorAndNoteButtons = (
+    <>
+      {colors.map((c) => (
+        <button
+          key={c.id}
+          type="button"
+          data-popover-color={c.id}
+          disabled={!payload.anchor || savingNote}
+          onClick={() => void saveHighlight(c.id)}
+          class="w-10 h-10 rounded-full border cursor-pointer flex items-center justify-center transition-transform active:scale-95 disabled:opacity-40"
+          style={{
+            background: c.value,
+            borderColor: savedColor === c.id ? "var(--color-ink)" : "rgba(0,0,0,0.18)",
+            boxShadow: savedColor === c.id ? "0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-ink)" : "none",
+          }}
+          title={`Выделить: ${c.label}`}
+          aria-label={`Выделить: ${c.label}`}
+        />
+      ))}
+      {payload.anchor && (
+        <button
+          type="button"
+          id="popoverNoteToggle"
+          onClick={() => setShowNote((v) => !v)}
+          class="min-h-[40px] px-3 rounded-full border text-xs font-semibold cursor-pointer"
+          style={{ borderColor: "var(--color-border)", color: "var(--color-ink)" }}
+        >
+          Заметка
+        </button>
+      )}
+    </>
+  );
+
+  const noteInputRow = showNote && payload.anchor && (
+    <div class="mt-2.5 flex gap-2">
+      <input
+        id="popoverNoteInput"
+        type="text"
+        class="bb-field-input flex-1"
+        placeholder="Заметка к выделению…"
+        value={noteText}
+        onInput={(e) => setNoteText((e.target as HTMLInputElement).value)}
+      />
+      <button
+        type="button"
+        class="bb-pill-btn bb-pill-btn-primary"
+        disabled={savingNote}
+        onClick={() => void saveHighlight(savedColor || colors[0]?.id || "yellow", noteText)}
+      >
+        Сохранить
+      </button>
+    </div>
+  );
+
+  const copyBtn = (
+    <button
+      type="button"
+      id="popoverCopyBtn"
+      onClick={() => void copyText()}
+      class={showTranslation ? "min-h-[32px] px-2.5 rounded-full border text-xs cursor-pointer" : "min-h-[40px] px-3 rounded-full border text-xs cursor-pointer"}
+      style={{ borderColor: "var(--color-border)", color: "var(--color-muted)" }}
+    >
+      Копия
+    </button>
+  );
+
+  const closeBtn = (
+    <button
+      type="button"
+      id="popoverCloseBtn"
+      onClick={onClose}
+      class={showTranslation ? "w-11 h-11 -mr-1.5 -mt-1.5 rounded-full flex items-center justify-center shrink-0 text-sm cursor-pointer border-0" : "w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer border-0"}
+      style={{ background: "transparent", color: "var(--color-muted)" }}
+      aria-label="Закрыть"
+    >
+      <IconClose class="w-4 h-4" />
+    </button>
+  );
+
   return (
     <div
       id="selectionPopover"
-      role="dialog"
+      data-compact={String(!showTranslation)}
+      role={showTranslation ? "dialog" : "toolbar"}
       aria-modal="false"
-      aria-label="Словарь и перевод"
-      class="fixed left-3 right-3 bottom-14 sm:bottom-16 z-50 mx-auto max-w-lg max-h-[48dvh] overflow-y-auto rounded-[var(--radius-lg)] border p-3.5 shadow-2xl glass-bar"
+      aria-label={showTranslation ? "Словарь и перевод" : "Действия с выделением"}
+      class={
+        showTranslation
+          ? "fixed left-3 right-3 bottom-14 sm:bottom-16 z-50 mx-auto max-w-lg max-h-[48dvh] overflow-y-auto rounded-[var(--radius-lg)] border p-3.5 shadow-2xl glass-bar"
+          : "fixed left-3 right-3 bottom-14 sm:bottom-16 z-50 mx-auto w-fit max-w-[calc(100vw-24px)] rounded-[var(--radius-lg)] border p-2.5 shadow-2xl glass-bar"
+      }
       style={{
         background: "var(--color-surface)",
         borderColor: "var(--color-border)",
         color: "var(--color-ink)",
       }}
     >
-      <div class="flex items-start justify-between gap-2">
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-2 flex-wrap">
-            <strong class="text-base font-bold leading-snug break-words">{payload.text}</strong>
-            {dict?.phonetic && (
-              <span class="text-xs font-mono" style={{ color: "var(--color-muted)" }}>
-                {dict.phonetic}
-              </span>
-            )}
+      {!showTranslation ? (
+        <>
+          <div class="flex flex-wrap items-center justify-center gap-1.5">
+            {colorAndNoteButtons}
             <button
               type="button"
-              id="popoverSpeakBtn"
-              onClick={speakWord}
-              class="min-h-[32px] px-2.5 rounded-full border text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+              id="popoverTranslateBtn"
+              onClick={() => setShowTranslation(true)}
+              class="min-h-[40px] px-3 rounded-full border text-xs font-semibold cursor-pointer"
               style={{
-                borderColor: speaking ? "var(--color-primary)" : "var(--color-border)",
-                color: speaking ? "var(--color-primary-text)" : "var(--color-ink)",
+                background: "var(--color-primary-soft)",
+                borderColor: "var(--color-primary)",
+                color: "var(--color-primary-text)",
               }}
-              aria-label="Произнести"
             >
-              <IconSpeaker class="w-3.5 h-3.5" />
-              <span>{speaking ? "…" : "TTS"}</span>
+              Перевести
             </button>
-            <button
-              type="button"
-              id="popoverCopyBtn"
-              onClick={() => void copyText()}
-              class="min-h-[32px] px-2.5 rounded-full border text-xs cursor-pointer"
-              style={{ borderColor: "var(--color-border)", color: "var(--color-muted)" }}
-            >
-              Копия
-            </button>
+            {copyBtn}
+            {closeBtn}
           </div>
-
-          <div class="mt-1.5 text-sm font-semibold leading-snug" style={{ color: "var(--color-primary-text)" }}>
-            {translating ? (
-              <span style={{ color: "var(--color-muted)", fontWeight: 400 }}>Перевожу…</span>
-            ) : translation ? (
-              <span id="popoverTranslation">{translation}</span>
-            ) : (
-              <span class="text-xs font-normal inline-flex items-center gap-2 flex-wrap" style={{ color: "var(--color-muted)" }}>
-                <span>{transErr || "Перевод недоступен."}</span>
-                {!hasTranslator && (
-                  <button
-                    type="button"
-                    class="underline bg-transparent border-0 p-0 text-xs cursor-pointer"
-                    style={{ color: "var(--color-primary-text)" }}
-                    onClick={() => {
-                      readingBookSignal.value = null;
-                      activeTabSignal.value = "settings";
-                      onClose();
-                    }}
-                  >
-                    Настроить API
-                  </button>
+          {noteInputRow}
+        </>
+      ) : (
+        <>
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <strong class="text-base font-bold leading-snug break-words line-clamp-4">{payload.text}</strong>
+                {dict?.phonetic && (
+                  <span class="text-xs font-mono" style={{ color: "var(--color-muted)" }}>
+                    {dict.phonetic}
+                  </span>
                 )}
-              </span>
-            )}
+                <button
+                  type="button"
+                  id="popoverSpeakBtn"
+                  onClick={speakWord}
+                  class="min-h-[32px] px-2.5 rounded-full border text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                  style={{
+                    borderColor: speaking ? "var(--color-primary)" : "var(--color-border)",
+                    color: speaking ? "var(--color-primary-text)" : "var(--color-ink)",
+                  }}
+                  aria-label="Произнести"
+                >
+                  <IconSpeaker class="w-3.5 h-3.5" />
+                  <span>{speaking ? "…" : "TTS"}</span>
+                </button>
+                {copyBtn}
+              </div>
+
+              <div class="mt-1.5 text-sm font-semibold leading-snug" style={{ color: "var(--color-primary-text)" }}>
+                {translating ? (
+                  <span style={{ color: "var(--color-muted)", fontWeight: 400 }}>Перевожу…</span>
+                ) : translation ? (
+                  <span id="popoverTranslation">{translation}</span>
+                ) : (
+                  <span class="text-xs font-normal inline-flex items-center gap-2 flex-wrap" style={{ color: "var(--color-muted)" }}>
+                    <span>{transErr || "Перевод недоступен."}</span>
+                    {!hasTranslator && (
+                      <button
+                        type="button"
+                        class="underline bg-transparent border-0 p-0 text-xs cursor-pointer"
+                        style={{ color: "var(--color-primary-text)" }}
+                        onClick={() => {
+                          readingBookSignal.value = null;
+                          activeTabSignal.value = "settings";
+                          onClose();
+                        }}
+                      >
+                        Настроить API
+                      </button>
+                    )}
+                  </span>
+                )}
+              </div>
+
+              {dict?.definition && (
+                <p class="mt-1 mb-0 text-xs leading-relaxed" style={{ color: "var(--color-muted)" }}>
+                  {dict.partOfSpeech ? <em class="mr-1">{dict.partOfSpeech}.</em> : null}
+                  {dict.definition}
+                </p>
+              )}
+            </div>
+            {closeBtn}
           </div>
 
-          {dict?.definition && (
-            <p class="mt-1 mb-0 text-xs leading-relaxed" style={{ color: "var(--color-muted)" }}>
-              {dict.partOfSpeech ? <em class="mr-1">{dict.partOfSpeech}.</em> : null}
-              {dict.definition}
-            </p>
-          )}
-        </div>
+          {noteInputRow}
 
-        <button
-          type="button"
-          id="popoverCloseBtn"
-          onClick={onClose}
-          class="w-11 h-11 -mr-1.5 -mt-1.5 rounded-full flex items-center justify-center shrink-0 text-sm cursor-pointer border-0"
-          style={{ background: "transparent", color: "var(--color-muted)" }}
-          aria-label="Закрыть"
-        >
-          <IconClose class="w-4 h-4" />
-        </button>
-      </div>
-
-      {showNote && payload.anchor && (
-        <div class="mt-2.5 flex gap-2">
-          <input
-            id="popoverNoteInput"
-            type="text"
-            class="bb-field-input flex-1"
-            placeholder="Заметка к выделению…"
-            value={noteText}
-            onInput={(e) => setNoteText((e.target as HTMLInputElement).value)}
-          />
-          <button
-            type="button"
-            class="bb-pill-btn bb-pill-btn-primary"
-            disabled={savingNote}
-            onClick={() => void saveHighlight(savedColor || colors[0]?.id || "yellow", noteText)}
+          <div
+            class="flex flex-wrap items-center justify-between gap-2 mt-3 pt-2.5 border-t"
+            style={{ borderColor: "var(--color-border)" }}
           >
-            Сохранить
-          </button>
-        </div>
+            <div class="flex items-center gap-1.5">{colorAndNoteButtons}</div>
+
+            <div class="flex items-center gap-1.5">
+              {transModel && (
+                <span
+                  class="text-[11px] px-2 py-0.5 rounded-full"
+                  style={{ background: "var(--color-surface-subtle)", color: "var(--color-muted)" }}
+                >
+                  {transModel}
+                </span>
+              )}
+              <button
+                type="button"
+                id="popoverTrainerBtn"
+                disabled={trainerBusy}
+                onClick={() => void captureToTrainer()}
+                class="min-h-[44px] px-3.5 rounded-full text-xs font-semibold border-0 cursor-pointer transition-transform active:scale-95 inline-flex items-center gap-1"
+                style={{
+                  background: trainerSaved ? "var(--color-success)" : "var(--color-primary)",
+                  color: "var(--color-on-primary)",
+                }}
+              >
+                {trainerSaved ? (
+                  <>
+                    <IconCheck class="w-3.5 h-3.5" />
+                    <span>В тренажёре</span>
+                  </>
+                ) : trainerBusy ? (
+                  "Сохраняю…"
+                ) : (
+                  "+ В тренажёр"
+                )}
+              </button>
+            </div>
+          </div>
+        </>
       )}
-
-      <div
-        class="flex flex-wrap items-center justify-between gap-2 mt-3 pt-2.5 border-t"
-        style={{ borderColor: "var(--color-border)" }}
-      >
-        <div class="flex items-center gap-1.5">
-          {colors.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              data-popover-color={c.id}
-              disabled={!payload.anchor || savingNote}
-              onClick={() => void saveHighlight(c.id)}
-              class="w-10 h-10 rounded-full border cursor-pointer flex items-center justify-center transition-transform active:scale-95 disabled:opacity-40"
-              style={{
-                background: c.value,
-                borderColor: savedColor === c.id ? "var(--color-ink)" : "rgba(0,0,0,0.18)",
-                boxShadow: savedColor === c.id ? "0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-ink)" : "none",
-              }}
-              title={`Выделить: ${c.label}`}
-              aria-label={`Выделить: ${c.label}`}
-            />
-          ))}
-          {payload.anchor && (
-            <button
-              type="button"
-              id="popoverNoteToggle"
-              onClick={() => setShowNote((v) => !v)}
-              class="min-h-[40px] px-3 rounded-full border text-xs cursor-pointer"
-              style={{ borderColor: "var(--color-border)", color: "var(--color-ink)" }}
-            >
-              Заметка
-            </button>
-          )}
-        </div>
-
-        <div class="flex items-center gap-1.5">
-          {transModel && (
-            <span
-              class="text-[11px] px-2 py-0.5 rounded-full"
-              style={{ background: "var(--color-surface-subtle)", color: "var(--color-muted)" }}
-            >
-              {transModel}
-            </span>
-          )}
-          <button
-            type="button"
-            id="popoverTrainerBtn"
-            disabled={trainerBusy}
-            onClick={() => void captureToTrainer()}
-            class="min-h-[44px] px-3.5 rounded-full text-xs font-semibold border-0 cursor-pointer transition-transform active:scale-95 inline-flex items-center gap-1"
-            style={{
-              background: trainerSaved ? "var(--color-success)" : "var(--color-primary)",
-              color: "var(--color-on-primary)",
-            }}
-          >
-            {trainerSaved ? (
-              <>
-                <IconCheck class="w-3.5 h-3.5" />
-                <span>В тренажёре</span>
-              </>
-            ) : trainerBusy ? (
-              "Сохраняю…"
-            ) : (
-              "+ В тренажёр"
-            )}
-          </button>
-        </div>
-      </div>
     </div>
   );
 }

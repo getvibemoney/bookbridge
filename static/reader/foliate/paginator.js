@@ -213,7 +213,11 @@ const setStylesImportant = (el, styles) => {
 }
 
 class View {
-    #observer = new ResizeObserver(() => this.expand())
+    #observer = new ResizeObserver(() => this.#scheduleExpand())
+    #mutationObserver = null
+    #expandRaf = 0
+    #onDocLoad = null
+    #onFontsDone = null
     #element = document.createElement('div')
     #iframe = document.createElement('iframe')
     #contentRange = document.createRange()
@@ -255,6 +259,13 @@ class View {
     get document() {
         return this.#iframe.contentDocument
     }
+    #scheduleExpand() {
+        if (this.#expandRaf) return
+        this.#expandRaf = requestAnimationFrame(() => {
+            this.#expandRaf = 0
+            this.expand()
+        })
+    }
     async load(src, afterLoad, beforeRender) {
         if (typeof src !== 'string') throw new Error(`${src} is not string`)
         return new Promise(resolve => {
@@ -276,11 +287,26 @@ class View {
                 this.#iframe.style.display = 'block'
                 this.render(layout)
                 this.#observer.observe(doc.body)
+                this.#mutationObserver = new MutationObserver(() => this.#scheduleExpand())
+                this.#mutationObserver.observe(doc.body, {
+                    childList: true,
+                    subtree: true,
+                    characterData: true,
+                    attributes: true,
+                    attributeFilter: ['style', 'class', 'hidden', 'data-bb-bi-mode'],
+                })
+                this.#onDocLoad = () => {
+                    this.setImageSize()
+                    this.#scheduleExpand()
+                }
+                doc.addEventListener('load', this.#onDocLoad, true)
+                this.#onFontsDone = () => this.#scheduleExpand()
+                doc.fonts?.addEventListener?.('loadingdone', this.#onFontsDone)
 
                 // the resize observer above doesn't work in Firefox
                 // (see https://bugzilla.mozilla.org/show_bug.cgi?id=1832939)
                 // until the bug is fixed we can at least account for font load
-                doc.fonts.ready.then(() => this.expand())
+                doc.fonts.ready.then(() => this.#scheduleExpand())
 
                 resolve()
             }, { once: true })
@@ -318,6 +344,7 @@ class View {
 
         const doc = this.document
         if (!doc?.documentElement) return
+        doc.documentElement.style.removeProperty(vertical ? 'height' : 'width')
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
             'column-width': `${Math.trunc(columnWidth)}px`,
@@ -328,7 +355,7 @@ class View {
                 ? { 'width': `${width}px` }
                 : { 'height': `${height}px` }),
             'padding': vertical ? `${gap / 2}px 0` : `0 ${gap / 2}px`,
-            'overflow': 'hidden',
+            'overflow': 'visible',
             // force wrap long words
             'overflow-wrap': 'break-word',
             // reset some potentially problematic props
@@ -372,26 +399,30 @@ class View {
         }
     }
     expand() {
-        if (!this.document?.documentElement) return
+        if (!this.document?.documentElement || !this.document?.body) return
         const { documentElement } = this.document
         if (this.#column) {
             const side = this.#vertical ? 'height' : 'width'
             const otherSide = this.#vertical ? 'width' : 'height'
+            this.#contentRange.selectNodeContents(this.document.body)
+            documentElement.style.removeProperty(side)
+            this.#iframe.style[side] = `${this.#size}px`
             const contentRect = this.#contentRange.getBoundingClientRect()
             const rootRect = documentElement.getBoundingClientRect()
             // offset caused by column break at the start of the page
             // which seem to be supported only by WebKit and only for horizontal writing
             const contentStart = this.#vertical ? 0
                 : this.#rtl ? rootRect.right - contentRect.right : contentRect.left - rootRect.left
-            const contentSize = contentStart + contentRect[side]
-            const pageCount = Math.max(1, Math.ceil(contentSize / this.#size))
+            const rangeSize = contentRect[side] > 0 ? contentStart + contentRect[side] : 0
+            const scrollSide = this.#vertical ? 'scrollHeight' : 'scrollWidth'
+            const contentSize = Math.max(rangeSize, documentElement[scrollSide] || 0, this.document.body[scrollSide] || 0)
+            const pageCount = Math.max(1, Math.ceil((contentSize - 0.25) / this.#size))
             const expandedSize = pageCount * this.#size
             this.#element.style.padding = '0'
             this.#iframe.style[side] = `${expandedSize}px`
             this.#element.style[side] = `${expandedSize + this.#size * 2}px`
             this.#iframe.style[otherSide] = '100%'
             this.#element.style[otherSide] = '100%'
-            documentElement.style[side] = `${this.#size}px`
             if (this.#overlayer) {
                 this.#overlayer.element.style.margin = '0'
                 this.#overlayer.element.style.left = this.#vertical ? '0' : `${this.#size}px`
@@ -402,8 +433,11 @@ class View {
         } else {
             const side = this.#vertical ? 'width' : 'height'
             const otherSide = this.#vertical ? 'height' : 'width'
-            const contentSize = documentElement.getBoundingClientRect()[side]
-            const expandedSize = contentSize
+            const scrollSide = this.#vertical ? 'scrollWidth' : 'scrollHeight'
+            this.#iframe.style[side] = '1px'
+            const rectSize = documentElement.getBoundingClientRect()[side]
+            const contentSize = Math.max(rectSize, documentElement[scrollSide] || 0, this.document.body[scrollSide] || 0)
+            const expandedSize = Math.ceil(contentSize)
             const { margin } = this.#layout
             const padding = this.#vertical ? `0 ${margin}px` : `${margin}px 0`
             this.#element.style.padding = padding
@@ -429,7 +463,17 @@ class View {
         return this.#overlayer
     }
     destroy() {
-        if (this.document) this.#observer.unobserve(this.document.body)
+        if (this.#expandRaf) cancelAnimationFrame(this.#expandRaf)
+        this.#expandRaf = 0
+        this.#mutationObserver?.disconnect()
+        this.#mutationObserver = null
+        if (this.document) {
+            this.#observer.unobserve(this.document.body)
+            if (this.#onDocLoad) this.document.removeEventListener('load', this.#onDocLoad, true)
+            if (this.#onFontsDone) this.document.fonts?.removeEventListener?.('loadingdone', this.#onFontsDone)
+        }
+        this.#onDocLoad = null
+        this.#onFontsDone = null
     }
 }
 
@@ -446,6 +490,8 @@ export class Paginator extends HTMLElement {
     #container
     #header
     #footer
+    #prevNav
+    #nextNav
     #view
     #vertical = false
     #rtl = false
@@ -459,6 +505,9 @@ export class Paginator extends HTMLElement {
     #turnGen = 0
     #navigating = false
     #queuedTurns = []
+    #renderPending = false
+    #scrollNavLastAt = 0
+    #scrollTouch = null
     #styles
     #styleMap = new WeakMap()
     #mediaQuery = matchMedia('(prefers-color-scheme: dark)')
@@ -558,11 +607,34 @@ export class Paginator extends HTMLElement {
             font-size: .75em;
             opacity: .6;
         }
+        .bb-scroll-nav {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: min(var(--_max-inline-size, 720px), calc(100% - 32px));
+            min-height: 44px;
+            margin: 16px auto;
+            padding: 10px 16px;
+            border-radius: 999px;
+            border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+            background: transparent;
+            color: var(--color-ink, inherit);
+            font: inherit;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .bb-scroll-nav[hidden] {
+            display: none;
+        }
         </style>
         <div id="top">
             <div id="background" part="filter"></div>
             <div id="header"></div>
-            <div id="container"></div>
+            <div id="container">
+                <button id="prevNav" class="bb-scroll-nav" type="button" hidden>← Предыдущий раздел</button>
+                <button id="nextNav" class="bb-scroll-nav" type="button" hidden>Следующий раздел →</button>
+            </div>
             <div id="footer"></div>
         </div>
         `
@@ -572,6 +644,16 @@ export class Paginator extends HTMLElement {
         this.#container = this.#root.getElementById('container')
         this.#header = this.#root.getElementById('header')
         this.#footer = this.#root.getElementById('footer')
+        this.#prevNav = this.#root.getElementById('prevNav')
+        this.#nextNav = this.#root.getElementById('nextNav')
+        this.#prevNav.addEventListener('click', () => {
+            const idx = this.#adjacentIndex(-1)
+            if (idx != null) this.goTo({ index: idx, anchor: () => 1 })
+        })
+        this.#nextNav.addEventListener('click', () => {
+            const idx = this.#adjacentIndex(1)
+            if (idx != null) this.goTo({ index: idx, anchor: () => 0 })
+        })
 
         this.#observer.observe(this.#container)
         this.#container.addEventListener('scroll', () => this.dispatchEvent(new Event('scroll')))
@@ -581,6 +663,32 @@ export class Paginator extends HTMLElement {
                 else this.#afterScroll('scroll')
             }
         }, 250))
+
+        const onScrollWheel = (e) => {
+            if (!this.scrolled || this.#vertical || this.#navigating || this.#locked) return
+            const now = Date.now()
+            if (now - this.#scrollNavLastAt < 450) return
+            const el = this.#container
+            if (e.deltaY > 18 && el.scrollHeight - (el.scrollTop + el.clientHeight) <= 4) {
+                const idx = this.#adjacentIndex(1)
+                if (idx != null) {
+                    e.preventDefault()
+                    this.#scrollNavLastAt = now
+                    void this.goTo({ index: idx, anchor: () => 0 })
+                }
+            } else if (e.deltaY < -18 && el.scrollTop <= 4) {
+                const idx = this.#adjacentIndex(-1)
+                if (idx != null) {
+                    e.preventDefault()
+                    this.#scrollNavLastAt = now
+                    void this.goTo({ index: idx, anchor: () => 1 })
+                }
+            }
+        }
+        this.#container.addEventListener('wheel', onScrollWheel, { passive: false })
+        this.addEventListener('load', ({ detail: { doc } }) => {
+            doc.addEventListener('wheel', onScrollWheel, { passive: false })
+        })
 
         const opts = { passive: false }
         this.addEventListener('touchstart', this.#onTouchStart.bind(this), opts)
@@ -645,21 +753,26 @@ export class Paginator extends HTMLElement {
         }
         this.#mediaQuery.addEventListener('change', this.#mediaQueryListener)
     }
+    #scheduleRender() {
+        if (this.#renderPending) return
+        this.#renderPending = true
+        queueMicrotask(() => {
+            this.#renderPending = false
+            this.render()
+        })
+    }
     attributeChangedCallback(name, _, value) {
         switch (name) {
             case 'flow':
-                this.render()
+                this.#scheduleRender()
                 break
             case 'gap':
             case 'margin':
             case 'max-block-size':
             case 'max-column-count':
-                this.#top.style.setProperty('--_' + name, value)
-                break
             case 'max-inline-size':
-                // needs explicit `render()` as it doesn't necessarily resize
                 this.#top.style.setProperty('--_' + name, value)
-                this.render()
+                this.#scheduleRender()
                 break
         }
     }
@@ -692,8 +805,16 @@ export class Paginator extends HTMLElement {
             container: this,
             onExpand: () => this.#scrollToAnchor(this.#anchor),
         })
-        this.#container.append(this.#view.element)
+        this.#container.insertBefore(this.#view.element, this.#nextNav)
         return this.#view
+    }
+    #syncScrollNav() {
+        const show = this.scrolled && !this.#vertical && this.#index >= 0
+        if (this.#prevNav) this.#prevNav.hidden = !(show && this.#adjacentIndex(-1) != null)
+        if (this.#nextNav) this.#nextNav.hidden = !(show && this.#adjacentIndex(1) != null)
+    }
+    get #scrollBaseOffset() {
+        return this.scrolled && !this.#vertical ? (this.#view?.element?.offsetTop || 0) : 0
     }
     #beforeRender({ vertical, rtl, background }) {
         this.#vertical = vertical
@@ -705,8 +826,8 @@ export class Paginator extends HTMLElement {
         this.#background.style.background = background
 
         const rawBox = this.#container.getBoundingClientRect()
-        const rawW = Math.floor(rawBox.width)
-        const rawH = Math.floor(rawBox.height)
+        const rawW = Math.floor(this.#container.clientWidth || rawBox.width)
+        const rawH = Math.floor(this.#container.clientHeight || rawBox.height)
         const rawSize = vertical ? rawH : rawW
 
         const style = getComputedStyle(this.#top)
@@ -769,7 +890,11 @@ export class Paginator extends HTMLElement {
             vertical: this.#vertical,
             rtl: this.#rtl,
         }))
+        this.#syncScrollNav()
         this.#scrollToAnchor(this.#anchor)
+    }
+    expand() {
+        this.#view?.expand()
     }
     get scrolled() {
         return this.getAttribute('flow') === 'scrolled'
@@ -786,10 +911,12 @@ export class Paginator extends HTMLElement {
     }
     get size() {
         if (!this.scrolled && this.#pageSize > 0) return this.#pageSize
-        return this.#container.getBoundingClientRect()[this.sideProp]
+        return this.#container[this.sideProp === 'width' ? 'clientWidth' : 'clientHeight']
+            || this.#container.getBoundingClientRect()[this.sideProp]
     }
     get viewSize() {
-        return this.#view.element.getBoundingClientRect()[this.sideProp]
+        return this.#view.element[this.sideProp === 'width' ? 'offsetWidth' : 'offsetHeight']
+            || this.#view.element.getBoundingClientRect()[this.sideProp]
     }
     get start() {
         return Math.abs(this.#container[this.scrollProp])
@@ -834,6 +961,15 @@ export class Paginator extends HTMLElement {
         })
     }
     #onTouchStart(e) {
+        if (this.scrolled && !this.#vertical) {
+            const touch = e.changedTouches[0]
+            const el = this.#container
+            this.#scrollTouch = touch ? {
+                y: touch.screenY,
+                atTop: el.scrollTop <= 4,
+                atBot: el.scrollHeight - (el.scrollTop + el.clientHeight) <= 4,
+            } : null
+        }
         if (this.hasAttribute('no-touch-drag')) return
         const touch = e.changedTouches[0]
         this.#touchState = {
@@ -865,7 +1001,30 @@ export class Paginator extends HTMLElement {
         this.#touchScrolled = true
         this.scrollBy(dx, dy)
     }
-    #onTouchEnd() {
+    #onTouchEnd(e) {
+        if (this.scrolled && !this.#vertical && this.#scrollTouch && !this.#navigating && !this.#locked) {
+            const touch = e.changedTouches?.[0]
+            const st = this.#scrollTouch
+            this.#scrollTouch = null
+            const now = Date.now()
+            if (touch && now - this.#scrollNavLastAt >= 450) {
+                const dy = st.y - touch.screenY
+                const el = this.#container
+                if (st.atBot && dy > 56 && el.scrollHeight - (el.scrollTop + el.clientHeight) <= 4) {
+                    const idx = this.#adjacentIndex(1)
+                    if (idx != null) {
+                        this.#scrollNavLastAt = now
+                        void this.goTo({ index: idx, anchor: () => 0 })
+                    }
+                } else if (st.atTop && dy < -56 && el.scrollTop <= 4) {
+                    const idx = this.#adjacentIndex(-1)
+                    if (idx != null) {
+                        this.#scrollNavLastAt = now
+                        void this.goTo({ index: idx, anchor: () => 1 })
+                    }
+                }
+            }
+        }
         if (this.hasAttribute('no-touch-drag')) return
         this.#touchScrolled = false
         if (this.scrolled || this.#locked) return
@@ -903,7 +1062,7 @@ export class Paginator extends HTMLElement {
     }
     async #scrollToRect(rect, reason) {
         if (this.scrolled) {
-            const offset = this.#getRectMapper()(rect).left - this.#margin
+            const offset = this.#getRectMapper()(rect).left - this.#margin + this.#scrollBaseOffset
             return this.#scrollTo(offset, reason)
         }
         const offset = this.#getRectMapper()(rect).left
@@ -956,7 +1115,7 @@ export class Paginator extends HTMLElement {
         }
         // if anchor is a fraction
         if (this.scrolled) {
-            await this.#scrollTo(anchor * this.viewSize, reason)
+            await this.#scrollTo(anchor * this.viewSize + this.#scrollBaseOffset, reason)
             return
         }
         const { pages } = this
@@ -966,8 +1125,13 @@ export class Paginator extends HTMLElement {
         await this.#scrollToPage(newPage + 1, reason)
     }
     #getVisibleRange() {
-        if (this.scrolled) return getVisibleRange(this.#view.document,
-            this.start + this.#margin, this.end - this.#margin, this.#getRectMapper())
+        if (this.scrolled) {
+            const base = this.#scrollBaseOffset
+            const relStart = Math.max(0, this.start - base)
+            const relEnd = Math.max(0, this.end - base)
+            return getVisibleRange(this.#view.document,
+                relStart + this.#margin, relEnd - this.#margin, this.#getRectMapper())
+        }
         const size = this.#rtl ? -this.size : this.size
         return getVisibleRange(this.#view.document,
             this.start - size, this.end - size, this.#getRectMapper())
@@ -982,7 +1146,10 @@ export class Paginator extends HTMLElement {
 
         const index = this.#index
         const detail = { reason, range, index }
-        if (this.scrolled) detail.fraction = this.start / this.viewSize
+        if (this.scrolled) {
+            const rel = Math.max(0, this.start - this.#scrollBaseOffset)
+            detail.fraction = this.viewSize > 0 ? Math.min(1, rel / this.viewSize) : 0
+        }
         else if (this.pages > 0) {
             const { page, pages } = this
             this.#header.style.visibility = page > 1 ? 'visible' : 'hidden'
@@ -1017,6 +1184,7 @@ export class Paginator extends HTMLElement {
             }))
             this.#view = view
         }
+        this.#syncScrollNav()
         await this.scrollToAnchor((typeof anchor === 'function'
             ? anchor(this.#view.document) : anchor) ?? 0, select)
         if (hasFocus) this.focusView()
@@ -1052,8 +1220,9 @@ export class Paginator extends HTMLElement {
     #scrollPrev(distance) {
         if (!this.#view) return true
         if (this.scrolled) {
-            if (this.start > 0) return this.#scrollTo(
-                Math.max(0, this.start - (distance ?? this.size)), null, true)
+            const base = this.#scrollBaseOffset
+            if (this.start - base > 2) return this.#scrollTo(
+                Math.max(base, this.start - (distance ?? this.size)), null, true)
             return true
         }
         if (this.atStart) return
@@ -1063,8 +1232,9 @@ export class Paginator extends HTMLElement {
     #scrollNext(distance) {
         if (!this.#view) return true
         if (this.scrolled) {
-            if (this.viewSize - this.end > 2) return this.#scrollTo(
-                Math.min(this.viewSize, distance ? this.start + distance : this.end), null, true)
+            const limit = this.#scrollBaseOffset + this.viewSize
+            if (limit - this.end > 2) return this.#scrollTo(
+                Math.min(limit, distance ? this.start + distance : this.end), null, true)
             return true
         }
         if (this.atEnd) return
@@ -1155,8 +1325,10 @@ export class Paginator extends HTMLElement {
         } else $style.textContent = styles
 
         // NOTE: needs `requestAnimationFrame` in Chromium
-        requestAnimationFrame(() =>
-            this.#background.style.background = getBackground(this.#view.document))
+        requestAnimationFrame(() => {
+            if (this.#view?.document) this.#background.style.background = getBackground(this.#view.document)
+            this.#view?.expand()
+        })
 
         // needed because the resize observer doesn't work in Firefox
         this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())

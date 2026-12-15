@@ -82,6 +82,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
 
     frame.dataset.readerConfig = JSON.stringify(BOOKBRIDGE_CONFIG.ui.reader);
     frame.dataset.readerHost = "true";
+    frame.dataset.selectionHost = "popover";
     frame.dataset.readerTitle = book.title || book.name;
     frame.dataset.readerMeta = [book.author, book.format.toUpperCase()].filter(Boolean).join(" · ");
 
@@ -104,6 +105,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         total?: number;
         value?: number;
         action?: string;
+        clear?: boolean;
         text?: string;
         context?: string;
         anchor?: SelectionPayload["anchor"];
@@ -154,7 +156,11 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         return;
       }
 
-      if (d.type === ev.selection && typeof d.text === "string" && d.text.trim()) {
+      if (d.type === ev.selection) {
+        if (d.clear || typeof d.text !== "string" || !d.text.trim()) {
+          setSelectionPayload(null);
+          return;
+        }
         setSelectionPayload({
           text: d.text.trim(),
           context: d.context,
@@ -175,11 +181,49 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
     };
   }, [book.id, book.format, adapterSignal.value.mode]);
 
+  const syncSafeAreas = () => {
+    const doc = frameRef.current?.contentDocument;
+    if (!doc?.documentElement) return;
+    const probe = document.createElement("div");
+    probe.style.cssText =
+      "position:fixed;visibility:hidden;pointer-events:none;width:0;height:0;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);";
+    document.body.append(probe);
+    const cs = getComputedStyle(probe);
+    const top = cs.paddingTop || "0px";
+    const right = cs.paddingRight || "0px";
+    const bottom = cs.paddingBottom || "0px";
+    const left = cs.paddingLeft || "0px";
+    probe.remove();
+    const s = doc.documentElement.style;
+    s.setProperty("--safe-top", top);
+    s.setProperty("--safe-right", right);
+    s.setProperty("--safe-bottom", bottom);
+    s.setProperty("--safe-left", left);
+  };
+
+  useEffect(() => {
+    const onResize = () => syncSafeAreas();
+    window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
+    window.visualViewport?.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
+      window.visualViewport?.removeEventListener("resize", onResize);
+    };
+  }, [book.id]);
+
+  const closeSelection = () => {
+    setSelectionPayload(null);
+    const ev = (window as unknown as { BookBridge?: { events?: Record<string, string> } }).BookBridge?.events ?? FALLBACK_EVENTS;
+    frameRef.current?.contentWindow?.postMessage({ type: ev.selection, clear: true }, location.origin);
+  };
+
   return (
     <section
       id="readView"
       data-cloud-panel="read"
-      class="fixed inset-0 z-40 h-[100dvh] w-full overflow-hidden"
+      class="fixed inset-0 z-40 h-full w-full overflow-hidden"
       style={{ background: "var(--color-surface)" }}
       aria-label={book.title || book.name}
     >
@@ -190,6 +234,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         title={book.title || book.name}
         allowFullScreen
         onLoad={() => {
+          syncSafeAreas();
           frameRef.current?.focus();
         }}
       />
@@ -198,7 +243,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
           bookId={book.id}
           payload={selectionPayload}
           readerFrame={frameRef.current}
-          onClose={() => setSelectionPayload(null)}
+          onClose={closeSelection}
         />
       )}
     </section>

@@ -114,7 +114,14 @@ export function setupReaderUI({labels:L,modes,spreads,mode,spread,pageLabel=L.pa
           origFind.click();
         }
       };
-      qIn.addEventListener('input',syncJump);
+      qIn.addEventListener('input',()=>{
+        syncJump();
+        if(!qIn.value.trim()){
+          const origSearch=$('search');
+          if(origSearch){origSearch.value='';origSearch.dispatchEvent(new Event('input'));}
+          if(qRes)qRes.textContent='';
+        }
+      });
       qIn.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();triggerFind();}});
       if(qGo)qGo.onclick=triggerFind;
     }
@@ -292,32 +299,65 @@ export function createReaderInput({gestures,canTurn,canSwipe,canWheel=()=>false,
       step(dx<0?1:-1);
     }
   };
-  const project=(e,frame)=>{
-    const r=frame&&e.view!==window&&frame.getBoundingClientRect?frame.getBoundingClientRect():null;
-    return {x:e.clientX+(r?.left||0),y:e.clientY+(r?.top||0)};
+  const projectPt=(pt,target,frame)=>{
+    const ownerView=target?.ownerDocument?.defaultView||target?.defaultView;
+    const r=frame&&ownerView!==window&&frame.getBoundingClientRect?frame.getBoundingClientRect():null;
+    const k=frame?.offsetWidth&&r?.width?r.width/frame.offsetWidth:1;
+    return {x:pt.clientX*k+(r?.left||0),y:pt.clientY*k+(r?.top||0)};
   };
   return (target,events=Object.keys(handlers),frame=null)=>{
+    let touchSwipeActive=false,touchStart=null;
+    const finishTouchSwipe=e=>{
+      const previous=touchStart;touchStart=null;
+      if(!previous||e.touches?.length>0||!canSwipe()||hasSelection())return;
+      const changed=[...(e.changedTouches||[])].find(t=>t.identifier===previous.id)||e.changedTouches?.[0];
+      const pt=changed?projectPt(changed,target,frame):{x:previous.lastX,y:previous.lastY};
+      const dx=pt.x-previous.x,dy=pt.y-previous.y;
+      if(Math.abs(dx)<gestures.swipe_min_px||Math.abs(dx)<=Math.abs(dy)*gestures.swipe_axis_ratio||Date.now()-previous.time>gestures.swipe_max_ms)return;
+      if(typeof window!=='undefined')window.__bbLastTurnAt=Date.now();
+      step(dx<0?1:-1);
+    };
     const bound={
       ...handlers,
       pointerdown(e){
+        if(touchSwipeActive&&e.pointerType==='touch')return;
         if(e.pointerType!=='touch'||!e.isPrimary||!canSwipe()){return;}
         if(e.target?.closest?.('a,button,input,select,textarea,dialog,.selection-menu,.reader-bar,#readerProgress')){start=null;return;}
-        const pt=project(e,frame);
+        const pt=projectPt(e,target,frame);
         start={id:e.pointerId,x:pt.x,y:pt.y,time:Date.now()};
       },
       pointerup(e){
+        if(touchSwipeActive&&e.pointerType==='touch')return;
         const previous=start;
         if(!previous||e.pointerId!==previous.id||e.pointerType!=='touch'||!canSwipe()||hasSelection()){if(!previous||e.pointerId===previous.id)start=null;return;}
         start=null;
-        const pt=project(e,frame);
+        const pt=projectPt(e,target,frame);
         const dx=pt.x-previous.x,dy=pt.y-previous.y;
         if(Math.abs(dx)<gestures.swipe_min_px||Math.abs(dx)<=Math.abs(dy)*gestures.swipe_axis_ratio||Date.now()-previous.time>gestures.swipe_max_ms)return;
         if(typeof window!=='undefined')window.__bbLastTurnAt=Date.now();
         step(dx<0?1:-1);
       },
+      touchstart(e){
+        touchSwipeActive=true;start=null;
+        if(e.touches.length!==1||!canSwipe()){touchStart=null;return;}
+        if(e.target?.closest?.('a,button,input,select,textarea,dialog,.selection-menu,.reader-bar,#readerProgress')){touchStart=null;return;}
+        const t=e.touches[0],pt=projectPt(t,target,frame);
+        touchStart={id:t.identifier,x:pt.x,y:pt.y,lastX:pt.x,lastY:pt.y,time:Date.now()};
+      },
+      touchmove(e){
+        if(!touchStart||e.touches.length!==1||!canSwipe()||hasSelection()){if(e.touches.length!==1)touchStart=null;return;}
+        const t=[...e.touches].find(x=>x.identifier===touchStart.id)||e.touches[0];
+        const pt=projectPt(t,target,frame);
+        touchStart.lastX=pt.x;touchStart.lastY=pt.y;
+        const dx=Math.abs(pt.x-touchStart.x),dy=Math.abs(pt.y-touchStart.y);
+        if(dx>10&&dx>dy*gestures.swipe_axis_ratio)e.preventDefault();
+      },
+      touchend:finishTouchSwipe,
+      touchcancel(){touchStart=null;},
     };
-    for(const name of events)target.addEventListener(name,bound[name],{passive:false});
-    return ()=>{start=null;for(const name of events)target.removeEventListener(name,bound[name]);};
+    const allEvents=[...new Set([...events,...(events.includes('pointerdown')||events.includes('pointerup')?['touchstart','touchmove','touchend','touchcancel']:[])])];
+    for(const name of allEvents)target.addEventListener(name,bound[name],{passive:false});
+    return ()=>{start=null;touchStart=null;for(const name of allEvents)target.removeEventListener(name,bound[name]);};
   };
 }
 

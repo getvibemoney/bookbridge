@@ -209,6 +209,14 @@ export async function install({addon,reader}){
   const moreTile=make('button',reader.labels.options||'Ещё');moreTile.type='button';moreTile.className='reader-quick-tile';
   moreTile.onclick=()=>{dialog.close();document.getElementById('readerOptions')?.showModal();};
   const quickTiles=make('div',null,'reader-quick-tiles');quickTiles.append(modeTile,moreTile);
+  const biAddon=reflowable?reader.addons?.find(a=>a.id==='bilingual'&&a.enabled):null;
+  let biTile=null;
+  if(biAddon){
+    biTile=make('button',biAddon.labels?.title||biAddon.labels?.toggle||'Перевод');
+    biTile.type='button';biTile.id='appearanceBilingualTile';biTile.className='reader-quick-tile';
+    biTile.onclick=()=>{dialog.close();document.getElementById('bilingualToggle')?.click();};
+    quickTiles.append(biTile);
+  }
 
   body.append(status,choices('theme',L.theme,swatch));
   if(reflowable)body.append(choices('font',L.font));

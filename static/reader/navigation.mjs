@@ -35,6 +35,8 @@ export async function install({addon,reader}){
       if(isTapZonesLocked())return;
       if(e.target.closest?.('a,button,input,textarea,select,[contenteditable],dialog,.selection-menu,.reader-bar,#readerProgress'))return;
       if(doc.getSelection()?.toString()||document.querySelector('dialog[open]'))return;
+      let hasPopover=false;try{hasPopover=Boolean(window.frameElement?.ownerDocument?.getElementById('selectionPopover'));}catch{}
+      if(hasPopover){clearPending();try{window.parent.postMessage({type:window.BookBridge.events.selection,clear:true},location.origin);}catch{}return;}
       if(!frame&&!viewport.contains(e.target))return;
       const sheet=document.getElementById('viewerContainer'),r=(sheet?.dataset.measure?sheet:viewport).getBoundingClientRect(),x=pt.x-r.left;
       const direction=x<r.width*edge?-1:x>r.width*(1-edge)?1:0;
