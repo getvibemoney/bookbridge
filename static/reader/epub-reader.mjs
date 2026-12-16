@@ -184,7 +184,15 @@ try {
 
   // --- Input handlers, registered both outside and inside the sandboxed chapter document ---
   // (events inside the chapter iframe do not bubble to the outer document).
+  function clearSelection() {
+    for (const c of rendition?.getContents?.() || []) {
+      c?.window?.getSelection?.()?.removeAllRanges?.();
+    }
+    selText = '';
+    window.dispatchEvent(new CustomEvent(window.BookBridge.events.selectionLocal, { detail: { text: '' } }));
+  }
   function step(dir) {
+    clearSelection();
     const p = dir < 0 ? rendition.prev() : rendition.next();
     if (p && typeof p.catch === 'function') p.catch(showErr);
   }
@@ -250,6 +258,7 @@ try {
     rendition.on('layout',layout=>{if(g===gen)vc.dataset.columns=String(layout.divisor===2?2:1);});
     rendition.on('relocated', location => {
       if (g !== gen || !location || !location.start) return;
+      if (lastCfi && location.start.cfi && lastCfi !== location.start.cfi) clearSelection();
       lastCfi = location.start.cfi;
       noticeOnce('');
       lastLocation=location;syncProgress();
@@ -339,7 +348,7 @@ try {
   $('page').onchange = () => {
     const n = Number($('page').value);
     const sec = Number.isInteger(n) && n >= 1 && n <= spineCount ? book.spine.spineItems[n - 1] : null;
-    if (sec && rendition) {lastCfi = null; rendition.display(sec.href).catch(showErr);}
+    if (sec && rendition) {clearSelection(); lastCfi = null; rendition.display(sec.href).catch(showErr);}
     else $('page').value = rendition && rendition.location && rendition.location.start ? rendition.location.start.index + 1 : '';
   };
   $('smaller').onclick = () => {try{setFont(font-EP.font_step);}catch(err){showErr(err);}};
@@ -415,7 +424,7 @@ try {
     else renderReaderToc(items,tocItems,{
       label:it=>(it&&typeof it.label==='string'&&it.label.trim())||(it&&typeof it.title==='string'&&it.title)||'—',
       target:it=>safeHref(it&&it.href),children:it=>it&&it.subitems,
-      navigate:async href=>{lastCfi=null;await rendition.display(href);tocPanel.close();},onError:showErr
+      navigate:async href=>{clearSelection(); lastCfi=null;await rendition.display(href);tocPanel.close();},onError:showErr
     });
   } catch (err) {
     tocItems.textContent = L.toc + ': ' + ((err && err.message) || String(err));
@@ -466,11 +475,17 @@ try {
     catch(err){if(!tornDown)showErr(err);}
   },cfg.navigation.index_delay_ms);
 
+  const onAnnotationsEvent = (e) => {
+    if (e?.detail?.clearSelection) clearSelection();
+  };
+  window.addEventListener(window.BookBridge.events.annotations, onAnnotationsEvent);
+
   // Teardown: keepalive save always; destroy only on a real unload (not bfcache restores).
   addEventListener('pagehide', event => {
     if (tornDown) return;
     if (event.persisted) return; // Safari back/forward cache: keep book and rendition alive
     tornDown = true;
+    window.removeEventListener(window.BookBridge.events.annotations, onAnnotationsEvent);
     rebuildQueue=false;building=false;gen++;
     pagePreview?.close();
     if (rendition) {try {rendition.destroy();} catch {} rendition = null;}

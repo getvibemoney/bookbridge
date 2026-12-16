@@ -27,3 +27,33 @@ test('tap zones navigate; center, selection, links, drags and double clicks do n
  }
  dom.window.close();for(const k of ['window','document','parent','location'])delete global[k];
 });
+
+test('edge-zone click while selection is active dismisses without flipping page',async()=>{
+ const dom=new JSDOM('<nav></nav><button id="previous"></button><button id="next"></button><main id="readingSurface"><div id="viewerContainer"><p id="text">Hello reader</p></div></main>',{runScripts:'outside-only'});
+ const w=dom.window,d=w.document;w.eval(fs.readFileSync(path.join(__dirname,'../static/app.js'),'utf8'));
+ const saved={window:global.window,document:global.document,parent:global.parent,location:global.location};
+ Object.assign(global,{window:w,document:d,parent:w,location:w.location});
+ let prev=0,next=0;d.getElementById('previous').onclick=()=>prev++;d.getElementById('next').onclick=()=>next++;
+ d.getElementById('readingSurface').getBoundingClientRect=()=>({left:0,width:400});
+ try{
+  const {install}=await import('../static/reader/navigation.mjs?edge-dismiss');
+  await install({addon,reader,kind:'source',documentId:'a'.repeat(32)});
+  const target=d.getElementById('text');
+  const range=d.createRange();range.selectNodeContents(target);d.getSelection().addRange(range);
+  // Click in right edge zone when text is already selected (pointerdown clears selection before pointerup)
+  target.dispatchEvent(new w.MouseEvent('pointerdown',{bubbles:true,clientX:380,clientY:100,button:0}));
+  d.getSelection().removeAllRanges();
+  target.dispatchEvent(new w.MouseEvent('pointerup',{bubbles:true,clientX:380,clientY:100,button:0}));
+  await wait();
+  assert.equal(next,0,'dismissing selection in edge zone must not turn page');
+  assert.equal(prev,0);
+  // Next click with empty selection flips page normally
+  target.dispatchEvent(new w.MouseEvent('pointerdown',{bubbles:true,clientX:380,clientY:100,button:0}));
+  target.dispatchEvent(new w.MouseEvent('pointerup',{bubbles:true,clientX:380,clientY:100,button:0}));
+  await wait();
+  assert.equal(next,1,'subsequent edge click turns page');
+ }finally{
+  dom.window.close();
+  for(const [k,v] of Object.entries(saved)){if(v===undefined)delete global[k];else global[k]=v;}
+ }
+});

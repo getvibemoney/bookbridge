@@ -32,6 +32,7 @@ declare global {
 
 export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const lastProgressRef = useRef<number | null>(null);
   const [selectionPayload, setSelectionPayload] = useState<SelectionPayload | null>(null);
 
   useEffect(() => {
@@ -69,6 +70,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
 
   useEffect(() => {
     setSelectionPayload(null);
+    lastProgressRef.current = null;
     const adapter = adapterSignal.value;
     window.__BOOKBRIDGE_LOCAL_FETCH__ = adapter.handleApiRequest
       ? (url, init) => adapter.handleApiRequest!(url, init)
@@ -130,8 +132,12 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
 
       if (d.type === ev.progress) {
         if (!Number.isFinite(d.value)) return;
-        recordLocalReadingWrite(book.id);
         const val = d.value!;
+        if (lastProgressRef.current !== null && Math.abs(val - lastProgressRef.current) > 1e-6) {
+          setSelectionPayload(null);
+        }
+        lastProgressRef.current = val;
+        recordLocalReadingWrite(book.id);
         window.clearTimeout(progTimer);
         progTimer = window.setTimeout(() => {
           recordLocalReadingWrite(book.id);
@@ -154,15 +160,19 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         return;
       }
 
-      if (d.type === ev.selection && typeof d.text === "string" && d.text.trim()) {
-        setSelectionPayload({
-          text: d.text.trim(),
-          context: d.context,
-          anchor: d.anchor ?? null,
-          position: d.position ?? null,
-          lang: d.lang,
-          mode: d.mode,
-        });
+      if (d.type === ev.selection) {
+        if (typeof d.text === "string" && d.text.trim()) {
+          setSelectionPayload({
+            text: d.text.trim(),
+            context: d.context,
+            anchor: d.anchor ?? null,
+            position: d.position ?? null,
+            lang: d.lang,
+            mode: d.mode,
+          });
+        } else {
+          setSelectionPayload(null);
+        }
       }
     };
 

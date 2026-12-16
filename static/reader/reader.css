@@ -1,5 +1,6 @@
 /* Engine layout only; buttons, fields, dialogs and sheets use shared components.css. */
-:root { --z-reader-chrome: 25; }
+:root { --z-reader-chrome: 25; --annotation-highlight-alpha: 0.42; }
+html[data-reader-dark=true] { --annotation-highlight-alpha: 0.34; }
 html, body { height: 100%; background: var(--reader-desk, var(--color-background)); -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
 .reader-bar, .reader-head, .reader-controls, #readerProgress, dialog.reader-dialog, button, select, input[type=range] { touch-action: manipulation; }
 .reader-bar { position: relative; z-index: var(--z-reader-chrome); display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; column-gap: var(--space-2); padding: var(--space-1) max(var(--space-2), env(safe-area-inset-right)) var(--space-1) max(var(--space-2), env(safe-area-inset-left)); padding-top: max(var(--space-1), env(safe-area-inset-top)); background: var(--color-surface); border-bottom: 1px solid var(--color-border); transition: transform var(--reader-chrome-ms,0ms) ease, opacity var(--reader-chrome-ms,0ms) ease, visibility 0s; }
@@ -85,7 +86,7 @@ foliate-view { display: block; width: 100%; height: 100%; }
 .selection-palette { border-top: 1px solid var(--color-border); padding-top: var(--space-1); margin-top: var(--space-1); }
 .selection-actions .icon-button { color: var(--color-ink); }
 .annotation-layer { position: fixed; z-index: 4; overflow: hidden; pointer-events: none; mix-blend-mode: multiply; }
-.annotation-layer span { position: absolute; opacity: .45; }
+.annotation-layer span { position: absolute; opacity: var(--annotation-highlight-alpha); }
 html[data-reader-dark=true] .annotation-layer { mix-blend-mode: screen; }
 /* Shared book controls: one compact toolbar, one persistent scrubber. */
 #readerProgress { position: absolute; bottom: 0; inset-inline: 0; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: var(--space-3); min-height: calc(var(--control-height) + env(safe-area-inset-bottom)); background: transparent; border: 0; padding: 0 max(var(--space-4), env(safe-area-inset-right)) env(safe-area-inset-bottom) max(var(--space-4), env(safe-area-inset-left)); }

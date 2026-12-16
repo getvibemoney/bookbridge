@@ -288,6 +288,11 @@ try {
     }
     if (tornDown) return;
     applyTextZones(layer, n, zones, cssW, cssH);
+    window.dispatchEvent(
+      new CustomEvent(window.BookBridge.events.contentReady, {
+        detail: { root: layer, scope: `pdf:${n}`, fixed: true },
+      }),
+    );
   }
 
   function createPageBox(n, scale) {
@@ -531,6 +536,7 @@ try {
   function goToPage(n) {
     const clamped = Math.min(numPages, Math.max(1, Math.round(n)));
     if (clamped === currentPage && viewer.childElementCount > 0) return;
+    document.getSelection?.()?.removeAllRanges?.();
     currentPage = clamped;
     announcePage();
     if (curMode === 'pages') {
@@ -695,11 +701,6 @@ try {
   }
   $('find').onclick = () => void find();
   $('search').onkeydown = (e) => { if (e.key === 'Enter') void find(); };
-
-  document.addEventListener('selectionchange', () => {
-    const sel = String(getSelection() || '').trim();
-    window.dispatchEvent(new CustomEvent(window.BookBridge.events.selectionLocal, { detail: { text: sel } }));
-  });
 
   window.addEventListener(window.BookBridge.events.navigate, (e) => {
     const l = e.detail?.location;

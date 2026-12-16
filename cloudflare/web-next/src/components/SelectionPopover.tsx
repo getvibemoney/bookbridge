@@ -114,7 +114,7 @@ export function SelectionPopover({
         // Ignore TTS cancel errors.
       }
     };
-  }, [payload.text, bookId]);
+  }, [payload.text, payload.anchor?.scope, payload.anchor?.start, bookId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -147,7 +147,7 @@ export function SelectionPopover({
     const evName = (window as unknown as { BookBridge?: { events?: { annotations?: string } } }).BookBridge?.events
       ?.annotations;
     if (win && evName) {
-      win.dispatchEvent(new CustomEvent(evName));
+      win.dispatchEvent(new CustomEvent(evName, { detail: { clearSelection: true } }));
     }
   };
 

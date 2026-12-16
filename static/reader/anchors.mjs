@@ -1,44 +1,253 @@
 // Text offsets are verified against the quote before a saved highlight is painted.
-export function anchorRange(root,range,scope){
-  if(!root?.contains(range.startContainer)||!root.contains(range.endContainer))return null;
-  const before=root.ownerDocument.createRange();before.selectNodeContents(root);before.setEnd(range.startContainer,range.startOffset);
-  const quote=range.toString(),start=before.toString().length;
-  return quote.trim()?{scope,start,end:start+quote.length,quote}:null;
+const BB_GENERATED_SELECTOR = '[data-bb-generated]';
+
+function isBbGenerated(node) {
+  const el = node?.nodeType === 1 ? node : node?.parentElement;
+  return Boolean(el?.closest?.(BB_GENERATED_SELECTOR));
 }
-export function restoreRange(root,anchor){
-  if(root.textContent.slice(anchor.start,anchor.end)!==anchor.quote)return null;
-  const doc=root.ownerDocument,walk=doc.createTreeWalker(root,4),range=doc.createRange();
-  let n,offset=0,started=false;
-  while((n=walk.nextNode())){
-    const end=offset+n.length;
-    if(!started&&anchor.start<end){range.setStart(n,anchor.start-offset);started=true;}
-    if(started&&anchor.end<=end){range.setEnd(n,anchor.end-offset);return range;}
-    offset=end;
+
+function isBlockFormattingWhitespace(node, start, end) {
+  if (node.data.slice(start, end).trim()) return false;
+  const parent = node.parentElement;
+  const view = node.ownerDocument?.defaultView;
+  if (!parent || typeof view?.getComputedStyle !== 'function') return false;
+  const display = view.getComputedStyle(parent).display;
+  return Boolean(display && !display.startsWith('inline') && display !== 'contents');
+}
+
+function canonicalWalk(root, visit) {
+  const doc = root.ownerDocument || document;
+  const walk = doc.createTreeWalker(root, 4);
+  let n;
+  let offset = 0;
+  while ((n = walk.nextNode())) {
+    if (!n.length || isBbGenerated(n)) continue;
+    const end = offset + n.length;
+    if (visit(n, offset, end) === false) break;
+    offset = end;
   }
-  return null;
 }
-export function projectedRects(range,frame){
-  const offset=frame?.getBoundingClientRect?.()||{left:0,top:0},k=frame?.offsetWidth&&offset.width?offset.width/frame.offsetWidth:1;
-  const rects=Array.from(range.getClientRects()).filter(r=>r.width&&r.height).map(r=>({left:r.left*k+offset.left,top:r.top*k+offset.top,width:r.width*k,height:r.height*k}));
-  // A range lists the box of every inline element inside it besides its text (bold, italic, anchor letters): a box lying in another one would paint a translucent highlight twice.
-  const inside=(a,b)=>a.left>=b.left-.5&&a.top>=b.top-.5&&a.left+a.width<=b.left+b.width+.5&&a.top+a.height<=b.top+b.height+.5;
-  return rects.filter((r,i)=>!rects.some((o,j)=>j!==i&&inside(r,o)&&(!inside(o,r)||j<i)));
+
+export function forEachRangeText(range, callback, { skipBlockWhitespace = false, includeGenerated = false } = {}) {
+  if (!range?.startContainer || !range.endContainer) return;
+  if (range.startContainer === range.endContainer && range.startContainer.nodeType === 3) {
+    const n = range.startContainer;
+    if ((!includeGenerated && isBbGenerated(n)) || range.endOffset <= range.startOffset) return;
+    if (skipBlockWhitespace && isBlockFormattingWhitespace(n, range.startOffset, range.endOffset)) return;
+    callback(n, range.startOffset, range.endOffset);
+    return;
+  }
+  const common = range.commonAncestorContainer;
+  if (!common || typeof range.comparePoint !== 'function') return;
+  const walkRoot = common.nodeType === 3 ? common.parentNode : common;
+  const doc = (walkRoot?.ownerDocument || common.ownerDocument || document);
+  const walk = doc.createTreeWalker(walkRoot || doc, 4);
+  let n;
+  while ((n = walk.nextNode())) {
+    if (!n.length || (!includeGenerated && isBbGenerated(n))) continue;
+    const cmpStart = n === range.startContainer ? 0 : range.comparePoint(n, 0);
+    if (cmpStart < 0) continue;
+    if (cmpStart > 0) break;
+    const s = n === range.startContainer ? range.startOffset : 0;
+    const cmpEnd = n === range.endContainer ? 0 : range.comparePoint(n, n.length);
+    if (cmpEnd > 0) break;
+    const e = n === range.endContainer ? range.endOffset : n.length;
+    if (e > s && !(skipBlockWhitespace && isBlockFormattingWhitespace(n, s, e))) {
+      callback(n, s, e);
+    }
+    if (n === range.endContainer) break;
+  }
 }
+
+export function anchorRange(root, range, scope) {
+  if (!root?.contains(range?.startContainer) || !root.contains(range?.endContainer)) return null;
+  let rawQuote = '';
+  let firstNode = null;
+  let firstOff = 0;
+  forEachRangeText(range, (n, s, e) => {
+    if (!firstNode) {
+      firstNode = n;
+      firstOff = s;
+    }
+    rawQuote += n.data.slice(s, e);
+  });
+  if (!firstNode) return null;
+  const quote = rawQuote.trim();
+  if (!quote) return null;
+  let rawStart = -1;
+  canonicalWalk(root, (n, offset) => {
+    if (n === firstNode) {
+      rawStart = offset + firstOff;
+      return false;
+    }
+  });
+  if (rawStart < 0) return null;
+  const lead = rawQuote.length - rawQuote.trimStart().length;
+  const start = rawStart + lead;
+  return { scope, start, end: start + quote.length, quote };
+}
+
+export function restoreRange(root, anchor) {
+  if (!root || !anchor || typeof anchor.quote !== 'string' || !Number.isInteger(anchor.start) || !Number.isInteger(anchor.end) || anchor.end <= anchor.start) {
+    return null;
+  }
+  const doc = root.ownerDocument;
+  const range = doc.createRange();
+  let matched = '';
+  let started = false;
+  let finished = false;
+  canonicalWalk(root, (n, offset, end) => {
+    if (!started && anchor.start < end) {
+      range.setStart(n, Math.max(0, anchor.start - offset));
+      started = true;
+    }
+    if (started) {
+      const s = Math.max(0, anchor.start - offset);
+      const e = Math.min(n.length, anchor.end - offset);
+      if (e > s) matched += n.data.slice(s, e);
+      if (anchor.end <= end) {
+        range.setEnd(n, e);
+        finished = true;
+        return false;
+      }
+    }
+  });
+  return finished && matched === anchor.quote ? range : null;
+}
+
+export function rangeSegments(range) {
+  if (!range?.commonAncestorContainer) return range ? [range] : [];
+  const common = range.commonAncestorContainer;
+  const el = common.nodeType === 1 ? common : common.parentElement;
+  if (!el?.closest?.(BB_GENERATED_SELECTOR) && !el?.querySelector?.(BB_GENERATED_SELECTOR)) {
+    return [range];
+  }
+  const doc = range.startContainer.ownerDocument || document;
+  const segments = [];
+  forEachRangeText(range, (n, s, e) => {
+    const seg = doc.createRange();
+    seg.setStart(n, s);
+    seg.setEnd(n, e);
+    segments.push(seg);
+  });
+  return segments;
+}
+
+export function textRects(range) {
+  if (!range) return [];
+  const doc = range.startContainer?.ownerDocument || document;
+  const raw = [];
+  if (typeof range.comparePoint !== 'function' || (range.startContainer === range.endContainer && range.startContainer?.nodeType === 3)) {
+    raw.push(...Array.from(range.getClientRects?.() || []));
+  } else {
+    forEachRangeText(range, (n, s, e) => {
+      const sub = doc.createRange();
+      sub.setStart(n, s);
+      sub.setEnd(n, e);
+      raw.push(...Array.from(sub.getClientRects?.() || []));
+    }, { skipBlockWhitespace: true });
+    if (!raw.length && typeof range.getClientRects === 'function') {
+      raw.push(...Array.from(range.getClientRects()));
+    }
+  }
+  const rects = raw
+    .filter((r) => r && r.width > 0 && r.height > 0)
+    .map((r) => ({ left: r.left, top: r.top, width: r.width, height: r.height }));
+  // Deduplicate contained inline/text rects (using left+width/top+height for JSDOM mock safety).
+  const inside = (a, b) =>
+    a.left >= b.left - 0.5 &&
+    a.top >= b.top - 0.5 &&
+    a.left + a.width <= b.left + b.width + 0.5 &&
+    a.top + a.height <= b.top + b.height + 0.5;
+  return rects.filter((r, i) => !rects.some((o, j) => j !== i && inside(r, o) && (!inside(o, r) || j < i)));
+}
+
+export function projectedRects(range, frame) {
+  const offset = frame?.getBoundingClientRect?.() || { left: 0, top: 0 };
+  const k = frame?.offsetWidth && offset.width ? offset.width / frame.offsetWidth : 1;
+  return textRects(range).map((r) => ({
+    left: r.left * k + offset.left,
+    top: r.top * k + offset.top,
+    width: r.width * k,
+    height: r.height * k,
+  }));
+}
+
+export function contextFromRange(range, root, limit = 400, around = null) {
+  try {
+    if (!range || !root?.contains(range.startContainer)) return '';
+    const node = range.startContainer;
+    const found = (node.nodeType === 1 ? node : node.parentElement)?.closest('p,li,blockquote,dd,dt,td,th,h1,h2,h3,h4,h5,h6,div');
+    const block = found && root.contains(found) && !isBbGenerated(found) ? found : root;
+    let blockText = '';
+    canonicalWalk(block, (n) => {
+      blockText += n.data;
+    });
+    const a = anchorRange(block, range, '_');
+    if (a && typeof around === 'function') {
+      return around(blockText, a.start, a.end, limit);
+    }
+    const clean = blockText.replace(/\s+/g, ' ').trim();
+    if (!a || clean.length <= limit) return clean.slice(0, limit);
+    const center = Math.floor((a.start + a.end) / 2);
+    const at = Math.max(0, center - Math.floor(limit / 2));
+    return blockText.slice(at, at + limit).replace(/\s+/g, ' ').trim();
+  } catch {
+    return '';
+  }
+}
+
 // Prefer free space around every selected line; bounded fallback when none fits.
-export function selectionMenuPosition(rects,size,bounds,gap=0){
-  const clamp=(n,min,max)=>Math.max(min,Math.min(n,max));
-  const left=bounds.left+gap,top=bounds.top+gap,right=Math.max(left,bounds.right-gap-size.width),bottom=Math.max(top,bounds.bottom-gap-size.height);
-  const visible=rects.map(r=>({left:Math.max(r.left,bounds.left),top:Math.max(r.top,bounds.top),right:Math.min(r.left+r.width,bounds.right),bottom:Math.min(r.top+r.height,bounds.bottom)})).filter(r=>r.right>r.left&&r.bottom>r.top);
-  if(!visible.length)return {left:clamp((bounds.left+bounds.right-size.width)/2,left,right),top:bottom};
-  const box={...visible[0]};
-  for(const r of visible){box.left=Math.min(box.left,r.left);box.top=Math.min(box.top,r.top);box.right=Math.max(box.right,r.right);box.bottom=Math.max(box.bottom,r.bottom);}
-  const x=(box.left+box.right-size.width)/2,y=(box.top+box.bottom-size.height)/2;
-  const candidates=[[x,box.top-gap-size.height],[x,box.bottom+gap],[box.left-gap-size.width,y],[box.right+gap,y],[left,top],[right,top],[left,bottom],[right,bottom]];
-  let best,least=Infinity;
-  for(const [x,y] of candidates){
-    const point={left:clamp(x,left,right),top:clamp(y,top,bottom)};
-    const overlap=visible.reduce((sum,r)=>sum+Math.max(0,Math.min(point.left+size.width,r.right)-Math.max(point.left,r.left))*Math.max(0,Math.min(point.top+size.height,r.bottom)-Math.max(point.top,r.top)),0);
-    if(overlap<least){least=overlap;best=point;}if(!overlap)break;
+export function selectionMenuPosition(rects, size, bounds, gap = 0) {
+  const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
+  const left = bounds.left + gap;
+  const top = bounds.top + gap;
+  const right = Math.max(left, bounds.right - gap - size.width);
+  const bottom = Math.max(top, bounds.bottom - gap - size.height);
+  const visible = rects
+    .map((r) => ({
+      left: Math.max(r.left, bounds.left),
+      top: Math.max(r.top, bounds.top),
+      right: Math.min(r.left + r.width, bounds.right),
+      bottom: Math.min(r.top + r.height, bounds.bottom),
+    }))
+    .filter((r) => r.right > r.left && r.bottom > r.top);
+  if (!visible.length) return { left: clamp((bounds.left + bounds.right - size.width) / 2, left, right), top: bottom };
+  const box = { ...visible[0] };
+  for (const r of visible) {
+    box.left = Math.min(box.left, r.left);
+    box.top = Math.min(box.top, r.top);
+    box.right = Math.max(box.right, r.right);
+    box.bottom = Math.max(box.bottom, r.bottom);
+  }
+  const x = (box.left + box.right - size.width) / 2;
+  const y = (box.top + box.bottom - size.height) / 2;
+  const candidates = [
+    [x, box.top - gap - size.height],
+    [x, box.bottom + gap],
+    [box.left - gap - size.width, y],
+    [box.right + gap, y],
+    [left, top],
+    [right, top],
+    [left, bottom],
+    [right, bottom],
+  ];
+  let best;
+  let least = Infinity;
+  for (const [cx, cy] of candidates) {
+    const point = { left: clamp(cx, left, right), top: clamp(cy, top, bottom) };
+    const overlap = visible.reduce(
+      (sum, r) =>
+        sum +
+        Math.max(0, Math.min(point.left + size.width, r.right) - Math.max(point.left, r.left)) *
+          Math.max(0, Math.min(point.top + size.height, r.bottom) - Math.max(point.top, r.top)),
+      0,
+    );
+    if (overlap < least) {
+      least = overlap;
+      best = point;
+    }
+    if (!overlap) break;
   }
   return best;
 }
