@@ -15,7 +15,10 @@ export async function install({addon,reader}){
   const viewport=document.getElementById('readingSurface');let timer,down=null,pending=null,lastUp=null;
   const clearPending=()=>{clearTimeout(timer);timer=0;pending=null;};
   document.addEventListener(window.BookBridge.events.annotationActivate,()=>{clearPending();down=null;});
+  const bound=new WeakSet();
   function bind(doc,frame){
+    if(bound.has(doc))return;
+    bound.add(doc);
     const project=e=>{
       const r=e.view!==window&&frame?.getBoundingClientRect?frame.getBoundingClientRect():null;
       return {x:e.clientX+(r?.left||0),y:e.clientY+(r?.top||0)};
@@ -27,6 +30,11 @@ export async function install({addon,reader}){
       const rapidPair=Boolean(lastUp&&now-lastUp.t<=delay&&Math.hypot(pt.x-lastUp.x,pt.y-lastUp.y)<=Math.max(64,maxMove*6));
       if(pending){const run=pending;clearPending();run();}
       down={id:e.pointerId,x:pt.x,y:pt.y,t:now,type:e.pointerType,rapidPair};
+    };
+    const move=e=>{
+      if(!down||down.id!==e.pointerId)return;
+      const pt=project(e);
+      if(Math.hypot(pt.x-down.x,pt.y-down.y)>maxMove)down=null;
     };
     const release=e=>{
       const start=down;down=null;
@@ -52,6 +60,7 @@ export async function install({addon,reader}){
       pending=fire;
       timer=setTimeout(()=>{clearPending();fire();},e.pointerType==='touch'?touchDelay:delay);
     };
+    doc.addEventListener('pointermove',move);
     doc.addEventListener('pointerdown',press);doc.addEventListener('pointerup',release);doc.addEventListener('pointercancel',()=>{down=null;});doc.addEventListener('dblclick',e=>{if(e.pointerType!=='touch'&&!(lastUp?.rapid))cancel();});doc.addEventListener('selectionchange',()=>{if(doc.getSelection()?.toString())cancel();});
   }
   bind(document,null);

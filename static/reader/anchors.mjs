@@ -17,12 +17,15 @@ export function restoreRange(root,anchor){
   }
   return null;
 }
+// A range lists the box of every inline element inside it besides its text (bold, italic, anchor letters): a box lying in another one would paint a translucent highlight twice.
+export function uniqueRects(rects){
+  const list=Array.from(rects).filter(r=>r.width>0&&r.height>0);
+  const inside=(a,b)=>a.left>=b.left-.5&&a.top>=b.top-.5&&a.left+a.width<=b.left+b.width+.5&&a.top+a.height<=b.top+b.height+.5;
+  return list.filter((r,i)=>!list.some((o,j)=>j!==i&&inside(r,o)&&(!inside(o,r)||j<i)));
+}
 export function projectedRects(range,frame){
   const offset=frame?.getBoundingClientRect?.()||{left:0,top:0},k=frame?.offsetWidth&&offset.width?offset.width/frame.offsetWidth:1;
-  const rects=Array.from(range.getClientRects()).filter(r=>r.width&&r.height).map(r=>({left:r.left*k+offset.left,top:r.top*k+offset.top,width:r.width*k,height:r.height*k}));
-  // A range lists the box of every inline element inside it besides its text (bold, italic, anchor letters): a box lying in another one would paint a translucent highlight twice.
-  const inside=(a,b)=>a.left>=b.left-.5&&a.top>=b.top-.5&&a.left+a.width<=b.left+b.width+.5&&a.top+a.height<=b.top+b.height+.5;
-  return rects.filter((r,i)=>!rects.some((o,j)=>j!==i&&inside(r,o)&&(!inside(o,r)||j<i)));
+  return uniqueRects(Array.from(range.getClientRects()).filter(r=>r.width&&r.height).map(r=>({left:r.left*k+offset.left,top:r.top*k+offset.top,width:r.width*k,height:r.height*k})));
 }
 // Prefer free space around every selected line; bounded fallback when none fits.
 export function selectionMenuPosition(rects,size,bounds,gap=0){

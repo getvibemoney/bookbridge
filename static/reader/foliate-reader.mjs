@@ -387,6 +387,7 @@ try {
     };
     view.renderer.removeAttribute('no-touch-drag');
     setAttr('animated', '');
+    setAttr('tap-slop', String(G.max_move_px));
     setAttr('animation-ms', String(G.page_turn_animation_ms));
     setAttr('snap-ms', String(G.drag_snap_ms ?? 220));
     setAttr('lock-ms', String(G.page_turn_lock_ms));
@@ -397,6 +398,9 @@ try {
     setAttr('margin', `${padPx}px`);
     applyRendererStyles();
     syncTouch();
+    if (typeof view.renderer.columns === 'number') {
+      vc.dataset.columns = curMode !== 'vertical' && view.renderer.columns === 2 ? '2' : '1';
+    }
   }
 
   const progress = createReaderProgress({
@@ -607,31 +611,19 @@ try {
     const win = doc.defaultView;
     const selection = win?.getSelection?.();
     const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
-    const entry = view.renderer?.getContents?.().find((x) => x.doc === doc);
+
     return {
       text: String(selection || ''),
       range,
       root: doc.body || doc.documentElement,
       scope: `epub:${index}`,
       frame,
-      overlayer: entry?.overlayer || null,
+      // Foliate attaches its overlay after load, before the first paint.
+      get overlayer() {
+        return view.renderer?.getContents?.().find((x) => x.doc === doc)?.overlayer;
+      },
     };
   }
-
-  view.addEventListener('create-overlay', (e) => {
-    const idx = e.detail?.index;
-    queueMicrotask(() => {
-      if (tornDown) return;
-      const entry = view.renderer?.getContents?.().find((x) => x.index === idx);
-      if (!entry?.doc || !entry.overlayer) return;
-      const frame = entry.doc.defaultView?.frameElement || null;
-      window.dispatchEvent(
-        new CustomEvent(window.BookBridge.events.contentReady, {
-          detail: { ...selectionDetail(entry.doc, idx, frame), overlayer: entry.overlayer, fixed: fixedLayout },
-        }),
-      );
-    });
-  });
 
   view.addEventListener('external-link', (e) => {
     e.preventDefault();
@@ -692,7 +684,7 @@ try {
     const detail = selectionDetail(doc, index, frame);
     window.dispatchEvent(
       new CustomEvent(window.BookBridge.events.contentReady, {
-        detail: { ...detail, fixed: fixedLayout },
+        detail: Object.assign(detail, { fixed: fixedLayout }),
       }),
     );
 
@@ -868,6 +860,9 @@ try {
       $('page').value = currentSection + 1;
     }
     noticeOnce('');
+    if (!fixedLayout && typeof view.renderer?.columns === 'number') {
+      vc.dataset.columns = curMode !== 'vertical' && view.renderer.columns === 2 ? '2' : '1';
+    }
     syncProgress();
     if (restored) announceLocation();
   });

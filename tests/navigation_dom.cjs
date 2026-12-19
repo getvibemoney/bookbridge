@@ -9,6 +9,8 @@ test('tap zones navigate; center, selection, links, drags and double clicks do n
  d.getElementById('readingSurface').getBoundingClientRect=()=>({left:0,width:400});
  const {install}=await import('../static/reader/navigation.mjs');await install({addon,reader,kind:'source',documentId:'a'.repeat(32)});
  const target=d.getElementById('text');function event(type,x,node=target){node.dispatchEvent(new w.MouseEvent(type,{bubbles:true,clientX:x,clientY:100,button:0}));}
+ event('pointerdown',380);event('pointermove',300);event('pointerup',380);await wait();
+ assert.equal(next,0,'dragging back to the edge is not a tap');
  event('pointerdown',380);event('pointerup',380);await wait();assert.equal(next,1);
  event('pointerdown',20);event('pointerup',20);await wait();assert.equal(prev,1);
  event('pointerdown',200);event('pointerup',200);event('pointerdown',380,d.getElementById('link'));event('pointerup',380,d.getElementById('link'));event('pointerdown',380);event('pointerup',330);await wait();assert.equal(next,1);

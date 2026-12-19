@@ -1208,7 +1208,7 @@ test('1-tap highlight survives mobile selectionchange clear, Overlayer prevents 
 
   const foliateSrc = fs.readFileSync(path.join(ROOT, 'static/reader/foliate-reader.mjs'), 'utf8');
   assert.match(foliateSrc, /min-width:\s*44px/, 'footnote tap target must meet 44px Apple HIG minimum');
-  assert.match(foliateSrc, /create-overlay/, 'foliate-reader must register Overlayer on create-overlay');
+  assert.match(foliateSrc, /get overlayer\(\)/, 'foliate-reader must expose lazy Overlayer getter without duplicate contentReady');
   assert.match(foliateSrc, /fetchBookCached/, 'foliate-reader must load via Cache API helper');
 
   const r2Src = fs.readFileSync(path.join(ROOT, 'cloudflare/src/adapters/storage-r2.ts'), 'utf8');

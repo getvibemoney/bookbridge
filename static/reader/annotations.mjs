@@ -1,5 +1,6 @@
-import {restoreRange,projectedRects} from './anchors.mjs';
+import {restoreRange,projectedRects,uniqueRects} from './anchors.mjs';
 import {Overlayer} from './foliate/overlayer.js';
+const drawHighlight=(rects,opts)=>Overlayer.highlight(uniqueRects(rects),opts);
 export function createAnnotations({id,options,labels,onError,onActivate}){
   const scopes=new Map(),overlayerKeys=new WeakMap(),overlayerHits=new Map(),layer=document.createElement('div');layer.className='annotation-layer';layer.setAttribute('aria-hidden','true');document.body.append(layer);
   let marks=[],confirmed=[],scheduled=false,busy=false,hits=[],revision=0,destroyed=false,reloadWanted=false;
@@ -51,10 +52,11 @@ export function createAnnotations({id,options,labels,onError,onActivate}){
       if(scope.overlayer?.add){
         const key='bb-ann:'+(mark.id||`${mark.anchor.scope}:${mark.anchor.start}:${mark.anchor.end}`);
         let keys=overlayerKeys.get(scope.overlayer);if(!keys){keys=new Set();overlayerKeys.set(scope.overlayer,keys);}
-        scope.overlayer.add(key,range,Overlayer.highlight,{color:color.value});keys.add(key);
+        scope.overlayer.add(key,range,drawHighlight,{color:color.value});keys.add(key);
         overlayerHits.set(key,{mark,detail:{...scope,range,text:mark.anchor.quote}});
         continue;
       }
+      if('overlayer' in scope)continue;
       for(const rect of projectedRects(range,scope.frame)){
         if(rect.width<=0||rect.height<=0||rect.left+rect.width<view.left||rect.left>view.left+view.width||rect.top+rect.height<view.top||rect.top>view.top+view.height)continue;
         hits.push({mark,rect,detail:{...scope,range,text:mark.anchor.quote}});
@@ -65,7 +67,16 @@ export function createAnnotations({id,options,labels,onError,onActivate}){
   }
   function schedule(){if(!scheduled&&!destroyed){scheduled=true;requestAnimationFrame(paint);}}
   function register(scope){
-    const previous=scopes.get(scope.scope);if(previous?.root===scope.root){if(scope.overlayer)previous.overlayer=scope.overlayer;if(scope.frame)previous.frame=scope.frame;schedule();return;}
+    const previous=scopes.get(scope.scope);
+    if(previous?.root===scope.root){
+      if(scope.overlayer&&previous.overlayer!==scope.overlayer){
+        clearOverlayer(previous.overlayer);
+        scopes.set(scope.scope,{...previous,overlayer:scope.overlayer});
+      }
+      if(scope.frame)previous.frame=scope.frame;
+      schedule();
+      return;
+    }
     if(previous?.overlayer)clearOverlayer(previous.overlayer);
     previous?.dispose();scopes.set(scope.scope,scope);
     const win=scope.root.ownerDocument.defaultView,observer=new MutationObserver(schedule);

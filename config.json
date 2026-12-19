@@ -2629,7 +2629,8 @@
           "static/reader/positions.mjs",
           "static/reader/zoom.mjs",
           "static/reader/page-preview.mjs",
-          "static/reader/backdrops.mjs"
+          "static/reader/backdrops.mjs",
+          "static/reader/book-cache.mjs"
         ],
         "requires": [
           "documents",

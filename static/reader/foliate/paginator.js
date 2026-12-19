@@ -415,7 +415,10 @@ class View {
             const pageCount = Math.max(1, Math.ceil((contentSize - 0.25) / this.#size))
             const expandedSize = pageCount * this.#size
             const expandKey = `c:${this.#size}:${expandedSize}`
-            if (expandKey === this.#lastExpandedKey) return
+            if (expandKey === this.#lastExpandedKey) {
+                this.#overlayer?.redraw()
+                return
+            }
             this.#lastExpandedKey = expandKey
             this.#element.style.padding = '0'
             this.#iframe.style[side] = `${expandedSize}px`
@@ -427,6 +430,7 @@ class View {
                 this.#overlayer.element.style.left = this.#vertical ? '0' : `${this.#size}px`
                 this.#overlayer.element.style.top = this.#vertical ? `${this.#size}px` : '0'
                 this.#overlayer.element.style[side] = `${expandedSize}px`
+                this.#overlayer.element.style[otherSide] = '100%'
                 this.#overlayer.redraw()
             }
         } else {
@@ -445,13 +449,17 @@ class View {
             this.#element.style[side] = `${expandedSize}px`
             this.#iframe.style[otherSide] = '100%'
             this.#element.style[otherSide] = '100%'
-            if (expandKey === this.#lastExpandedKey) return
+            if (expandKey === this.#lastExpandedKey) {
+                this.#overlayer?.redraw()
+                return
+            }
             this.#lastExpandedKey = expandKey
             if (this.#overlayer) {
                 this.#overlayer.element.style.margin = padding
                 this.#overlayer.element.style.left = '0'
                 this.#overlayer.element.style.top = '0'
                 this.#overlayer.element.style[side] = `${expandedSize}px`
+                this.#overlayer.element.style[otherSide] = '100%'
                 this.#overlayer.redraw()
             }
         }
@@ -460,6 +468,9 @@ class View {
     set overlayer(overlayer) {
         this.#overlayer = overlayer
         this.#element.append(overlayer.element)
+        // Layout precedes attachment. Align even when the page count never changes.
+        this.#lastExpandedKey = ''
+        this.expand()
     }
     get overlayer() {
         return this.#overlayer
@@ -502,6 +513,8 @@ export class Paginator extends HTMLElement {
     #anchor = 0 // anchor view to a fraction (0-1), Range, or Element
     #justAnchored = false
     #pageSize = 0
+    #columns = 1
+    #loading = false
     #animCancel = null
     #locked = false // while true, prevent any further navigation
     #turnGen = 0
@@ -847,6 +860,7 @@ export class Paginator extends HTMLElement {
         const flow = this.getAttribute('flow')
         if (flow === 'scrolled') {
             this.#pageSize = 0
+            this.#columns = 1
             // FIXME: vertical-rl only, not -lr
             this.setAttribute('dir', vertical ? 'rtl' : 'ltr')
             this.#top.style.padding = '0'
@@ -864,6 +878,7 @@ export class Paginator extends HTMLElement {
         const columnWidth = Math.max(1, Math.floor(rawSize / divisor) - gap)
         const pageSize = (columnWidth + gap) * divisor
         this.#pageSize = pageSize
+        this.#columns = divisor
         const width = vertical ? rawW : pageSize
         const height = vertical ? pageSize : rawH
         this.setAttribute('dir', rtl ? 'rtl' : 'ltr')
@@ -888,7 +903,7 @@ export class Paginator extends HTMLElement {
         return { height, width, margin, gap, columnWidth }
     }
     render() {
-        if (!this.#view) return
+        if (!this.#view || this.#loading) return
         const layout = this.#beforeRender({
             vertical: this.#vertical,
             rtl: this.#rtl,
@@ -899,7 +914,11 @@ export class Paginator extends HTMLElement {
         this.#scrollToAnchor(this.#anchor)
     }
     expand() {
+        if (this.#loading) return
         this.#view?.expand()
+    }
+    get columns() {
+        return this.#columns
     }
     get scrolled() {
         return this.getAttribute('flow') === 'scrolled'
@@ -947,6 +966,7 @@ export class Paginator extends HTMLElement {
             element[scrollProp] + delta))
     }
     snap(vx, vy) {
+        if (this.#locked || this.#navigating || !this.#scrollBounds || !this.size) return
         const velocity = this.#vertical ? vy : vx
         const [offset, a, b] = this.#scrollBounds
         const { start, end, pages, size } = this
@@ -1019,7 +1039,8 @@ export class Paginator extends HTMLElement {
             const totalDy = Math.abs(y - state.startY)
             const primary = this.#vertical ? totalDy : totalDx
             const cross = this.#vertical ? totalDx : totalDy
-            if (primary < 8 && cross < 8) return
+            // The tap zone owns this movement. Never also arm a swipe.
+            if (Math.hypot(totalDx, totalDy) <= Number(this.getAttribute('tap-slop'))) return
             if (cross > primary * 1.1) {
                 state.pinched = true
                 return
@@ -1072,7 +1093,9 @@ export class Paginator extends HTMLElement {
         // XXX: Firefox seems to report scale as 1... sometimes...?
         // at this point I'm basically throwing `requestAnimationFrame` at
         // anything that doesn't work
+        const gen = this.#turnGen
         requestAnimationFrame(() => {
+            if (gen !== this.#turnGen || this.scrolled || this.#locked || this.#navigating) return
             if (Math.abs((globalThis.visualViewport?.scale ?? 1) - 1) < 0.05)
                 this.snap(state.vx, state.vy)
         })
@@ -1169,6 +1192,7 @@ export class Paginator extends HTMLElement {
         await this.#scrollToPage(newPage + 1, reason)
     }
     #getVisibleRange() {
+        if (!this.#view?.document?.body) return null
         if (this.scrolled) {
             const base = this.#scrollBaseOffset
             const relStart = Math.max(0, this.start - base)
@@ -1181,10 +1205,17 @@ export class Paginator extends HTMLElement {
             this.start - size, this.end - size, this.#getRectMapper())
     }
     #afterScroll(reason) {
+        if (this.#loading || !this.#view?.document?.body) return
+        // Do not overwrite anchor or emit relocate for blank sentinel pages during cross-chapter turns.
+        if (!this.scrolled && this.pages > 2 && (this.page <= 0 || this.page >= this.pages - 1)
+            && (reason === 'page' || reason === 'snap')) return
         const range = this.#getVisibleRange()
+        if (!range) return
         this.#lastVisibleRange = range
-        // don't set new anchor if relocation was to scroll to anchor
-        if (reason !== 'selection' && reason !== 'navigation' && reason !== 'anchor')
+        // Replace numeric fraction anchors > 0 (e.g. 1 when turning back to a previous chapter,
+        // or 0.5 from progress jump) with the visible range so font resizes keep the reader on the visible text.
+        const wasFraction = typeof this.#anchor === 'number' && this.#anchor > 0
+        if (reason !== 'selection' && (wasFraction || (reason !== 'navigation' && reason !== 'anchor')))
             this.#anchor = range
         else this.#justAnchored = true
 
@@ -1207,26 +1238,31 @@ export class Paginator extends HTMLElement {
         this.#index = index
         const hasFocus = this.#view?.document?.hasFocus()
         if (src) {
-            const view = this.#createView()
-            const afterLoad = doc => {
-                if (doc.head) {
-                    const $styleBefore = doc.createElement('style')
-                    doc.head.prepend($styleBefore)
-                    const $style = doc.createElement('style')
-                    doc.head.append($style)
-                    this.#styleMap.set(doc, [$styleBefore, $style])
+            this.#loading = true
+            try {
+                const view = this.#createView()
+                const afterLoad = doc => {
+                    if (doc.head) {
+                        const $styleBefore = doc.createElement('style')
+                        doc.head.prepend($styleBefore)
+                        const $style = doc.createElement('style')
+                        doc.head.append($style)
+                        this.#styleMap.set(doc, [$styleBefore, $style])
+                    }
+                    onLoad?.({ doc, index })
                 }
-                onLoad?.({ doc, index })
+                const beforeRender = this.#beforeRender.bind(this)
+                await view.load(src, afterLoad, beforeRender)
+                this.dispatchEvent(new CustomEvent('create-overlayer', {
+                    detail: {
+                        doc: view.document, index,
+                        attach: overlayer => view.overlayer = overlayer,
+                    },
+                }))
+                this.#view = view
+            } finally {
+                this.#loading = false
             }
-            const beforeRender = this.#beforeRender.bind(this)
-            await view.load(src, afterLoad, beforeRender)
-            this.dispatchEvent(new CustomEvent('create-overlayer', {
-                detail: {
-                    doc: view.document, index,
-                    attach: overlayer => view.overlayer = overlayer,
-                },
-            }))
-            this.#view = view
         }
         this.#syncScrollNav()
         await this.scrollToAnchor((typeof anchor === 'function'
@@ -1270,6 +1306,7 @@ export class Paginator extends HTMLElement {
             return true
         }
         if (this.atStart) return
+        if (this.page <= 1) return true
         const page = this.page - 1
         return this.#scrollToPage(page, 'page', true).then(() => page <= 0)
     }
@@ -1282,6 +1319,7 @@ export class Paginator extends HTMLElement {
             return true
         }
         if (this.atEnd) return
+        if (this.page >= this.pages - 2) return true
         const page = this.page + 1
         const pages = this.pages
         return this.#scrollToPage(page, 'page', true).then(() => page >= pages - 1)
@@ -1299,7 +1337,7 @@ export class Paginator extends HTMLElement {
     async #turnPage(dir, distance) {
         if (this.#animCancel) {
             this.#animCancel()
-            this.#locked = false
+            if (!this.#navigating) this.#locked = false
         }
         if (this.#navigating || this.#locked) {
             if (this.#queuedTurns.length < 12) this.#queuedTurns.push({ dir, distance })
