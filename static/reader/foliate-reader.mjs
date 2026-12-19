@@ -3,8 +3,6 @@ import { fetchBookCached } from './book-cache.mjs';
 import { configureReaderPaper } from './paper.mjs';
 import { createReaderZoom } from './zoom.mjs';
 import { liftBackdrops } from './backdrops.mjs';
-import { anchorRange } from './anchors.mjs';
-import { sentenceAround } from './trainer-capture.mjs';
 import {
   setupReaderUI,
   createReaderInput,
@@ -115,21 +113,18 @@ function wordAtPoint(doc, x, y) {
   const wordRange = doc.createRange();
   wordRange.setStart(startNode, startOff);
   wordRange.setEnd(endNode, endOff);
+  const fullWord = wordRange.toString();
+  const trimLead = fullWord.length - fullWord.replace(/^['’-]+/, '').length;
+  const trimTrail = fullWord.length - fullWord.replace(/['’-]+$/, '').length;
+  if (trimLead && trimLead <= startNode.data.length - startOff) {
+    wordRange.setStart(startNode, startOff + trimLead);
+  }
+  if (trimTrail && trimTrail <= endOff) {
+    wordRange.setEnd(endNode, endOff - trimTrail);
+  }
   const raw = wordRange.toString().replace(/^['’-]+|['’-]+$/g, '');
   if (!raw || !/\p{L}/u.test(raw)) return null;
   return { word: raw, range: wordRange };
-}
-
-function extractContextSentence(range, root, limit = 400) {
-  if (!range || !root?.contains(range.startContainer)) return '';
-  const node = range.startContainer;
-  const found = (node.nodeType === 1 ? node : node.parentElement)?.closest(BLOCK_SELECTOR);
-  const block = found && root.contains(found) ? found : root;
-  const before = range.cloneRange();
-  before.selectNodeContents(block);
-  before.setEnd(range.startContainer, range.startOffset);
-  const start = before.toString().length;
-  return sentenceAround(block.textContent || '', start, start + range.toString().length, limit);
 }
 
 function sanitizeChapterDoc(doc) {
@@ -319,6 +314,22 @@ try {
   }
   const loadedDocs = new Map();
 
+  function clearNativeSelection(notifyHost = false) {
+    for (const [doc] of loadedDocs) {
+      doc?.defaultView?.getSelection?.()?.removeAllRanges?.();
+    }
+    selText = '';
+    window.dispatchEvent(new CustomEvent(window.BookBridge.events.selectionLocal, { detail: { text: '' } }));
+    if (notifyHost && window.parent !== window) {
+      window.parent.postMessage({ type: window.BookBridge.events.selection, text: '' }, location.origin);
+    }
+  }
+  const clearSelection = () => clearNativeSelection(true);
+  const onAnnotationsEvent = (e) => {
+    if (e?.detail?.clearSelection) clearNativeSelection(false);
+  };
+  window.addEventListener(window.BookBridge.events.annotations, onAnnotationsEvent);
+
   function themeColors() {
     const cs = getComputedStyle(document.documentElement);
     return {
@@ -388,6 +399,8 @@ try {
     view.renderer.removeAttribute('no-touch-drag');
     setAttr('animated', '');
     setAttr('tap-slop', String(G.max_move_px));
+    setAttr('prev-label', L.previous);
+    setAttr('next-label', L.next);
     setAttr('animation-ms', String(G.page_turn_animation_ms));
     setAttr('snap-ms', String(G.drag_snap_ms ?? 220));
     setAttr('lock-ms', String(G.page_turn_lock_ms));
@@ -407,6 +420,7 @@ try {
     reader: cfg,
     onError: showErr,
     navigate: async (value) => {
+      clearSelection();
       const frac = Math.max(0, Math.min(1, value / Math.max(1, cfg.navigation.progress_steps)));
       await view.goToFraction(frac);
     },
@@ -579,16 +593,13 @@ try {
     const loc = e.detail?.location;
     if (loc?.type === 'epub_cfi' && typeof loc.value === 'string' && loc.value.startsWith('epubcfi(')) {
       if (loc.value === lastCfi) return;
+      clearSelection();
       view.goTo(loc.value).catch(showErr);
     }
   });
 
   const step = (dir) => {
-    try { view.deselect?.(); } catch {}
-    if (selText) {
-      selText = '';
-      window.dispatchEvent(new CustomEvent(window.BookBridge.events.selectionLocal, { detail: { text: '' } }));
-    }
+    clearSelection();
     const p = dir < 0 ? view.prev() : view.next();
     if (p && typeof p.catch === 'function') p.catch(showErr);
   };
@@ -598,7 +609,12 @@ try {
     canTurn: () => Boolean(view.renderer),
     canSwipe: () => fixedLayout && curMode !== 'vertical' && Boolean(view.renderer) && !zoom.busy && (paper?.zoom || 1) <= N.pdf_swipe_scale_tolerance,
     canWheel: () => curMode !== 'vertical' && Boolean(view.renderer) && (!fixedLayout || (paper?.zoom || 1) <= N.pdf_swipe_scale_tolerance),
-    hasSelection: () => Boolean(selText),
+    hasSelection: () => {
+      for (const doc of loadedDocs.keys()) {
+        if (String(doc?.defaultView?.getSelection?.() || '').trim()) return true;
+      }
+      return Boolean(selText);
+    },
     step,
     zoomIn: () => setFont(clampFont(font + EP.font_step)),
     zoomOut: () => setFont(clampFont(font - EP.font_step)),
@@ -696,6 +712,8 @@ try {
     if (doc.body) doc.body.style.touchAction = ta;
 
     let selEmitTimer = 0;
+    let docDragging = false;
+    let pendingSelect = false;
     const emitSelectionNow = () => {
       const d = selectionDetail(doc, index, frame);
       selText = d.text;
@@ -705,11 +723,19 @@ try {
       const t = String(win?.getSelection?.() || '');
       selText = t;
       clearTimeout(selEmitTimer);
-      if (!t.trim()) {
+      const trimmed = t.trim();
+      if (!trimmed) {
+        pendingSelect = false;
         emitSelectionNow();
         return;
       }
-      selEmitTimer = setTimeout(emitSelectionNow, G.selection_debounce_ms);
+      if (docDragging) {
+        pendingSelect = true;
+        return;
+      }
+      selEmitTimer = setTimeout(() => {
+        if (!docDragging) emitSelectionNow();
+      }, G.selection_debounce_ms);
     };
 
     const emitWordLookup = (clientX, clientY) => {
@@ -747,6 +773,17 @@ try {
       clearTimeout(longPressTimer);
       longPressTimer = 0;
     };
+    const finishDrag = () => {
+      if (!docDragging) return;
+      docDragging = false;
+      if (pendingSelect) {
+        pendingSelect = false;
+        clearTimeout(selEmitTimer);
+        selEmitTimer = setTimeout(() => {
+          if (!docDragging) emitSelectionNow();
+        }, 0);
+      }
+    };
 
     const onPointerDown = (ev) => {
       clearLongPress();
@@ -757,6 +794,10 @@ try {
       if (ev.button !== 0 && ev.pointerType === 'mouse') {
         tapStart = null;
         return;
+      }
+      if (ev.button === 0 && ev.pointerType !== 'touch') {
+        docDragging = true;
+        pendingSelect = false;
       }
       if (ev.target?.closest?.('a,button,input,select,textarea,[contenteditable]')) {
         tapStart = null;
@@ -788,6 +829,11 @@ try {
     const onPointerUp = () => {
       clearLongPress();
       tapStart = null;
+      finishDrag();
+    };
+    const onPointerCancel = () => {
+      clearLongPress();
+      finishDrag();
     };
 
     const onDblClick = (ev) => {
@@ -810,26 +856,32 @@ try {
     view.addEventListener('relocate', onRelocateCancel);
 
     doc.addEventListener('selectionchange', onSelect);
-    win?.addEventListener('mouseup', onSelect);
+    win?.addEventListener('mouseup', onPointerUp);
     win?.addEventListener('touchend', onSelect);
+    window.addEventListener('pointerup', finishDrag, true);
+    window.addEventListener('pointercancel', onPointerCancel, true);
     doc.addEventListener('pointerdown', onPointerDown, true);
     doc.addEventListener('pointermove', onPointerMove, true);
-    doc.addEventListener('pointercancel', clearLongPress, true);
+    doc.addEventListener('pointercancel', onPointerCancel, true);
     doc.addEventListener('pointerup', onPointerUp, true);
     doc.addEventListener('dblclick', onDblClick);
 
     const disposeDoc = () => {
       clearLongPress();
       clearTimeout(selEmitTimer);
+      docDragging = false;
+      pendingSelect = false;
       unbindInput();
       unbindZoom();
       view.removeEventListener('relocate', onRelocateCancel);
       doc.removeEventListener('selectionchange', onSelect);
-      win?.removeEventListener('mouseup', onSelect);
+      win?.removeEventListener('mouseup', onPointerUp);
       win?.removeEventListener('touchend', onSelect);
+      window.removeEventListener('pointerup', finishDrag, true);
+      window.removeEventListener('pointercancel', onPointerCancel, true);
       doc.removeEventListener('pointerdown', onPointerDown, true);
       doc.removeEventListener('pointermove', onPointerMove, true);
-      doc.removeEventListener('pointercancel', clearLongPress, true);
+      doc.removeEventListener('pointercancel', onPointerCancel, true);
       doc.removeEventListener('pointerup', onPointerUp, true);
       doc.removeEventListener('dblclick', onDblClick);
     };
@@ -846,11 +898,7 @@ try {
     lastRelocate = detail;
     if (detail.cfi) lastCfi = detail.cfi;
     if (moved) {
-      try { view.deselect?.(); } catch {}
-      if (selText) {
-        selText = '';
-        window.dispatchEvent(new CustomEvent(window.BookBridge.events.selectionLocal, { detail: { text: '' } }));
-      }
+      clearSelection();
       if (hasSearchHighlights && !searchJumping) {
         clearSearchHighlights();
       }
@@ -938,6 +986,7 @@ try {
   $('page').onchange = () => {
     const n = Number($('page').value);
     if (Number.isInteger(n) && n >= 1 && n <= spineCount) {
+      clearSelection();
       view.goTo(n - 1).catch(showErr);
     } else {
       $('page').value = currentSection + 1;
@@ -983,6 +1032,7 @@ try {
           b.onclick = () => {
             $('readerOptions').close();
             if (item.cfi) {
+              clearSelection();
               searchJumping = true;
               view.goTo(item.cfi).catch(showErr).finally(() => {
                 searchJumping = false;
@@ -1041,6 +1091,7 @@ try {
         target: (it) => (it?.href ? it.href : null),
         children: (it) => it?.subitems,
         navigate: async (href) => {
+          clearSelection();
           await view.goTo(href);
           tocPanel.close();
         },
@@ -1080,6 +1131,7 @@ try {
     },
     navigate: async (n) => {
       if (tornDown) throw Error(L.navigation_unavailable);
+      clearSelection();
       await view.goTo(n);
     },
   };
@@ -1088,6 +1140,7 @@ try {
   addEventListener('pagehide', (event) => {
     if (tornDown || event.persisted) return;
     tornDown = true;
+    window.removeEventListener(window.BookBridge.events.annotations, onAnnotationsEvent);
     for (const dispose of loadedDocs.values()) dispose();
     loadedDocs.clear();
     try {

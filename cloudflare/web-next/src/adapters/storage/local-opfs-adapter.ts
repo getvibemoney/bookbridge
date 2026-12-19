@@ -1,3 +1,4 @@
+import { parseReaderMark } from "../../lib/reader-mark";
 // Local-First StorageAdapter backed by OPFS (binary files) + IndexedDB (metadata, state, annotations, FSRS).
 // Works 100% free and offline without any server account.
 
@@ -775,10 +776,11 @@ export class LocalOpfsAdapter implements StorageAdapter {
         return jsonResp({ book_id: bookId || null, marks });
       }
       if (pathname === "/api/reader/annotations" && method === "POST") {
-        const bookId = typeof body?.id === "string" ? body.id : "";
-        const anchor = body?.anchor as StoredAnnotation["anchor"];
-        const color = typeof body?.color === "string" ? body.color : "yellow";
-        const note = typeof body?.note === "string" ? body.note : "";
+        const ui = BOOKBRIDGE_CONFIG.ui;
+        const options = ui.reader.addons.find((a) => a.id === "selection")?.annotations;
+        const markData = parseReaderMark(body, options, ui.quick_translation.max_chars);
+        if (!markData) return jsonResp({ error: ui.reader.labels.error }, 400);
+        const { bookId, color, note, anchor } = markData;
         const all = await idbGetAll<StoredAnnotation>(STORES.ANNOTATIONS);
         const existing = all.find(
           (a) =>
@@ -786,7 +788,8 @@ export class LocalOpfsAdapter implements StorageAdapter {
             a.book_id === bookId &&
             a.anchor.scope === anchor.scope &&
             a.anchor.start === anchor.start &&
-            a.anchor.end === anchor.end,
+            a.anchor.end === anchor.end &&
+            a.anchor.quote === anchor.quote,
         );
         const mark: StoredAnnotation = existing
           ? { ...existing, color, note }
@@ -810,7 +813,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
         const bookId = typeof body?.id === "string" ? body.id : "";
         const markId = typeof body?.mark_id === "string" ? body.mark_id : "";
         const existing = await idbGet<StoredAnnotation>(STORES.ANNOTATIONS, markId);
-        if (existing) await idbPut(STORES.ANNOTATIONS, { ...existing, deleted: true });
+        if (existing?.book_id === bookId) await idbPut(STORES.ANNOTATIONS, { ...existing, deleted: true });
         const nextAll = await idbGetAll<StoredAnnotation>(STORES.ANNOTATIONS);
         return jsonResp({
           book_id: bookId,
@@ -821,7 +824,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
         const bookId = typeof body?.id === "string" ? body.id : "";
         const markId = typeof body?.mark_id === "string" ? body.mark_id : "";
         const existing = await idbGet<StoredAnnotation>(STORES.ANNOTATIONS, markId);
-        if (existing) await idbPut(STORES.ANNOTATIONS, { ...existing, deleted: false });
+        if (existing?.book_id === bookId) await idbPut(STORES.ANNOTATIONS, { ...existing, deleted: false });
         const nextAll = await idbGetAll<StoredAnnotation>(STORES.ANNOTATIONS);
         return jsonResp({
           book_id: bookId,

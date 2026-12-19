@@ -104,7 +104,7 @@ export function SelectionPopover({
         // Ignore TTS cancel errors.
       }
     };
-  }, [payload.text, bookId, hasTranslator, sourceLang, targetLang]);
+  }, [payload.text, payload.anchor?.scope, payload.anchor?.start, bookId, hasTranslator, sourceLang, targetLang]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -131,6 +131,7 @@ export function SelectionPopover({
       setSpeaking(false);
     }
   };
+
 
   const captureToTrainer = async () => {
     if (trainerBusy || trainerSaved) return;

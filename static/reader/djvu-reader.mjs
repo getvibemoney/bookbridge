@@ -288,6 +288,11 @@ try {
     }
     if (tornDown) return;
     applyTextZones(layer, n, zones, cssW, cssH);
+    window.dispatchEvent(
+      new CustomEvent(window.BookBridge.events.contentReady, {
+        detail: { root: layer, scope: `pdf:${n}`, fixed: true },
+      }),
+    );
   }
 
   function createPageBox(n, scale) {
@@ -697,17 +702,6 @@ try {
   $('find').onclick = () => void find();
   $('search').onkeydown = (e) => { if (e.key === 'Enter') void find(); };
 
-  document.addEventListener('selectionchange', () => {
-    const s = getSelection();
-    const sel = String(s || '').trim();
-    const range = s?.rangeCount ? s.getRangeAt(0).cloneRange() : null;
-    const anchor = s?.anchorNode;
-    const root = anchor ? (anchor.nodeType === 1 ? anchor : anchor.parentElement)?.closest('.djvu-text-layer') : null;
-    const pageNum = root?.closest?.('[data-page-number]')?.dataset?.pageNumber || currentPage;
-    window.dispatchEvent(new CustomEvent(window.BookBridge.events.selectionLocal, {
-      detail: { text: sel, range: root ? range : null, root: root || null, scope: root ? `djvu:${pageNum}` : null },
-    }));
-  });
 
   window.addEventListener(window.BookBridge.events.navigate, (e) => {
     const l = e.detail?.location;

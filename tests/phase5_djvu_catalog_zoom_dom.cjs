@@ -878,11 +878,12 @@ test('floating selection-menu shows on selection, Translate posts to host, locat
   const { pathToFileURL } = require('node:url');
   const dom = new JSDOM('<!doctype html><html><body><div id="viewerContainer"><div id="viewer"><div class="page" data-page-number="1"><div class="textLayer"><p>Hello selection world</p></div></div></div></div><div id="readerOptions"><div class="dialog-content"></div></div><p id="message"></p></body></html>', {
     url: 'https://book.33startups.com/reader/index.html',
+    pretendToBeVisual: true,
   });
   const w = dom.window;
   const d = w.document;
   const posted = [];
-  Object.defineProperty(w, 'frameElement', { value: { dataset: {}, ownerDocument: d } });
+  Object.defineProperty(w, 'frameElement', { value: { dataset: {}, ownerDocument: d, getBoundingClientRect: () => ({left:0,top:0}) } });
   Object.defineProperty(w, 'parent', { value: { postMessage: (msg) => posted.push(msg) } });
   const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
   const selAddon = cfg.ui.reader.addons.find((a) => a.id === 'selection');
@@ -910,6 +911,7 @@ test('floating selection-menu shows on selection, Translate posts to host, locat
     request: async () => ({ marks: [] }),
     selectionActions: [],
   };
+  globalThis.requestAnimationFrame = w.requestAnimationFrame.bind(w);
   globalThis.window = w;
   globalThis.document = d;
   globalThis.CustomEvent = w.CustomEvent;
@@ -947,6 +949,7 @@ test('floating selection-menu shows on selection, Translate posts to host, locat
   w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.location, { detail: { location: { type: 'epub_cfi', value: 'epubcfi(/6/4!/4/2)' } } }));
   assert.ok(posted.some((m) => m.clear === true), 'page navigation must auto-clear host SelectionPopover');
 
+  delete globalThis.requestAnimationFrame;
   w.close();
   delete globalThis.window;
   delete globalThis.document;
@@ -1099,7 +1102,7 @@ test('1-tap highlight survives mobile selectionchange clear, Overlayer prevents 
   const overlayAdds = [];
   const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
   const selAddon = cfg.ui.reader.addons.find((a) => a.id === 'selection');
-  Object.defineProperty(w, 'frameElement', { value: { dataset: {}, ownerDocument: d } });
+  Object.defineProperty(w, 'frameElement', { value: { dataset: {}, ownerDocument: d, getBoundingClientRect: () => ({left:0,top:0}) } });
   Object.defineProperty(w, 'parent', { value: { postMessage() {} } });
   w.BookBridge = {
     events: {

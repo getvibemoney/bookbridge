@@ -411,7 +411,9 @@ class View {
                 : this.#rtl ? rootRect.right - contentRect.right : contentRect.left - rootRect.left
             const rangeSize = contentRect[side] > 0 ? contentStart + contentRect[side] : 0
             const scrollSide = this.#vertical ? 'scrollHeight' : 'scrollWidth'
-            const contentSize = Math.max(rangeSize, documentElement[scrollSide] || 0)
+            // Root scrollWidth/Height includes the previous iframe viewport. After
+            // shrinking the font that would keep trailing blank pages indefinitely.
+            const contentSize = rangeSize || documentElement[scrollSide]
             const pageCount = Math.max(1, Math.ceil((contentSize - 0.25) / this.#size))
             const expandedSize = pageCount * this.#size
             const expandKey = `c:${this.#size}:${expandedSize}`
@@ -647,8 +649,8 @@ export class Paginator extends HTMLElement {
             <div id="background" part="filter"></div>
             <div id="header"></div>
             <div id="container">
-                <button id="prevNav" class="bb-scroll-nav" type="button" hidden>← Предыдущий раздел</button>
-                <button id="nextNav" class="bb-scroll-nav" type="button" hidden>Следующий раздел →</button>
+                <button id="prevNav" class="bb-scroll-nav" type="button" hidden></button>
+                <button id="nextNav" class="bb-scroll-nav" type="button" hidden></button>
             </div>
             <div id="footer"></div>
         </div>
@@ -825,8 +827,14 @@ export class Paginator extends HTMLElement {
     }
     #syncScrollNav() {
         const show = this.scrolled && !this.#vertical && this.#index >= 0
-        if (this.#prevNav) this.#prevNav.hidden = !(show && this.#adjacentIndex(-1) != null)
-        if (this.#nextNav) this.#nextNav.hidden = !(show && this.#adjacentIndex(1) != null)
+        if (this.#prevNav) {
+            this.#prevNav.textContent = `← ${this.getAttribute('prev-label') || ''}`.trim()
+            this.#prevNav.hidden = !(show && this.#adjacentIndex(-1) != null)
+        }
+        if (this.#nextNav) {
+            this.#nextNav.textContent = `${this.getAttribute('next-label') || ''} →`.trim()
+            this.#nextNav.hidden = !(show && this.#adjacentIndex(1) != null)
+        }
     }
     get #scrollBaseOffset() {
         return this.scrolled && !this.#vertical ? (this.#view?.element?.offsetTop || 0) : 0
@@ -969,7 +977,7 @@ export class Paginator extends HTMLElement {
         if (this.#locked || this.#navigating || !this.#scrollBounds || !this.size) return
         const velocity = this.#vertical ? vy : vx
         const [offset, a, b] = this.#scrollBounds
-        const { start, end, pages, size } = this
+        const { start, end, size } = this
         const min = Math.abs(offset) - a
         const max = Math.abs(offset) + b
         const d = velocity * (this.#rtl ? -size : size)
@@ -977,13 +985,8 @@ export class Paginator extends HTMLElement {
             Math.max(min, Math.min(max, (start + end) / 2
                 + (isNaN(d) ? 0 : d))) / size)
 
-        this.#scrollToPage(page, 'snap').then(() => {
-            const dir = page <= 0 ? -1 : page >= pages - 1 ? 1 : null
-            if (dir) return this.#goTo({
-                index: this.#adjacentIndex(dir),
-                anchor: dir < 0 ? () => 1 : () => 0,
-            })
-        })
+        // A swipe and a button press share the same chapter-load queue.
+        return this.#turnPage(page <= 0 ? -1 : 1, undefined, page)
     }
     #onTouchStart(e) {
         if (this.scrolled && !this.#vertical) {
@@ -1281,13 +1284,10 @@ export class Paginator extends HTMLElement {
                 this.setStyles(this.#styles)
                 this.dispatchEvent(new CustomEvent('load', { detail }))
             }
-            await this.#display(Promise.resolve(this.sections[index].load())
-                .then(src => ({ index, src, anchor, onLoad, select }))
-                .catch(e => {
-                    console.warn(e)
-                    console.warn(new Error(`Failed to load section ${index}`))
-                    return {}
-                }))
+            // Keep the current section intact on failure. A later turn can retry.
+            const src = await this.sections[index].load()
+            if (!src) throw new Error(`Failed to load section ${index}`)
+            await this.#display({ index, src, anchor, onLoad, select })
         }
     }
     async goTo(target) {
@@ -1334,24 +1334,30 @@ export class Paginator extends HTMLElement {
         for (let index = this.#index + dir; this.#canGoToIndex(index); index += dir)
             if (this.sections[index]?.linear !== 'no') return index
     }
-    async #turnPage(dir, distance) {
+    async #turnPage(dir, distance, snapPage) {
         if (this.#animCancel) {
             this.#animCancel()
             if (!this.#navigating) this.#locked = false
         }
         if (this.#navigating || this.#locked) {
-            if (this.#queuedTurns.length < 12) this.#queuedTurns.push({ dir, distance })
+            if (this.#queuedTurns.length < 12) this.#queuedTurns.push({ dir, distance, snapPage })
             return
         }
         const gen = ++this.#turnGen
         this.#navigating = true
         this.#locked = true
-        this.#queuedTurns.push({ dir, distance })
+        this.#queuedTurns.push({ dir, distance, snapPage })
         try {
             while (this.#queuedTurns.length && gen === this.#turnGen) {
                 const next = this.#queuedTurns.shift()
                 const prev = next.dir === -1
-                const shouldGo = await (prev ? this.#scrollPrev(next.distance) : this.#scrollNext(next.distance))
+                let shouldGo
+                if (next.snapPage != null) {
+                    shouldGo = next.snapPage <= 0 || next.snapPage >= this.pages - 1
+                    if (!shouldGo) await this.#scrollToPage(next.snapPage, 'snap')
+                } else {
+                    shouldGo = await (prev ? this.#scrollPrev(next.distance) : this.#scrollNext(next.distance))
+                }
                 if (gen !== this.#turnGen) break
                 if (shouldGo) await this.#goTo({
                     index: this.#adjacentIndex(next.dir),
@@ -1364,6 +1370,7 @@ export class Paginator extends HTMLElement {
             }
         } finally {
             this.#locked = false
+            this.#queuedTurns.length = 0
             this.#navigating = false
         }
     }
@@ -1413,7 +1420,7 @@ export class Paginator extends HTMLElement {
         })
 
         // needed because the resize observer doesn't work in Firefox
-        this.#view?.document?.fonts?.ready?.then(() => this.#view.expand())
+        this.#view?.document?.fonts?.ready?.then(() => this.expand())
     }
     focusView() {
         this.#view.document.defaultView.focus()

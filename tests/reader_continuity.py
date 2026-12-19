@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
+from reader_gestures import verify_selection
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'cloudflare/.assets'
@@ -50,6 +51,23 @@ def fixture(fmt, rich=False):
     return data.getvalue()
 
 
+def verify_chapter_retry(page, pages):
+    # Simulate a failed chapter read and a retry without touching the source.
+    page.evaluate("""async () => {
+        const next = reader.sections[1], load = next.load
+        await reader.goTo({index:0,anchor:()=>1})
+        next.load = async () => { throw Error('offline') }
+        try { await reader.next(); throw Error('missing failure') }
+        catch(e) { if(e.message!=='offline') throw e }
+        finally { next.load = load }
+    }""")
+    assert page.evaluate('visible().ids') == [p for p in pages if p['index'] == 0][-1]['ids']
+    page.evaluate("reader.snap(1,0)")
+    assert page.evaluate('visible().ids') == next(p for p in pages if p['index'] == 1)['ids']
+    page.evaluate("reader.goTo({index:0,anchor:()=>0})")
+    page.wait_for_function("reader.page===1 && reader.getContents()[0].overlayer")
+
+
 def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, anchors=False):
     page = browser.new_page(viewport={'width': width, 'height': 740})
     page.set_default_timeout(6000)
@@ -79,7 +97,9 @@ def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, ancho
                 prefs.update(req.post_data_json or {})
                 return route.fulfill(json=prefs)
             if path.endswith('/annotations') and req.method == 'POST':
-                marks[:] = [{**req.post_data_json, 'id': 'b'*32, 'book_id': BOOK}]
+                mark = req.post_data_json
+                marks[:] = [m for m in marks if m['anchor'] != mark['anchor']]
+                marks.append({**mark, 'id': 'b'*32, 'book_id': BOOK})
             if path.endswith('/annotations/remove'):
                 marks.clear()
             return route.fulfill(json={'/api/reader/preferences': prefs,
@@ -137,6 +157,14 @@ def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, ancho
         }
     }""")
     page.wait_for_timeout(300)
+    font = page.evaluate("""async () => {
+        await document.fonts.ready
+        const family = getComputedStyle(document.body).fontFamily
+        if (!document.fonts.check('16px ' + family)) throw Error('UI font missing')
+        return family
+    }""")
+    if width == 360:
+        print('UI font', font, flush=True)
     pages = []
     for _ in range(COUNT):
         info = page.evaluate('visible()')
@@ -163,6 +191,7 @@ def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, ancho
     assert not clipped, clipped[:10]
     assert all(abs(item['offset']) < 1 and abs(item['offsetTop']) < 1 for item in pages)
     assert page.evaluate('readyCount') == 2
+    assert pages[-1]['atEnd'], 'trailing blank pages after the last word'
     for item in reversed(pages[:-1]):
         page.evaluate("document.querySelector('#previous').click()")
         page.wait_for_function(
@@ -171,6 +200,21 @@ def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, ancho
         )
         page.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))")
         assert page.evaluate('visible().ids') == item['ids']
+    if width == 360:
+        # Changing size partway through a chapter must keep the current word
+        # visible and restore the original page count when the size is restored.
+        page.evaluate("reader.next()")
+        before = page.evaluate("visible()")
+        word = before['ids'][0]
+        count = page.evaluate('reader.pages')
+        for button in ('larger', 'smaller'):
+            page.evaluate("id=>document.getElementById(id).click()", button)
+            page.wait_for_timeout(300)
+            after = page.evaluate('visible()')
+            assert word in after['ids'], (button, word, after)
+        assert page.evaluate('reader.pages') == count
+        assert after['ids'] == before['ids']
+        verify_chapter_retry(page, pages)
     highlighted_word = page.evaluate("""() => {
         visible()
         const sel=first.startContainer.ownerDocument.getSelection()
@@ -178,6 +222,7 @@ def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, ancho
         sel.addRange(first)
         return first.toString()
     }""")
+    assert page.locator('.selection-color').evaluate_all("items=>items.map(b=>b.dataset.color)") == [c['id'] for c in COLORS]
     page.locator('.selection-color').nth(1).click()
     page.wait_for_function("reader.getContents()[0].overlayer.element.querySelector('rect')")
     assert marks[0]['color'] == COLORS[1]['id']
@@ -218,6 +263,9 @@ def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, ancho
     page.locator('.annotation-card button').first.click()
     page.locator('.annotation-dialog .destructive').click()
     page.wait_for_function("!reader.getContents()[0].overlayer.element.querySelector('rect')")
+    if width == 360:
+        page.evaluate("document.querySelector('.annotation-dialog').close()")
+        verify_selection(page, marks, COLORS)
     assert not marks and not errors, errors
     page.close()
 

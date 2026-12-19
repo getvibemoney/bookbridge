@@ -21,7 +21,8 @@ export function setupReaderUI({labels:L,modes,spreads,mode,spread,pageLabel=L.pa
   const headBm=$('readerHeadBookmark'),navControls=document.querySelector('.reader-controls');
   if(headBm&&navControls){
     const syncHeadBookmark=()=>{
-      const q=$('quickBookmark');
+      if (!headBm.isConnected) return;
+      const q=headBm.ownerDocument.getElementById('quickBookmark');
       headBm.hidden=!q;
       if(!q)return;
       headBm.disabled=q.disabled;
@@ -126,8 +127,9 @@ export function setupReaderUI({labels:L,modes,spreads,mode,spread,pageLabel=L.pa
       if(qGo)qGo.onclick=triggerFind;
     }
     const syncResults=()=>{
-      const src=$('searchResults');
-      if(!src||!qRes)return;
+      if(!qRes?.isConnected)return;
+      const src=qRes.ownerDocument.getElementById('searchResults');
+      if(!src)return;
       if(!src.childElementCount){
         qRes.textContent=src.textContent||'';
         return;

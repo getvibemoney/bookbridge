@@ -1,4 +1,5 @@
-import {anchorRange,projectedRects,selectionMenuPosition} from './anchors.mjs';
+import {anchorRange,projectedRects,selectionMenuPosition,forEachRangeText,contextFromRange} from './anchors.mjs';
+import {sentenceAround} from './trainer-capture.mjs';
 import {createAnnotations} from './annotations.mjs';
 import {createAnnotationManager} from './annotation-manager.mjs';
 let installed=false;
@@ -15,9 +16,39 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   const copy=action('copy',L.copy),note=action('note',L.note),dismiss=action('close',window.BookBridge.message('close'));
   const actions=make('div',null,'selection-actions'),palette=make('div',null,'selection-palette');palette.hidden=true;palette.setAttribute('role','group');palette.setAttribute('aria-label',L.color);
   actions.append(translate,copy);menu.append(actions);document.body.append(menu);
-  const message=document.getElementById('message'),host=window.frameElement?.ownerDocument.defaultView;let current=null,frozenSnap=null,menuPressing=false,pressTimer=0,ownError='',manager,contentWindow=null,lastLocation=null,lastLocationKey=null,lastEmittedKey='',lastEmittedAt=0,postedToHost=false;
+  const message=document.getElementById('message'),host=window.frameElement?.ownerDocument.defaultView;
+  let current=null,frozenSnap=null,menuPressing=false,pressTimer=0,ownError='',manager,contentWindow=null,lastLocation=null,lastLocationKey='',lastEmittedKey='',lastEmittedAt=0,postedToHost=false,dragging=false,pendingDetail=null,clearFrameOnEnd=false;
   const releasePress=()=>{clearTimeout(pressTimer);menuPressing=false;frozenSnap=null;};
-  function trackContent(win){if(win===contentWindow)return;contentWindow?.removeEventListener('scroll',place,true);contentWindow=win;contentWindow?.addEventListener('scroll',place,true);}
+  const dragDocs=new Map();
+  function endDrag(){
+    if(!dragging)return;
+    const shouldClearFrame=clearFrameOnEnd;clearFrameOnEnd=false;
+    dragging=false;
+    const d=pendingDetail;pendingDetail=null;
+    if(d)update(d);
+    else if(shouldClearFrame&&current?.frame&&!menuPressing)clear(current);
+  }
+  function watchDrag(doc){
+    if(!doc||dragDocs.has(doc))return;
+    const win=doc.defaultView;
+    const onDown=e=>{
+      if(e.button!==0||(e.pointerType&&e.pointerType==='touch'))return;
+      if(doc===document&&menu.contains(e.target))return;
+      clearFrameOnEnd=Boolean(doc===document&&current?.frame&&!document.querySelector('dialog[open]'));
+      dragging=true;pendingDetail=null;hide();
+    };
+    doc.addEventListener('pointerdown',onDown,true);
+    win?.addEventListener('pointerup',endDrag,true);
+    win?.addEventListener('pointercancel',endDrag,true);
+    dragDocs.set(doc,()=>{
+      doc.removeEventListener('pointerdown',onDown,true);
+      win?.removeEventListener('pointerup',endDrag,true);
+      win?.removeEventListener('pointercancel',endDrag,true);
+      dragDocs.delete(doc);
+    });
+  }
+  watchDrag(document);
+  function trackContent(win){if(win===contentWindow)return;contentWindow?.removeEventListener('scroll',onScroll,true);contentWindow=win;contentWindow?.addEventListener('scroll',onScroll,true);}
   function error(text){ownError=text;if(message)message.textContent=text;}
   const enabled=kind==='source'&&addon.annotations?.enabled;
   const annotations=enabled?createAnnotations({id,options:{...addon.annotations,activation:reader.gestures},labels:L,onError:error,onActivate:(mark)=>{hide();manager.open(mark);}}):null;
@@ -43,19 +74,23 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   function hide(){menu.hidden=true;translate.hidden=true;trackContent(null);}
   function clear(snap,notifyHost=true){
     try{
-      const doc=(snap||current)?.range?.startContainer?.ownerDocument||document;
-      doc?.getSelection?.()?.removeAllRanges();
+      const doc=(snap||current)?.range?.startContainer?.ownerDocument||(snap||current)?.root?.ownerDocument||document;
+      (doc?.defaultView?.getSelection?.()||doc?.getSelection?.())?.removeAllRanges?.();
     }catch{}
-    hide();current=null;lastEmittedKey='';if(notifyHost)postClear();
+    releasePress();pendingDetail=null;hide();current=null;lastEmittedKey='';if(notifyHost)postClear();
   }
-  function place(){
-    if(menu.hidden)return;
+  function viewportBounds(){
     const vv=window.visualViewport,bounds={left:vv?.offsetLeft||0,top:vv?.offsetTop||0};
     bounds.right=bounds.left+(vv?.width||window.innerWidth);bounds.bottom=bounds.top+(vv?.height||window.innerHeight);
     const view=document.getElementById('viewerContainer')?.getBoundingClientRect();
     if(view?.width>0&&view.height>0){bounds.left=Math.max(bounds.left,view.left);bounds.top=Math.max(bounds.top,view.top);bounds.right=Math.min(bounds.right,view.left+view.width);bounds.bottom=Math.min(bounds.bottom,view.top+view.height);}
-    if(host){const frame=window.frameElement.getBoundingClientRect(),vv=host.visualViewport,x=vv?.offsetLeft||0,y=vv?.offsetTop||0;
-      bounds.left=Math.max(bounds.left,x-frame.left);bounds.top=Math.max(bounds.top,y-frame.top);bounds.right=Math.min(bounds.right,x+(vv?.width||host.innerWidth)-frame.left);bounds.bottom=Math.min(bounds.bottom,y+(vv?.height||host.innerHeight)-frame.top);}
+    if(host){const frame=window.frameElement.getBoundingClientRect(),hvv=host.visualViewport,x=hvv?.offsetLeft||0,y=hvv?.offsetTop||0;
+      bounds.left=Math.max(bounds.left,x-frame.left);bounds.top=Math.max(bounds.top,y-frame.top);bounds.right=Math.min(bounds.right,x+(hvv?.width||host.innerWidth)-frame.left);bounds.bottom=Math.min(bounds.bottom,y+(hvv?.height||host.innerHeight)-frame.top);}
+    return bounds;
+  }
+  function place(){
+    if(menu.hidden)return;
+    const bounds=viewportBounds();
     if(bounds.right<=bounds.left||bounds.bottom<=bounds.top){hide();return;}
     const gap=Math.max(0,parseFloat(window.getComputedStyle(menu).getPropertyValue('--space-2'))||0);
     menu.style.maxWidth=Math.max(0,bounds.right-bounds.left-2*gap)+'px';menu.style.maxHeight=Math.max(0,bounds.bottom-bounds.top-2*gap)+'px';
@@ -63,10 +98,22 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
     const point=selectionMenuPosition(rects,menu.getBoundingClientRect(),bounds,gap);
     menu.style.left=point.left+'px';menu.style.top=point.top+'px';
   }
+  function onScroll(){
+    if(menu.hidden)return;
+    if(current?.range){
+      const bounds=viewportBounds(),rects=projectedRects(current.range,current.frame);
+      if(rects.length&&!rects.some(r=>Math.min(r.left+r.width,bounds.right)>Math.max(r.left,bounds.left)&&Math.min(r.top+r.height,bounds.bottom)>Math.max(r.top,bounds.top))){
+        hide();return;
+      }
+    }
+    place();
+  }
   function buildPayload(snap){
     const msg={type:window.BookBridge.events.selection,kind,id:documentId,text:snap.text};
     if(snap.anchor)msg.anchor=snap.anchor;
-    const ctx=extractContext(snap);if(ctx)msg.context=ctx;
+    const around=typeof sentenceAround==='function'?sentenceAround:null;
+    const ctx=contextFromRange(snap.range,snap.root,reader.gestures?.context_chars||400,around);
+    if(ctx)msg.context=ctx;
     if(lastLocation)msg.position=lastLocation;
     const lang=snap.lang||snap.root?.ownerDocument?.documentElement?.lang||'';if(lang)msg.lang=lang;
     if(snap.mode)msg.mode=snap.mode;
@@ -74,10 +121,14 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   }
   function update(detail){
     const text=typeof detail?.text==='string'?detail.text.trim():'';
-    if(!text){if(menuPressing)return;hide();current=null;lastEmittedKey='';if(delegatedHost||postedToHost)postClear();if(message?.textContent===ownError)message.textContent='';return;}
+    if(!text){if(menuPressing)return;pendingDetail=null;hide();current=null;lastEmittedKey='';if(delegatedHost||postedToHost)postClear();if(message?.textContent===ownError)message.textContent='';return;}
     if(window.__bbLastTurnAt&&Date.now()-window.__bbLastTurnAt<(reader?.gestures?.double_click_ms||280)){clear(detail);return;}
+    if(dragging){pendingDetail=detail;return;}
     if(text.length>selectionLimit){hide();current=null;error(window.BookBridge.text(L,'too_long',{count:selectionLimit}));return;}
-    current={...detail,text};current.anchor=detail.range&&detail.root?anchorRange(detail.root,detail.range,detail.scope):null;
+    current={...detail,text};
+    let anchor=detail.range&&detail.root&&detail.scope?anchorRange(detail.root,detail.range,detail.scope):null;
+    if(anchor&&anchor.quote.length>selectionLimit)anchor=null;
+    current.anchor=anchor;
     trackContent(current.frame?current.root?.ownerDocument.defaultView:null);
     if(annotations&&detail.root)annotations.register(detail);
     if(message?.textContent===ownError)message.textContent='';
@@ -94,41 +145,53 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
     note.disabled=!current.anchor;palette.hidden=!current.anchor;
     syncActions();menu.hidden=false;translate.hidden=false;place();
   }
+  function clampPageLayer(range){
+    const layers=new Map();
+    forEachRangeText(range,(n,s,e)=>{
+      const layer=n.parentElement?.closest?.('.textLayer, .djvu-text-layer');
+      if(!layer)return;
+      if(!layers.has(layer))layers.set(layer,{first:[n,s],last:[n,e]});
+      else layers.get(layer).last=[n,e];
+    });
+    if(layers.size!==1)return {root:null,scope:null,range};
+    const [layer,span]=[...layers.entries()][0];
+    const pageNum=layer.closest?.('[data-page-number]')?.dataset?.pageNumber;
+    const clamped=range.startContainer.ownerDocument.createRange();
+    clamped.setStart(span.first[0],span.first[1]);
+    clamped.setEnd(span.last[0],span.last[1]);
+    return {root:layer,scope:pageNum?'pdf:'+pageNum:null,range:clamped};
+  }
   window.addEventListener(window.BookBridge.events.selectionLocal,e=>update(e.detail));
-  window.addEventListener(window.BookBridge.events.contentReady,e=>annotations?.register(e.detail));
+  window.addEventListener(window.BookBridge.events.contentReady,e=>{
+    annotations?.register(e.detail);
+    watchDrag(e.detail?.root?.ownerDocument);
+  });
   document.addEventListener('selectionchange',()=>{
     const s=document.getSelection(),viewer=document.getElementById('viewer');
     if(!s||!viewer?.contains(s.anchorNode)||!viewer.contains(s.focusNode)){if(!current?.frame)update(null);return;}
-    const range=s.rangeCount?s.getRangeAt(0).cloneRange():null;
-    const root=(s.anchorNode.nodeType===1?s.anchorNode:s.anchorNode.parentElement)?.closest('.textLayer');
-    update({text:String(s),range,root,scope:root?'pdf:'+root.closest('.page').dataset.pageNumber:null});
+    const rawRange=s.rangeCount?s.getRangeAt(0).cloneRange():null;
+    const info=rawRange?clampPageLayer(rawRange):{root:null,scope:null,range:null};
+    update({text:String(s),range:info.range,root:info.root,scope:info.scope});
   });
   menu.addEventListener('mousedown',e=>e.preventDefault());
   menu.addEventListener('pointerdown',e=>{if(current)frozenSnap=current;menuPressing=true;clearTimeout(pressTimer);pressTimer=setTimeout(releasePress,1200);if(e.pointerType==='mouse')e.preventDefault();},true);
-  window.addEventListener('resize',place);window.addEventListener('scroll',()=>{if(!menu.hidden)place();},true);
+  window.addEventListener('resize',place);window.addEventListener('scroll',onScroll,true);
   for(const event of ['resize','scroll'])window.visualViewport?.addEventListener(event,place);
-  function watchHost(enabled){const method=enabled?'addEventListener':'removeEventListener';host?.[method]('scroll',place,true);for(const event of ['resize','scroll'])host?.visualViewport?.[method](event,place);}
-  watchHost(true);window.addEventListener('pagehide',e=>{if(!e.persisted){releasePress();watchHost(false);trackContent(null);}});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'){releasePress();clear(current||frozenSnap);}});dismiss.onclick=()=>{const snap=current||frozenSnap;releasePress();clear(snap);};
+  function watchHost(enabled){const method=enabled?'addEventListener':'removeEventListener';host?.[method]('scroll',onScroll,true);for(const event of ['resize','scroll'])host?.visualViewport?.[method](event,place);}
+  watchHost(true);
+  window.addEventListener('pagehide',e=>{if(!e.persisted){releasePress();watchHost(false);trackContent(null);for(const dispose of [...dragDocs.values()])dispose();}});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'){releasePress();clear(current||frozenSnap);}});
+  dismiss.onclick=()=>{const snap=current||frozenSnap;releasePress();clear(snap);};
   window.addEventListener('message',e=>{
     if(e.origin===location.origin&&e.data?.type===window.BookBridge.events.selection&&e.data?.clear)clear(current,false);
   });
   window.addEventListener(window.BookBridge.events.location,e=>{
     const loc=e.detail?.location;if(!loc)return;
     const key=JSON.stringify(loc);
-    const moved=lastLocationKey!==null&&key!==lastLocationKey;
+    const moved=Boolean(lastLocationKey&&key!==lastLocationKey);
     lastLocation=loc;lastLocationKey=key;
-    if(moved)clear(current);
+    if(moved&&current)clear(current);
   });
-  function extractContext(snap){
-    try{
-      if(!snap?.range||!snap.root?.contains(snap.range.startContainer))return '';
-      const node=snap.range.startContainer,block=(node.nodeType===1?node:node.parentElement)?.closest('p,li,blockquote,dd,dt,td,th,h1,h2,h3,h4,h5,h6,div')||snap.root;
-      const before=snap.range.cloneRange();before.selectNodeContents(block);before.setEnd(snap.range.startContainer,snap.range.startOffset);
-      const raw=(block.textContent||'').replace(/\s+/g,' ').trim();
-      return raw.slice(0,reader.gestures?.context_chars||400);
-    }catch{return '';}
-  }
   translate.onclick=()=>{
     const snap=current||frozenSnap;releasePress();
     if(!snap?.text)return;
@@ -139,7 +202,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   if(annotations){
     const request=(path,body)=>window.BookBridge.request(path,body,L.error);
     manager=createAnnotationManager({document,request,labels:L,options:addon.annotations,bookId:id,onChange:async()=>{await annotations.reload();clear(current);}});
-    const refresh=()=>annotations.reload().catch(e=>error(e.message));
+    const refresh=e=>{void annotations.reload().catch(err=>error(err.message));if(e?.detail?.clearSelection&&current)clear(current);};
     window.addEventListener(window.BookBridge.events.annotations,refresh);
     window.addEventListener('pagehide',e=>{if(!e.persisted)window.removeEventListener(window.BookBridge.events.annotations,refresh);});
     const open=action('notes',L.notes);open.classList.remove('icon-button');open.classList.add('reader-tool');open.append(document.createTextNode(L.notes));open.onclick=()=>{document.getElementById('readerOptions').close();manager.open();};document.querySelector('#readerOptions .dialog-content').append(open);

@@ -1,3 +1,4 @@
+import { parseReaderMark } from "../../web-next/src/lib/reader-mark";
 import type { AppEnv } from "../env";
 import { BOOKBRIDGE_CONFIG } from "../generated/config";
 import {
@@ -172,28 +173,18 @@ export async function handleAnnotationsRoutes(
 
   if (path === "/api/reader/annotations" && method === "POST") {
     const body = await asObject(request);
-    const bookId = str(body?.id, 200);
-    const anchor = body?.anchor;
-    const color = str(body?.color, 50);
-    const note = optStr(body?.note, 10_000);
-    if (!bookId || typeof anchor !== "object" || anchor === null || Array.isArray(anchor) || !color) {
-      return fail("Укажите книгу, выделение, цвет и заметку.");
-    }
+    const ui = BOOKBRIDGE_CONFIG.ui;
+    const options = ui.reader.addons.find((a) => a.id === "selection")?.annotations;
+    const markData = parseReaderMark(body, options, ui.quick_translation.max_chars);
+    if (!markData) return fail(ui.reader.labels.error);
+    const { bookId, color, note, anchor } = markData;
     const book = await db
       .prepare("SELECT id FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
       .bind(userId, bookId)
       .first();
     if (!book) return fail("Книга не найдена.", 404);
 
-    // Normalize anchor JSON keys for deterministic matching just like Python sort_keys=True
-    const a = anchor as Record<string, unknown>;
-    const normalizedAnchor = JSON.stringify({
-      end: a.end,
-      quote: a.quote,
-      scope: a.scope,
-      start: a.start,
-    });
-
+    const normalizedAnchor = JSON.stringify(anchor);
     const existing = await db
       .prepare("SELECT id FROM annotations WHERE user_id = ? AND book_id = ? AND anchor_json = ?")
       .bind(userId, bookId, normalizedAnchor)

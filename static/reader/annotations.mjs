@@ -1,11 +1,10 @@
-import {restoreRange,projectedRects,uniqueRects} from './anchors.mjs';
+import {restoreRange,projectedRects,uniqueRects,rangeSegments} from './anchors.mjs';
 import {Overlayer} from './foliate/overlayer.js';
 const drawHighlight=(rects,opts)=>Overlayer.highlight(uniqueRects(rects),opts);
 export function createAnnotations({id,options,labels,onError,onActivate}){
   const scopes=new Map(),overlayerKeys=new WeakMap(),overlayerHits=new Map(),layer=document.createElement('div');layer.className='annotation-layer';layer.setAttribute('aria-hidden','true');document.body.append(layer);
   let marks=[],confirmed=[],scheduled=false,busy=false,hits=[],revision=0,destroyed=false,reloadWanted=false;
-  const pending=[];
-  const documents=new Map();
+  const pending=[],documents=new Map();
   function bind(doc,frame){
     if(documents.has(doc))return;
     let down=null;
@@ -14,8 +13,8 @@ export function createAnnotations({id,options,labels,onError,onActivate}){
     const release=e=>{
       const start=down;down=null;
       if(busy||!start||e.button!==0||Date.now()-start.time>options.activation.max_tap_ms||Math.hypot(e.clientX-start.x,e.clientY-start.y)>options.activation.max_move_px)return;
-      if(doc.getSelection()?.toString()||document.querySelector('dialog[open]')||e.target.closest?.('a,button,input,textarea,select,[contenteditable],dialog,.selection-menu'))return;
-      const offset=frame?.getBoundingClientRect(),k=frame?.offsetWidth&&offset?.width?offset.width/frame.offsetWidth:1,x=e.clientX*k+(offset?.left||0),y=e.clientY*k+(offset?.top||0);
+      if(doc.getSelection?.()?.toString?.()||document.querySelector('dialog[open]')||e.target?.closest?.('a,button,input,textarea,select,[contenteditable],dialog,.selection-menu'))return;
+      const offset=frame?.getBoundingClientRect?.(),k=frame?.offsetWidth&&offset?.width?offset.width/frame.offsetWidth:1,x=e.clientX*k+(offset?.left||0),y=e.clientY*k+(offset?.top||0);
       let hit=hits.find(h=>h.detail.root.ownerDocument===doc&&x>=h.rect.left&&x<=h.rect.left+h.rect.width&&y>=h.rect.top&&y<=h.rect.top+h.rect.height);
       if(!hit){
         for(const s of scopes.values()){
@@ -39,24 +38,37 @@ export function createAnnotations({id,options,labels,onError,onActivate}){
     for(const k of keys)ov.remove(k);
     keys.clear();
   }
+  function clipBox(){
+    const boxes=['#viewerContainer','#viewer','#readingSurface'].map(s=>document.querySelector(s)?.getBoundingClientRect?.()).filter(b=>b&&b.width>0&&b.height>0);
+    if(!boxes.length)return {left:0,top:0,width:0,height:0};
+    let left=-Infinity,top=-Infinity,right=Infinity,bottom=Infinity;
+    for(const b of boxes){left=Math.max(left,b.left);top=Math.max(top,b.top);right=Math.min(right,b.left+b.width);bottom=Math.min(bottom,b.top+b.height);}
+    return {left,top,width:Math.max(0,right-left),height:Math.max(0,bottom-top)};
+  }
   function paint(){
-    scheduled=false;if(destroyed)return;layer.replaceChildren();hits=[];overlayerHits.clear();const vcEl=document.getElementById('viewerContainer'),view=vcEl.getBoundingClientRect();
+    scheduled=false;if(destroyed)return;layer.replaceChildren();hits=[];overlayerHits.clear();
+    const view=clipBox();
     layer.style.left=view.left+'px';layer.style.top=view.top+'px';layer.style.width=view.width+'px';layer.style.height=view.height+'px';
     for(const [key,scope] of scopes){if(!scope.root.isConnected||(scope.frame&&!scope.frame.isConnected)){clearOverlayer(scope.overlayer);scope.dispose();scopes.delete(key);}}
     for(const scope of scopes.values())clearOverlayer(scope.overlayer);
     for(const [doc,dispose] of documents)if(doc!==document&&![...scopes.values()].some(s=>s.root.ownerDocument===doc))dispose();
     for(const mark of marks){
-      const scope=scopes.get(mark.anchor.scope);if(!scope?.root.isConnected)continue;
-      const range=restoreRange(scope.root,mark.anchor);if(!range)continue;
+      const scope=scopes.get(mark.anchor?.scope);if(!scope?.root?.isConnected)continue;
       const color=options.colors.find(c=>c.id===mark.color);if(!color)continue;
+      const range=restoreRange(scope.root,mark.anchor);if(!range)continue;
       if(scope.overlayer?.add){
-        const key='bb-ann:'+(mark.id||`${mark.anchor.scope}:${mark.anchor.start}:${mark.anchor.end}`);
+        const baseKey='bb-ann:'+(mark.id||`${mark.anchor.scope}:${mark.anchor.start}:${mark.anchor.end}`);
         let keys=overlayerKeys.get(scope.overlayer);if(!keys){keys=new Set();overlayerKeys.set(scope.overlayer,keys);}
-        scope.overlayer.add(key,range,drawHighlight,{color:color.value});keys.add(key);
-        overlayerHits.set(key,{mark,detail:{...scope,range,text:mark.anchor.quote}});
+        const segs=rangeSegments(range);
+        segs.forEach((seg,idx)=>{
+          const key=segs.length>1?`${baseKey}:${idx}`:baseKey;
+          scope.overlayer.add(key,seg,drawHighlight,{color:color.value});keys.add(key);
+          overlayerHits.set(key,{mark,detail:{...scope,range,text:mark.anchor.quote}});
+        });
         continue;
       }
       if('overlayer' in scope)continue;
+      if(view.width<=0||view.height<=0)continue;
       for(const rect of projectedRects(range,scope.frame)){
         if(rect.width<=0||rect.height<=0||rect.left+rect.width<view.left||rect.left>view.left+view.width||rect.top+rect.height<view.top||rect.top>view.top+view.height)continue;
         hits.push({mark,rect,detail:{...scope,range,text:mark.anchor.quote}});
@@ -67,6 +79,7 @@ export function createAnnotations({id,options,labels,onError,onActivate}){
   }
   function schedule(){if(!scheduled&&!destroyed){scheduled=true;requestAnimationFrame(paint);}}
   function register(scope){
+    if(!scope?.scope||!scope.root)return;
     const previous=scopes.get(scope.scope);
     if(previous?.root===scope.root){
       if(scope.overlayer&&previous.overlayer!==scope.overlayer){
@@ -81,8 +94,8 @@ export function createAnnotations({id,options,labels,onError,onActivate}){
     previous?.dispose();scopes.set(scope.scope,scope);
     const win=scope.root.ownerDocument.defaultView,observer=new MutationObserver(schedule);
     bind(scope.root.ownerDocument,scope.frame);
-    observer.observe(scope.root,{childList:true,subtree:true,characterData:true});win.addEventListener('scroll',schedule,true);win.addEventListener('resize',schedule);
-    scope.dispose=()=>{observer.disconnect();win.removeEventListener('scroll',schedule,true);win.removeEventListener('resize',schedule);};schedule();
+    observer.observe(scope.root,{childList:true,subtree:true,characterData:true});win?.addEventListener('scroll',schedule,true);win?.addEventListener('resize',schedule);
+    scope.dispose=()=>{observer.disconnect();win?.removeEventListener('scroll',schedule,true);win?.removeEventListener('resize',schedule);};schedule();
   }
   function replay(){marks=pending.reduce((value,op)=>op.apply(value),confirmed);schedule();}
   async function drain(){
@@ -98,20 +111,28 @@ export function createAnnotations({id,options,labels,onError,onActivate}){
     if(destroyed)return Promise.resolve(false);++revision;
     const result=new Promise(resolve=>pending.push({path,body,apply,resolve}));replay();void drain();return result;
   }
+  const registerPageLayers=()=>{
+    for(const root of document.querySelectorAll('.page[data-page-number] .textLayer, .djvu-page-wrap[data-page-number] .djvu-text-layer')){
+      const num=root.closest('[data-page-number]')?.dataset?.pageNumber;
+      if(num)register({scope:'pdf:'+num,root});
+    }
+  };
   const vcEl=document.getElementById('viewerContainer');
   vcEl?.addEventListener('scroll',schedule,{passive:true});
-  window.addEventListener(window.BookBridge.events.location,schedule);
   window.addEventListener('scroll',schedule,true);window.addEventListener('resize',schedule);
-  const viewport=new ResizeObserver(schedule);viewport.observe(document.getElementById('viewerContainer'));
-  const pageObserver=new MutationObserver(()=>{
-    for(const root of document.querySelectorAll('.page[data-page-number] .textLayer'))register({scope:'pdf:'+root.closest('.page').dataset.pageNumber,root});
-    schedule();
-  });pageObserver.observe(document.getElementById('viewer'),{childList:true,subtree:true});
+  window.addEventListener(window.BookBridge.events.location,schedule);
+  window.addEventListener(window.BookBridge.events.appearance,schedule);
+  window.addEventListener(window.BookBridge.events.contentStyle,schedule);
+  window.addEventListener(window.BookBridge.events.theme,schedule);
+  const viewport=new ResizeObserver(schedule);viewport.observe(vcEl);
+  const pageObserver=new MutationObserver(()=>{registerPageLayers();schedule();});
+  pageObserver.observe(document.getElementById('viewer'),{childList:true,subtree:true});
+  registerPageLayers();
   const reload=async()=>{if(destroyed)return;if(pending.length){reloadWanted=true;return;}const seq=++revision,result=await api('/api/reader/annotations?id='+encodeURIComponent(id));if(seq===revision&&!pending.length&&!destroyed){if(!Array.isArray(result?.marks))throw Error(labels.error);confirmed=result.marks;replay();}};
   reload().catch(e=>onError(e.message));
   return {register,reload,all:()=>marks,find:anchor=>marks.find(m=>JSON.stringify(m.anchor)===JSON.stringify(anchor)||m.anchor.scope===anchor.scope&&m.anchor.start===anchor.start&&m.anchor.end===anchor.end&&m.anchor.quote===anchor.quote),
     save:(anchor,color,note='')=>mutate('/api/reader/annotations',{id,anchor,color,note},value=>[...value.filter(m=>m.anchor.scope!==anchor.scope||m.anchor.start!==anchor.start||m.anchor.end!==anchor.end),{anchor,color,note}]),
     remove:mark_id=>mutate('/api/reader/annotations/remove',{id,mark_id},value=>value.filter(m=>m.id!==mark_id)),
-    destroy(){destroyed=true;for(const op of pending)op.resolve(false);pending.length=0;pageObserver.disconnect();viewport.disconnect();for(const s of scopes.values()){clearOverlayer(s.overlayer);s.dispose();}for(const dispose of [...documents.values()])dispose();vcEl?.removeEventListener('scroll',schedule);window.removeEventListener(window.BookBridge.events.location,schedule);window.removeEventListener('scroll',schedule,true);window.removeEventListener('resize',schedule);layer.remove();}
+    destroy(){destroyed=true;for(const op of pending)op.resolve(false);pending.length=0;pageObserver.disconnect();viewport.disconnect();for(const s of scopes.values()){clearOverlayer(s.overlayer);s.dispose();}for(const dispose of [...documents.values()])dispose();vcEl?.removeEventListener('scroll',schedule);window.removeEventListener('scroll',schedule,true);window.removeEventListener('resize',schedule);window.removeEventListener(window.BookBridge.events.location,schedule);window.removeEventListener(window.BookBridge.events.appearance,schedule);window.removeEventListener(window.BookBridge.events.contentStyle,schedule);window.removeEventListener(window.BookBridge.events.theme,schedule);layer.remove();}
   };
 }
