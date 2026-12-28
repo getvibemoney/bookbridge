@@ -1027,7 +1027,7 @@
         "min_dimension_px": 3,
         "pdf_timeout_ms": 20000,
         "pdf_range_threshold_bytes": 4194304,
-        "auto_backfill_max_bytes": 52428800,
+        "auto_backfill_max_bytes": 10485760,
         "formats": [
           "epub",
           "fb2",
@@ -1909,7 +1909,7 @@
         "state_timeout_ms": 2000,
         "preview_height": 300,
         "screen_rate_min_locations": 3,
-        "pdf_range_chunk_bytes": 262144,
+        "pdf_range_chunk_bytes": 1048576,
         "pdf_max_canvas_pixels_mobile": 4194304,
         "pdf_max_canvas_pixels_desktop": 16777216,
         "pdf_low_mem_device_gb": 4,

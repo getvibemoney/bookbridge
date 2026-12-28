@@ -9,8 +9,14 @@ const COVERABLE_FORMATS = new Set<string>(COVER_CLIENT_CFG.formats);
 const AUTO_BACKFILL_MAX_BYTES = COVER_CLIENT_CFG.auto_backfill_max_bytes;
 
 let running = false;
+let scheduleTimer = 0;
 const queuedIds = new Set<string>();
 const queue: BookRecord[] = [];
+let pauseCheck: (() => boolean) | null = null;
+
+export function setCoverBackfillPauseCheck(fn: () => boolean) {
+  pauseCheck = fn;
+}
 
 function readAttempted(): Set<string> {
   try {
@@ -34,12 +40,19 @@ function markAttempted(id: string) {
   }
 }
 
+async function waitWhilePaused(): Promise<void> {
+  while (pauseCheck?.()) {
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+
 async function processBook(
   book: BookRecord,
   adapter: StorageAdapter,
   onSaved: (bookId: string) => void,
 ): Promise<void> {
   if (!adapter.saveCover) return;
+  await waitWhilePaused();
   try {
     const orig = await adapter.getOriginalBlob(book.id);
     if (!orig) return;
@@ -73,18 +86,22 @@ export function scheduleMissingCoversBackfill(
     queuedIds.add(book.id);
     queue.push(book);
   }
-  if (running || queue.length === 0) return;
-  running = true;
-  void (async () => {
-    try {
-      while (queue.length > 0) {
-        const next = queue.shift()!;
-        await processBook(next, adapter, onSaved);
+  if (running || queue.length === 0 || scheduleTimer) return;
+  scheduleTimer = window.setTimeout(() => {
+    scheduleTimer = 0;
+    if (running || queue.length === 0) return;
+    running = true;
+    void (async () => {
+      try {
+        while (queue.length > 0) {
+          const next = queue.shift()!;
+          await processBook(next, adapter, onSaved);
+        }
+      } finally {
+        running = false;
       }
-    } finally {
-      running = false;
-    }
-  })();
+    })();
+  }, 3500);
 }
 
 export function backfillBookCoverOnOpen(
@@ -94,7 +111,11 @@ export function backfillBookCoverOnOpen(
 ): void {
   if (book.hasCover || !adapter.saveCover) return;
   if (!COVERABLE_FORMATS.has(book.format.toLowerCase())) return;
+  if ((book.sizeBytes || 0) > AUTO_BACKFILL_MAX_BYTES) return;
   if (readAttempted().has(book.id) || queuedIds.has(book.id)) return;
   queuedIds.add(book.id);
-  void processBook(book, adapter, onSaved);
+  // Defer cover extraction well after reader open settles so it never downloads the book twice concurrently.
+  window.setTimeout(() => {
+    void processBook(book, adapter, onSaved);
+  }, 8000);
 }

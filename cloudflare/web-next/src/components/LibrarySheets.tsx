@@ -404,44 +404,46 @@ function ManageBookSheet({
 
   return (
     <BottomSheet open title="Управление книгой" onClose={onClose}>
-      <div
-        class="rounded-[var(--radius-lg)] border p-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5"
-        style={{ background: "var(--color-background)", borderColor: "var(--color-border)" }}
-      >
-        <div class="min-w-0">
-          <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
-            Формат
-          </div>
-          <div class="text-sm font-bold uppercase mt-0.5">{book.format}</div>
-        </div>
-        <div class="min-w-0">
-          <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
-            Размер
-          </div>
-          <div class="text-sm font-bold tabular-nums mt-0.5" data-book-size="">
-            {sizeLabel || "—"}
-          </div>
-        </div>
-        {book.pages ? (
+      {editions.length <= 1 && (
+        <div
+          class="rounded-[var(--radius-lg)] border p-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5"
+          style={{ background: "var(--color-background)", borderColor: "var(--color-border)" }}
+        >
           <div class="min-w-0">
             <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
-              Страниц
+              Формат
             </div>
-            <div class="text-sm font-bold tabular-nums mt-0.5">{book.pages}</div>
+            <div class="text-sm font-bold uppercase mt-0.5">{book.format}</div>
           </div>
-        ) : null}
-        <div class="min-w-0">
-          <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
-            Прогресс
+          <div class="min-w-0">
+            <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
+              Размер
+            </div>
+            <div class="text-sm font-bold tabular-nums mt-0.5" data-book-size="">
+              {sizeLabel || "—"}
+            </div>
           </div>
-          <div class="text-sm font-bold tabular-nums mt-0.5">{pct}%</div>
+          {book.pages ? (
+            <div class="min-w-0">
+              <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
+                Страниц
+              </div>
+              <div class="text-sm font-bold tabular-nums mt-0.5">{book.pages}</div>
+            </div>
+          ) : null}
+          <div class="min-w-0">
+            <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
+              Прогресс
+            </div>
+            <div class="text-sm font-bold tabular-nums mt-0.5">{pct}%</div>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Available Formats — Open or Download any format of this book */}
       <div class="space-y-2">
         <div class="text-xs font-semibold px-1" style={{ color: "var(--color-muted)" }}>
-          {editions.length > 1 ? `Доступные форматы (${editions.length})` : "Формат и скачивание"}
+          {editions.length > 1 ? `Доступные форматы (${editions.length})` : "Действия с файлом"}
         </div>
         <div
           class="rounded-[var(--radius-lg)] border overflow-hidden divide-y"
@@ -451,9 +453,9 @@ function ManageBookSheet({
             const edSize = formatFileSize(ed.sizeBytes);
             const edPct = Math.round(Math.min(1, Math.max(0, ed.progress || 0)) * 100);
             return (
-              <div key={ed.id} class="p-3 flex items-center justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="text-sm font-bold uppercase flex items-center gap-2">
+              <div key={ed.id} class="p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+                <div class="min-w-0 flex-1">
+                  <div class="text-sm font-bold uppercase flex items-center gap-2 flex-wrap">
                     <span>{ed.format}</span>
                     {edSize ? (
                       <span class="text-xs font-normal normal-case tabular-nums" style={{ color: "var(--color-muted)" }}>
@@ -473,7 +475,7 @@ function ManageBookSheet({
                 <div class="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    class="bb-pill-btn bb-pill-btn-primary !min-h-[32px] !px-3 text-xs"
+                    class="bb-pill-btn bb-pill-btn-primary !px-3.5 text-xs"
                     disabled={busy}
                     onClick={() => void handleOpenEdition(ed)}
                   >
@@ -481,7 +483,7 @@ function ManageBookSheet({
                   </button>
                   <button
                     type="button"
-                    class="bb-pill-btn !min-h-[32px] !px-3 text-xs"
+                    class="bb-pill-btn !px-3.5 text-xs"
                     disabled={busy}
                     onClick={() => void handleDownloadEdition(ed)}
                   >
@@ -535,7 +537,7 @@ function ManageBookSheet({
               value={newShelfName}
               onInput={(e) => setNewShelfName((e.target as HTMLInputElement).value)}
             />
-            <button type="submit" disabled={busy || !newShelfName.trim()} class="bb-pill-btn !min-h-[34px] text-xs shrink-0">
+            <button type="submit" disabled={busy || !newShelfName.trim()} class="bb-pill-btn text-xs shrink-0">
               + Создать
             </button>
           </form>

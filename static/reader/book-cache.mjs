@@ -68,3 +68,18 @@ export async function prefetchBookToCache(url, opts = {}) {
     inflightPrefetch.delete(url);
   }
 }
+
+export async function evictCachedBook(bookId, cacheName = DEFAULT_CACHE) {
+  if (!bookId || typeof caches === 'undefined') return;
+  try {
+    const cache = await caches.open(cacheName || DEFAULT_CACHE);
+    const enc = encodeURIComponent(bookId);
+    await Promise.all([
+      cache.delete(`/api/source?id=${enc}&inline=1`),
+      cache.delete(`/api/reader/book?id=${enc}&kind=source`),
+      cache.delete(`/api/download?id=${enc}&inline=1`),
+    ]);
+  } catch {
+    // Ignore cache eviction errors.
+  }
+}

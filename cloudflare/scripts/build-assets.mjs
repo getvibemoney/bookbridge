@@ -454,6 +454,20 @@ function main() {
     fs.writeFileSync(path.join(ASSETS_DIR, "sw.js"), swRendered, "utf8");
   }
 
+  // Edge asset headers for static files served directly by Cloudflare Assets CDN (bypassing Worker).
+  const edgeHeaders = [
+    "/*",
+    "  X-Content-Type-Options: nosniff",
+    "",
+    "/cloud/assets/*",
+    "  Cache-Control: public, max-age=31536000, immutable",
+    "",
+    "/sw.js",
+    "  Cache-Control: no-cache",
+    "",
+  ].join("\n");
+  fs.writeFileSync(path.join(ASSETS_DIR, "_headers"), edgeHeaders, "utf8");
+
   console.log("build-assets: generated .assets/ (with Preact+Tailwind v4 bundle) and src/generated/config.ts");
 }
 

@@ -17,7 +17,7 @@ import type {
 import { APPEARANCE_TOKENS, BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { invalidateLocalCoverCache } from "../components/BookCover";
 import { createCloudSync, type CloudSyncHandle } from "../lib/cloud-sync";
-import { backfillBookCoverOnOpen, scheduleMissingCoversBackfill } from "../lib/cover-backfill";
+import { backfillBookCoverOnOpen, scheduleMissingCoversBackfill, setCoverBackfillPauseCheck } from "../lib/cover-backfill";
 import {
   FORMAT_FILTERS,
   INPUT_FORMATS,
@@ -201,6 +201,7 @@ export const storageUsageSignal = signal<StorageUsage>({
   label: "Локально (OPFS)",
 });
 export const migratableLocalBooksSignal = signal<number>(0);
+export const migrationDismissedSignal = signal<boolean>(false);
 export const migratingSignal = signal<string>("");
 export const appearanceSignal = signal<AppearanceState | null>(null);
 export const aiConfigSignal = signal<AiConfigState | null>(null);
@@ -349,6 +350,8 @@ export async function refreshShelves() {
   try {
     const res = await adapterSignal.value.apiJson<{ shelves: ShelfRecord[] }>("/api/shelves");
     shelvesSignal.value = Array.isArray(res?.shelves) ? res.shelves : [];
+    const uid = userSignal.value?.id;
+    if (uid) writeJsonStorage(`bookbridge.shelvesCache:${uid}`, shelvesSignal.value);
     if (activeShelfIdSignal.value && !shelvesSignal.value.some((s) => s.id === activeShelfIdSignal.value)) {
       activeShelfIdSignal.value = "";
     }
@@ -460,6 +463,14 @@ const LOCAL_WRITE_GRACE_MS = BOOKBRIDGE_CONFIG.ui.library.sync_echo_grace_ms;
 
 export function recordLocalReadingWrite(bookId: string) {
   if (bookId) localWriteTimestamps.set(bookId, Date.now());
+}
+export function hasRecentLocalWrite(bookId: string, windowMs = 15_000): boolean {
+  const ts = localWriteTimestamps.get(bookId);
+  return typeof ts === "number" && Date.now() - ts < windowMs;
+}
+export function patchLocalBookProgress(bookId: string, patch: Partial<Pick<BookRecord, "position" | "pages" | "progress">>) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  booksSignal.value = booksSignal.value.map((b) => (b.id === bookId ? { ...b, ...patch, opened: nowSec } : b));
 }
 if (typeof window !== "undefined") {
   (window as unknown as { __bbRecordLocalWrite?: (id: string) => void }).__bbRecordLocalWrite = recordLocalReadingWrite;
@@ -619,24 +630,148 @@ export async function openBookInReader(
   }
 }
 
+export function dismissMigrationBanner() {
+  migrationDismissedSignal.value = true;
+  const uid = userSignal.value?.id;
+  if (uid && typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(`bookbridge.migrationDismissed:${uid}`, "1");
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+}
+
+let lastKnownCloudHashes: Set<string> | undefined;
+
 export async function migrateLocalBooksToCloud() {
   if (!cloudAdapter || modeSignal.value !== "cloud") return;
+  const uid = userSignal.value?.id;
   try {
     migratingSignal.value = "Подготовка переноса…";
-    const count = await cloudAdapter.migrateFromLocal(localAdapter, (done, total, title) => {
-      migratingSignal.value = `Перенос ${done + 1} из ${total}: ${title}`;
-    });
+    const res = await cloudAdapter.migrateFromLocal(
+      localAdapter,
+      (done, total, title) => {
+        migratingSignal.value = `Перенос ${Math.min(done + 1, total)} из ${total}: ${title}`;
+      },
+      { userId: uid, knownCloudHashes: lastKnownCloudHashes },
+    );
     migratingSignal.value = "";
-    migratableLocalBooksSignal.value = 0;
-    await refreshBooks();
-    showToast(`Перенесено в облако: ${count}`);
+    lastKnownCloudHashes = undefined;
+    const [, remaining] = await Promise.all([
+      refreshBooks(),
+      cloudAdapter.countMigratableLocalBooks(localAdapter, { userId: uid }).catch(() => []),
+    ]);
+    migratableLocalBooksSignal.value = remaining.length;
+    if (res.failed.length > 0 && res.migrated === 0) {
+      showToast(`Не удалось перенести (${res.failed.length}): ${res.failed[0].error}`);
+    } else if (res.failed.length > 0) {
+      showToast(`Перенесено: ${res.migrated}. Ошибок: ${res.failed.length}`);
+    } else if (res.migrated > 0) {
+      showToast(`Перенесено в облако: ${res.migrated}`);
+    } else if (res.skippedDeleted > 0) {
+      showToast("Локальные книги уже удалялись в облаке — список обновлён.");
+    } else {
+      showToast("Все доступные локальные книги уже в облаке.");
+    }
   } catch (err) {
     migratingSignal.value = "";
     showToast(err instanceof Error ? err.message : String(err));
   }
 }
 
+const LAST_MODE_KEY = "bookbridge.lastMode";
+const LAST_USER_KEY = "bookbridge.lastUser";
+const APPEARANCE_CACHE_KEY = "bookbridge.appearanceCache";
+const READER_PREFS_CACHE_KEY = "bookbridge.reader.preferences.v1";
+
+function readJsonStorage<T>(key: string): T | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeJsonStorage(key: string, value: unknown) {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(key, JSON.stringify(value));
+    }
+  } catch {
+    // Ignore storage quota errors.
+  }
+}
+
+function applyAppearanceState(appearance: AppearanceState | null) {
+  if (!appearance) return;
+  appearanceSignal.value = appearance;
+  (window as unknown as { __BOOKBRIDGE_APPEARANCE__?: AppearanceState }).__BOOKBRIDGE_APPEARANCE__ = appearance;
+  writeJsonStorage(APPEARANCE_CACHE_KEY, appearance);
+  const themeId = String(appearance.values?.theme || "paper");
+  if (themeId !== "auto") {
+    applyAppearanceTokens(resolveThemeTokens(themeId));
+    quickDarkSignal.value = themeId === "night" || themeId === "dusk" || themeId === "night-red";
+  } else {
+    quickDarkSignal.value = Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+  }
+}
+
+function publishReaderBootCache(prefs: unknown, customFonts: unknown[]) {
+  const w = window as unknown as {
+    __BOOKBRIDGE_PREFERENCES__?: unknown;
+    __BOOKBRIDGE_CUSTOM_FONTS__?: unknown[];
+  };
+  if (prefs) w.__BOOKBRIDGE_PREFERENCES__ = prefs;
+  w.__BOOKBRIDGE_CUSTOM_FONTS__ = customFonts;
+}
+
+setCoverBackfillPauseCheck(() => Boolean(readingBookSignal.value || migratingSignal.value));
+
+export function clearClientUserCaches(uid?: string) {
+  try {
+    localStorage.removeItem(LAST_MODE_KEY);
+    localStorage.removeItem(LAST_USER_KEY);
+    localStorage.removeItem(APPEARANCE_CACHE_KEY);
+    localStorage.removeItem(READER_PREFS_CACHE_KEY);
+    if (uid) {
+      localStorage.removeItem(`bookbridge.booksCache:${uid}`);
+      localStorage.removeItem(`bookbridge.shelvesCache:${uid}`);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  const w = window as unknown as {
+    __BOOKBRIDGE_APPEARANCE__?: AppearanceState;
+    __BOOKBRIDGE_PREFERENCES__?: unknown;
+    __BOOKBRIDGE_CUSTOM_FONTS__?: unknown[];
+  };
+  delete w.__BOOKBRIDGE_APPEARANCE__;
+  delete w.__BOOKBRIDGE_PREFERENCES__;
+  delete w.__BOOKBRIDGE_CUSTOM_FONTS__;
+}
+
 export async function signOutCloud() {
+  const prevUid = userSignal.value?.id;
+  syncHandle?.destroy();
+  syncHandle = null;
+  cloudAdapter = null;
+  lastKnownCloudHashes = undefined;
+  userSignal.value = null;
+  modeSignal.value = "local";
+  adapterSignal.value = localAdapter;
+  booksSignal.value = [];
+  shelvesSignal.value = [];
+  activeShelfIdSignal.value = "";
+  appearanceSignal.value = null;
+  aiConfigSignal.value = null;
+  syncStatusSignal.value = { state: "local", label: "Локально · Офлайн" };
+  migratableLocalBooksSignal.value = 0;
+  migrationDismissedSignal.value = false;
+  readingBookSignal.value = null;
+  clearClientUserCaches(prevUid);
   try {
     await fetch("/api/auth/sign-out", {
       method: "POST",
@@ -650,37 +785,34 @@ export async function signOutCloud() {
   if (navigator.serviceWorker?.controller) {
     navigator.serviceWorker.controller.postMessage({ type: "clear-user-cache" });
   }
-  syncHandle?.destroy();
-  syncHandle = null;
-  cloudAdapter = null;
-  userSignal.value = null;
-  modeSignal.value = "local";
-  adapterSignal.value = localAdapter;
-  syncStatusSignal.value = { state: "local", label: "Локально · Офлайн" };
-  migratableLocalBooksSignal.value = 0;
-  readingBookSignal.value = null;
   await bootstrapAppearanceAndAi();
   await refreshBooks();
   showToast("Вы переключились в локальный режим.");
 }
 
 async function bootstrapAppearanceAndAi() {
-  const [appearance, ai] = await Promise.all([
+  const [appearance, ai, prefs] = await Promise.all([
     adapterSignal.value.getAppearance().catch(() => null),
     adapterSignal.value.getAiConfig().catch(() => null),
+    adapterSignal.value.apiJson("/api/reader/preferences").catch(() => null),
   ]);
-  if (appearance) {
-    appearanceSignal.value = appearance;
-    (window as unknown as { __BOOKBRIDGE_APPEARANCE__?: AppearanceState }).__BOOKBRIDGE_APPEARANCE__ = appearance;
-    const themeId = String(appearance.values?.theme || "paper");
-    if (themeId !== "auto") {
-      applyAppearanceTokens(resolveThemeTokens(themeId));
-      quickDarkSignal.value = themeId === "night" || themeId === "dusk" || themeId === "night-red";
-    } else {
-      quickDarkSignal.value = Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
-    }
-  }
+  applyAppearanceState(appearance);
   if (ai) aiConfigSignal.value = ai;
+  if (prefs) publishReaderBootCache(prefs, []);
+}
+
+interface BootstrapResponse {
+  authenticated?: boolean;
+  user?: UserInfo | null;
+  books?: BookRecord[];
+  cloudHashes?: string[];
+  shelves?: ShelfRecord[];
+  storage?: { usedBytes: number; quotaBytes: number };
+  syncCursor?: number;
+  appearance?: AppearanceState | null;
+  aiConfig?: AiConfigState | null;
+  readerPreferences?: unknown;
+  customFonts?: unknown[];
 }
 
 export async function bootstrapApp() {
@@ -688,47 +820,139 @@ export async function bootstrapApp() {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 
-  // Hydrate cached local shelf immediately so first paint never blocks on IndexedDB/network.
-  const localCached = readCachedBooks("bookbridge.booksCache:local");
-  if (localCached?.length && booksSignal.value.length === 0) {
-    booksSignal.value = localCached;
-    loadingBooksSignal.value = false;
-  }
+  // Hydrate cached appearance & matching shelf (cloud OR local) immediately at frame 0 to prevent local->cloud flash.
+  const cachedAppearance = readJsonStorage<AppearanceState>(APPEARANCE_CACHE_KEY);
+  if (cachedAppearance) applyAppearanceState(cachedAppearance);
 
-  let sessionUser: UserInfo | null = null;
-  if (navigator.onLine !== false) {
-    try {
-      // Better Auth returns HTTP 200 null when signed out (zero 401 noise in console).
-      const sessResp = await fetch("/api/auth/get-session", { credentials: "same-origin" });
-      if (sessResp.ok) {
-        const sessData = (await sessResp.json().catch(() => null)) as { user?: UserInfo } | null;
-        if (sessData?.user?.id) {
-          sessionUser = sessData.user;
-        }
-      }
-    } catch {
-      sessionUser = null;
+  const lastMode = typeof localStorage !== "undefined" ? localStorage.getItem(LAST_MODE_KEY) : null;
+  const lastUser = lastMode === "cloud" ? readJsonStorage<UserInfo>(LAST_USER_KEY) : null;
+  let hydratedCloud = false;
+
+  if (lastUser?.id) {
+    userSignal.value = lastUser;
+    modeSignal.value = "cloud";
+    const cloudCached = readCachedBooks(`bookbridge.booksCache:${lastUser.id}`);
+    const shelvesCached = readJsonStorage<ShelfRecord[]>(`bookbridge.shelvesCache:${lastUser.id}`);
+    if (Array.isArray(shelvesCached)) shelvesSignal.value = shelvesCached;
+    if (cloudCached) {
+      booksSignal.value = cloudCached;
+      loadingBooksSignal.value = false;
+      hydratedCloud = true;
+    }
+    syncStatusSignal.value = {
+      state: navigator.onLine === false ? "offline" : "online",
+      label: navigator.onLine === false ? "Облако · Офлайн" : "Облако · Online",
+    };
+  } else {
+    const localCached = readCachedBooks("bookbridge.booksCache:local");
+    if (localCached?.length && booksSignal.value.length === 0) {
+      booksSignal.value = localCached;
+      loadingBooksSignal.value = false;
     }
   }
 
+  // Single round-trip startup via /api/bootstrap (falls back to /api/auth/get-session if older backend).
+  let boot: BootstrapResponse | null = null;
+  let bootStatus: "ok" | "unauth" | "banned" | "error" = navigator.onLine === false ? "error" : "error";
+  let usedLegacyAuth = false;
+  if (navigator.onLine !== false) {
+    try {
+      const bootResp = await fetch("/api/bootstrap", { credentials: "same-origin" });
+      if (bootResp.ok) {
+        boot = (await bootResp.json().catch(() => null)) as BootstrapResponse | null;
+        if (boot && boot.authenticated === false) {
+          bootStatus = "unauth";
+        } else if (boot?.authenticated && boot.user?.id) {
+          bootStatus = "ok";
+        } else {
+          bootStatus = "error";
+        }
+      } else if (bootResp.status === 401) {
+        bootStatus = "unauth";
+      } else if (bootResp.status === 403) {
+        bootStatus = "banned";
+      } else if (bootResp.status === 404) {
+        usedLegacyAuth = true;
+        const sessResp = await fetch("/api/auth/get-session", { credentials: "same-origin" });
+        if (sessResp.ok) {
+          const sessData = (await sessResp.json().catch(() => null)) as { user?: UserInfo } | null;
+          if (sessData?.user?.id) {
+            boot = { authenticated: true, user: sessData.user };
+            bootStatus = "ok";
+          } else {
+            boot = { authenticated: false };
+            bootStatus = "unauth";
+          }
+        } else if (sessResp.status === 401) {
+          bootStatus = "unauth";
+        }
+      }
+    } catch {
+      boot = null;
+      bootStatus = "error";
+    }
+  }
+
+  // Offline or transient server error while previously signed into cloud: stay read-cached in cloud mode instead of kicking user out.
+  if (bootStatus === "error" && hydratedCloud && lastUser?.id) {
+    cloudAdapter = new CloudR2SyncAdapter({
+      onAuthExpired: () => {
+        location.assign("/cabinet");
+      },
+    });
+    adapterSignal.value = cloudAdapter;
+    syncStatusSignal.value = { state: "offline", label: "Облако · Офлайн" };
+    return;
+  }
+
+  if (bootStatus === "banned") {
+    clearClientUserCaches(lastUser?.id);
+    showToast("Аккаунт заблокирован. Обратитесь в поддержку или войдите в другой аккаунт.");
+  }
+
+  const sessionUser = bootStatus === "ok" && boot?.authenticated && boot.user?.id ? boot.user : null;
+
   if (!sessionUser) {
+    if (bootStatus === "unauth" || bootStatus === "banned") {
+      clearClientUserCaches(lastUser?.id);
+    }
+    lastKnownCloudHashes = undefined;
     userSignal.value = null;
     modeSignal.value = "local";
     adapterSignal.value = localAdapter;
+    shelvesSignal.value = [];
+    activeShelfIdSignal.value = "";
     syncStatusSignal.value = { state: "local", label: "Локально · Офлайн" };
+    const localCached = readCachedBooks("bookbridge.booksCache:local");
+    if (hydratedCloud) {
+      booksSignal.value = localCached || [];
+    }
     await Promise.all([bootstrapAppearanceAndAi(), refreshBooks({ silent: Boolean(localCached?.length) })]);
     return;
   }
 
+  // If session switched externally from Account A to Account B, wipe Account A state cleanly before hydrating B.
+  if (lastUser?.id && lastUser.id !== sessionUser.id) {
+    clearClientUserCaches(lastUser.id);
+    shelvesSignal.value = [];
+    activeShelfIdSignal.value = "";
+    appearanceSignal.value = null;
+    aiConfigSignal.value = null;
+  }
+
   userSignal.value = sessionUser;
   modeSignal.value = "cloud";
-  const cloudCached = readCachedBooks(`bookbridge.booksCache:${sessionUser.id}`);
-  if (cloudCached?.length) {
-    booksSignal.value = cloudCached;
-    loadingBooksSignal.value = false;
+  try {
+    localStorage.setItem(LAST_MODE_KEY, "cloud");
+    writeJsonStorage(LAST_USER_KEY, sessionUser);
+    migrationDismissedSignal.value = localStorage.getItem(`bookbridge.migrationDismissed:${sessionUser.id}`) === "1";
+  } catch {
+    // Ignore.
   }
 
   cloudAdapter = new CloudR2SyncAdapter({
+    usedBytes: boot?.storage?.usedBytes,
+    quotaBytes: boot?.storage?.quotaBytes,
     onAuthExpired: () => {
       location.assign("/cabinet");
     },
@@ -736,29 +960,60 @@ export async function bootstrapApp() {
   adapterSignal.value = cloudAdapter;
   syncStatusSignal.value = { state: "online", label: "Облако · Online" };
 
-  const [meRes, statusRes] = await Promise.all([
-    fetch("/api/me", { credentials: "same-origin" })
-      .then((r) => (r.ok ? (r.json() as Promise<{ user?: UserInfo }>) : null))
-      .catch(() => null),
-    cloudAdapter
-      .apiJson<{ storage: { usedBytes: number; quotaBytes: number }; syncCursor: number }>("/api/cloud/status")
-      .catch(() => null),
-    refreshBooks({ silent: Boolean(cloudCached?.length) }),
-    bootstrapAppearanceAndAi(),
-  ]);
+  let syncCursor = boot?.syncCursor || 0;
+  let knownCloudHashes: Set<string> | undefined = Array.isArray(boot?.cloudHashes)
+    ? new Set(boot.cloudHashes)
+    : undefined;
+  lastKnownCloudHashes = knownCloudHashes;
 
-  if (meRes?.user) {
-    userSignal.value = meRes.user;
-  }
-  let syncCursor = 0;
-  if (statusRes) {
-    cloudAdapter.setQuota(statusRes.storage.usedBytes, statusRes.storage.quotaBytes);
-    storageUsageSignal.value = await cloudAdapter.getStorageUsage();
-    syncCursor = statusRes.syncCursor || 0;
+  if (!usedLegacyAuth && boot && Array.isArray(boot.books)) {
+    booksSignal.value = boot.books;
+    loadingBooksSignal.value = false;
+    writeCachedBooks(`bookbridge.booksCache:${sessionUser.id}`, boot.books);
+    shelvesSignal.value = Array.isArray(boot.shelves) ? boot.shelves : [];
+    writeJsonStorage(`bookbridge.shelvesCache:${sessionUser.id}`, shelvesSignal.value);
+    if (boot.storage) {
+      cloudAdapter.setQuota(boot.storage.usedBytes, boot.storage.quotaBytes);
+      storageUsageSignal.value = await cloudAdapter.getStorageUsage();
+    }
+    applyAppearanceState(boot.appearance ?? null);
+    aiConfigSignal.value = boot.aiConfig ?? null;
+    publishReaderBootCache(boot.readerPreferences, Array.isArray(boot.customFonts) ? boot.customFonts : []);
+    scheduleMissingCoversBackfill(boot.books, cloudAdapter, (bookId) => {
+      invalidateLocalCoverCache(bookId);
+      booksSignal.value = booksSignal.value.map((b) => (b.id === bookId ? { ...b, hasCover: true } : b));
+    });
+  } else {
+    const cloudCached = readCachedBooks(`bookbridge.booksCache:${sessionUser.id}`);
+    if (cloudCached?.length) {
+      booksSignal.value = cloudCached;
+      loadingBooksSignal.value = false;
+    }
+    const [meRes, statusRes] = await Promise.all([
+      fetch("/api/me", { credentials: "same-origin" })
+        .then((r) => (r.ok ? (r.json() as Promise<{ user?: UserInfo }>) : null))
+        .catch(() => null),
+      cloudAdapter
+        .apiJson<{ storage: { usedBytes: number; quotaBytes: number }; syncCursor: number }>("/api/cloud/status")
+        .catch(() => null),
+      refreshBooks({ silent: Boolean(cloudCached?.length) }),
+      bootstrapAppearanceAndAi(),
+    ]);
+    if (meRes?.user) {
+      userSignal.value = meRes.user;
+      writeJsonStorage(LAST_USER_KEY, meRes.user);
+    }
+    if (statusRes) {
+      cloudAdapter.setQuota(statusRes.storage.usedBytes, statusRes.storage.quotaBytes);
+      storageUsageSignal.value = await cloudAdapter.getStorageUsage();
+      syncCursor = statusRes.syncCursor || 0;
+    }
+    knownCloudHashes = new Set(booksSignal.value.filter((b) => b.uploaded !== false).map((b) => b.sha256));
+    lastKnownCloudHashes = knownCloudHashes;
   }
 
   cloudAdapter
-    .countMigratableLocalBooks(localAdapter)
+    .countMigratableLocalBooks(localAdapter, { userId: sessionUser.id, knownCloudHashes })
     .then((pending) => {
       migratableLocalBooksSignal.value = pending.length;
     })
@@ -800,10 +1055,7 @@ export async function bootstrapApp() {
       if (changes.appearanceChanged) {
         const appearance = await cloudAdapter?.getAppearance().catch(() => null);
         if (appearance) {
-          appearanceSignal.value = appearance;
-          (window as unknown as { __BOOKBRIDGE_APPEARANCE__?: AppearanceState }).__BOOKBRIDGE_APPEARANCE__ = appearance;
-          const themeId = String(appearance.values?.theme || "paper");
-          if (themeId !== "auto") applyAppearanceTokens(resolveThemeTokens(themeId));
+          applyAppearanceState(appearance);
           if (frame?.contentWindow && ev?.appearance) {
             frame.contentWindow.dispatchEvent(
               new CustomEvent(ev.appearance, { detail: { remote: true, values: appearance.values, reflow: true } }),

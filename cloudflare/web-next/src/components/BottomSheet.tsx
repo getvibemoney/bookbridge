@@ -54,7 +54,7 @@ export function BottomSheet({ open, title, tall = false, onClose, children }: Bo
             </button>
           </div>
         </div>
-        <div class="overflow-y-auto no-scrollbar p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] space-y-4">
+        <div class="min-h-0 flex-1 overflow-y-auto no-scrollbar p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] space-y-4">
           {children}
         </div>
       </div>

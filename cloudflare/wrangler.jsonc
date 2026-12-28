@@ -6,16 +6,16 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": {
     "enabled": true,
-    "head_sampling_rate": 1,
+    "head_sampling_rate": 0.2,
     "logs": {
       "enabled": true,
-      "head_sampling_rate": 1,
+      "head_sampling_rate": 0.2,
       "invocation_logs": true,
       "persist": true
     },
     "traces": {
       "enabled": true,
-      "head_sampling_rate": 1,
+      "head_sampling_rate": 0.2,
       "persist": true
     }
   },
@@ -59,7 +59,16 @@
   "assets": {
     "directory": ".assets",
     "binding": "ASSETS",
-    "run_worker_first": true
+    "run_worker_first": [
+      "/",
+      "/cloud/index.html",
+      "/api/*",
+      "/cabinet",
+      "/reset-password",
+      "/reader/",
+      "/reader/index.html",
+      "/sw.js"
+    ]
   },
   // Transactional mail via Cloudflare Email Service binding (book.33startups.com).
   "send_email": [

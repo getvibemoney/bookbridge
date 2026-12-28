@@ -17,28 +17,36 @@ interface ShelfBookRow {
   position: number;
 }
 
-async function listShelvesWithBooks(db: D1Database, userId: string) {
-  const [shelvesRes, linksRes] = await Promise.all([
-    db
-      .prepare(
-        `SELECT id, name, description, position, created_at, updated_at
-         FROM shelves
-         WHERE user_id = ? AND deleted_at IS NULL
-         ORDER BY position ASC, created_at ASC, id ASC`,
-      )
-      .bind(userId)
-      .all<ShelfRow>(),
-    db
-      .prepare(
-        `SELECT sb.shelf_id, sb.book_id, sb.position
-         FROM shelf_books sb
-         JOIN books b ON b.user_id = sb.user_id AND b.id = sb.book_id AND b.deleted_at IS NULL AND b.trashed_at IS NULL
-         WHERE sb.user_id = ?
-         ORDER BY sb.position ASC, sb.created_at ASC`,
-      )
-      .bind(userId)
-      .all<ShelfBookRow>(),
-  ]);
+export async function listShelvesWithBooks(db: D1Database, userId: string) {
+  let shelvesRes: D1Result<ShelfRow>;
+  let linksRes: D1Result<ShelfBookRow>;
+  try {
+    [shelvesRes, linksRes] = await Promise.all([
+      db
+        .prepare(
+          `SELECT id, name, description, position, created_at, updated_at
+           FROM shelves
+           WHERE user_id = ? AND deleted_at IS NULL
+           ORDER BY position ASC, created_at ASC, id ASC`,
+        )
+        .bind(userId)
+        .all<ShelfRow>(),
+      db
+        .prepare(
+          `SELECT sb.shelf_id, sb.book_id, sb.position
+           FROM shelf_books sb
+           JOIN books b ON b.user_id = sb.user_id AND b.id = sb.book_id AND b.deleted_at IS NULL AND b.trashed_at IS NULL AND b.uploaded = 1
+           WHERE sb.user_id = ?
+           ORDER BY sb.position ASC, sb.created_at ASC`,
+        )
+        .bind(userId)
+        .all<ShelfBookRow>(),
+    ]);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    if (msg.includes("no such table")) return [];
+    throw err;
+  }
 
   const byShelf = new Map<string, string[]>();
   for (const row of linksRes.results ?? []) {

@@ -236,12 +236,12 @@ export function CatalogBookSheet({
         style={{ background: "var(--color-background)", borderColor: "var(--color-border)" }}
       >
         <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-semibold">Быстрый просмотр в RAM</span>
+          <span class="text-xs font-semibold">Быстрый просмотр фрагмента</span>
           <button
             id="catalogRamPreviewBtn"
             type="button"
             disabled={previewState.loading || Boolean(importingId)}
-            class="bb-link-btn !min-h-[32px]"
+            class="bb-link-btn"
             onClick={() => void startRamPreview()}
           >
             {previewState.loading ? "Загружаю…" : previewState.result ? "Обновить" : "Открыть фрагмент"}
@@ -282,7 +282,7 @@ export function CatalogBookSheet({
                   <button
                     type="button"
                     disabled={previewState.pageIdx <= 0}
-                    class="bb-link-btn !min-h-[28px] inline-flex items-center gap-1"
+                    class="bb-link-btn inline-flex items-center gap-1"
                     onClick={() => setPreviewState((s) => ({ ...s, pageIdx: Math.max(0, s.pageIdx - 1) }))}
                   >
                     <IconChevronLeft class="w-3.5 h-3.5" /> Назад
@@ -293,7 +293,7 @@ export function CatalogBookSheet({
                   <button
                     type="button"
                     disabled={previewState.pageIdx >= previewPages.length - 1}
-                    class="bb-link-btn !min-h-[28px] inline-flex items-center gap-1"
+                    class="bb-link-btn inline-flex items-center gap-1"
                     onClick={() =>
                       setPreviewState((s) => ({ ...s, pageIdx: Math.min(previewPages.length - 1, s.pageIdx + 1) }))
                     }
@@ -638,7 +638,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
         });
 
   return (
-    <div class={embedded ? "space-y-3" : "pb-24 lg:pb-10"}>
+    <div class={embedded ? "space-y-2.5" : "pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] lg:pb-10"}>
       {!embedded && (
         <header
           class="sticky top-0 z-20 glass-bar px-4 lg:px-8 pt-[max(0.65rem,env(safe-area-inset-top,0px))] pb-2.5 border-b flex items-center justify-between gap-2"
@@ -727,9 +727,9 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
           )}
         </form>
 
-        {/* Search Field Scope (All / Title / Author) & View Mode (Tiles / List from SSOT) */}
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Поле поиска">
+        {/* Compact Single-Row Scope, Sort & View Controls (scrolls horizontally on narrow phones) */}
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <div class="flex items-center gap-1.5 shrink-0" role="group" aria-label="Поле поиска">
             {SEARCH_FIELDS.map((sf) => (
               <button
                 key={sf.id}
@@ -743,7 +743,8 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
               </button>
             ))}
           </div>
-          <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Сортировка и вид каталога">
+          <span class="w-px h-5 shrink-0 mx-0.5" style={{ background: "var(--color-border)" }} aria-hidden="true" />
+          <div class="flex items-center gap-1.5 shrink-0" role="group" aria-label="Сортировка и вид каталога">
             <select
               id="catalogSort"
               aria-label="Сортировка каталога"

@@ -99,13 +99,13 @@ export function TrainerView(): JSX.Element {
   }, [revision]);
 
   return (
-    <div class="pb-24 lg:pb-10">
+    <div class="pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] lg:pb-10">
       <header
         class="sticky top-0 z-20 glass-bar px-4 lg:px-8 pt-[max(0.65rem,env(safe-area-inset-top,0px))] pb-2.5 border-b flex items-center justify-between gap-2"
         style={{ borderColor: "var(--color-border)" }}
       >
-        <h1 class="m-0 text-[22px] sm:text-2xl font-bold tracking-tight leading-none">Тренажёр</h1>
-        <span class="text-xs font-medium" style={{ color: "var(--color-muted)" }}>
+        <h1 class="m-0 text-[20px] sm:text-2xl font-bold tracking-tight leading-none whitespace-nowrap shrink-0">Тренажёр</h1>
+        <span class="text-xs font-medium truncate text-right min-w-0" style={{ color: "var(--color-muted)" }}>
           Умное повторение · {mode === "cloud" ? "Облако" : "На устройстве"}
         </span>
       </header>

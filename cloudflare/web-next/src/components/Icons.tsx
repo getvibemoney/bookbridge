@@ -140,3 +140,11 @@ export function IconSpeaker({ class: cls = "w-4 h-4" }: IconProps): JSX.Element 
     </svg>
   );
 }
+
+export function IconNotes({ class: cls = "w-5 h-5" }: IconProps): JSX.Element {
+  return (
+    <svg class={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5 3h14v18H5ZM8 7h8M8 11h8M8 15h5" />
+    </svg>
+  );
+}

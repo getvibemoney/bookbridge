@@ -24,6 +24,9 @@ import {
   appearanceSignal,
   applyAppearanceTokens,
   booksSignal,
+  migratableLocalBooksSignal,
+  migrateLocalBooksToCloud,
+  migratingSignal,
   modeSignal,
   refreshBooks,
   resolveThemeTokens,
@@ -357,13 +360,13 @@ export function SettingsView(): JSX.Element {
   const langEntries = Object.entries(BOOKBRIDGE_CONFIG.languages);
 
   return (
-    <div class="pb-24 lg:pb-10">
+    <div class="pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] lg:pb-10">
       <header
         class="sticky top-0 z-20 glass-bar px-4 lg:px-8 pt-[max(0.65rem,env(safe-area-inset-top,0px))] pb-2.5 border-b flex items-center justify-between gap-2"
         style={{ borderColor: "var(--color-border)" }}
       >
-        <h1 class="m-0 text-[22px] sm:text-2xl font-bold tracking-tight leading-none">Настройки</h1>
-        <span class="text-xs font-medium" style={{ color: "var(--color-muted)" }}>
+        <h1 class="m-0 text-[20px] sm:text-2xl font-bold tracking-tight leading-none whitespace-nowrap shrink-0">Настройки</h1>
+        <span class="text-xs font-medium truncate text-right min-w-0" style={{ color: "var(--color-muted)" }}>
           {usage.label}
         </span>
       </header>
@@ -377,13 +380,13 @@ export function SettingsView(): JSX.Element {
           <div class="flex items-center justify-between gap-2">
             <h2 class="m-0 text-base font-bold">Хранилище и аккаунт</h2>
             <span
-              class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
+              class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0"
               style={{
                 background: mode === "cloud" ? "color-mix(in srgb, var(--color-success) 12%, transparent)" : "var(--color-primary-soft)",
                 color: mode === "cloud" ? "var(--color-success)" : "var(--color-primary-text)",
               }}
             >
-              {mode === "cloud" ? "Cloud R2" : "Local-First Free"}
+              {mode === "cloud" ? "Облако" : "На устройстве"}
             </span>
           </div>
 
@@ -403,6 +406,24 @@ export function SettingsView(): JSX.Element {
                   Использовано {formatFileSize(usage.usedBytes, { empty: "0 МБ", minUnit: "MB" })} из {formatFileSize(usage.quotaBytes, { empty: "0 МБ", minUnit: "MB" })} ({pct}%)
                 </div>
               </div>
+              {migratableLocalBooksSignal.value > 0 && (
+                <div
+                  class="p-3 rounded-[var(--radius-md)] border flex flex-wrap items-center justify-between gap-2"
+                  style={{ background: "var(--color-background)", borderColor: "var(--color-border)" }}
+                >
+                  <div class="text-xs" style={{ color: "var(--color-muted)" }}>
+                    {migratingSignal.value || `Локальных книг на устройстве: ${migratableLocalBooksSignal.value}`}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={Boolean(migratingSignal.value)}
+                    class="bb-pill-btn bb-pill-btn-primary text-xs shrink-0"
+                    onClick={() => void migrateLocalBooksToCloud()}
+                  >
+                    {migratingSignal.value ? "Перенос…" : "Перенести в облако"}
+                  </button>
+                </div>
+              )}
               <div class="flex flex-wrap gap-2 pt-1">
                 <button
                   type="button"

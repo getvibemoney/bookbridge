@@ -97,6 +97,59 @@ export function toPublicBook(row: BookRow) {
   };
 }
 
+export async function listBooksForUser(
+  db: D1Database,
+  userId: string,
+  opts?: { trash?: boolean; query?: string },
+) {
+  const q = (opts?.query ?? "").trim().toLowerCase();
+  const trashedCond = opts?.trash ? "b.trashed_at IS NOT NULL" : "b.trashed_at IS NULL";
+  const rows = q
+    ? await db
+        .prepare(
+          `SELECT b.*, r.location AS location, r.progress AS progress
+           FROM books b
+           LEFT JOIN reading_state r ON r.user_id = b.user_id AND r.book_id = b.id
+           WHERE b.user_id = ? AND b.deleted_at IS NULL AND b.uploaded = 1 AND ${trashedCond}
+             AND (b.search LIKE ? OR lower(b.title) LIKE ? OR lower(b.author) LIKE ? OR lower(b.name) LIKE ?)
+           ORDER BY COALESCE(b.opened_at, b.updated_at) DESC, b.created_at DESC, b.id ASC LIMIT 2000`,
+        )
+        .bind(userId, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`)
+        .all<BookRow>()
+    : await db
+        .prepare(
+          `SELECT b.*, r.location AS location, r.progress AS progress
+           FROM books b
+           LEFT JOIN reading_state r ON r.user_id = b.user_id AND r.book_id = b.id
+           WHERE b.user_id = ? AND b.deleted_at IS NULL AND b.uploaded = 1 AND ${trashedCond}
+           ORDER BY COALESCE(b.opened_at, b.updated_at) DESC, b.created_at DESC, b.id ASC LIMIT 2000`,
+        )
+        .bind(userId)
+        .all<BookRow>();
+  return (rows.results ?? []).map(toPublicBook);
+}
+
+/**
+ * Returns sha256 hashes of all cloud books that either already have their file uploaded
+ * OR were explicitly trashed/deleted by the user (so local migration repairs orphan
+ * uploaded=0 rows without re-offering or resurrecting intentionally deleted books).
+ */
+export async function listKnownCloudBookHashes(db: D1Database, userId: string): Promise<string[]> {
+  const rows = await db
+    .prepare(
+      `SELECT DISTINCT sha256 FROM books
+       WHERE user_id = ? AND (uploaded = 1 OR trashed_at IS NOT NULL OR deleted_at IS NOT NULL)`,
+    )
+    .bind(userId)
+    .all<{ sha256: string }>();
+  return (rows.results ?? []).map((r) => r.sha256);
+}
+
+function isMissingWorkKeyError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.toLowerCase().includes("work_key") && msg.toLowerCase().includes("no such column");
+}
+
 async function queryBookWithState(
   db: D1Database,
   userId: string,
@@ -148,9 +201,27 @@ export async function handleBooksRoutes(
     }
 
     const existingByHash = await db
-      .prepare("SELECT id, r2_key, uploaded FROM books WHERE user_id = ? AND sha256 = ?")
+      .prepare("SELECT id, r2_key, uploaded, trashed_at, deleted_at FROM books WHERE user_id = ? AND sha256 = ?")
       .bind(userId, sha256)
-      .first<{ id: string; r2_key: string | null; uploaded: number }>();
+      .first<{ id: string; r2_key: string | null; uploaded: number; trashed_at: number | null; deleted_at: number | null }>();
+
+    const allowRestore = body.restore !== false;
+    if (
+      existingByHash &&
+      !allowRestore &&
+      (existingByHash.trashed_at !== null || existingByHash.deleted_at !== null)
+    ) {
+      return json(
+        {
+          id: existingByHash.id,
+          sha256,
+          r2Key: existingByHash.r2_key ?? `${userId}/${sha256}`,
+          uploaded: existingByHash.uploaded === 1,
+          skippedDeleted: true,
+        },
+        200,
+      );
+    }
 
     const bookId = existingByHash?.id ?? requestedId ?? newId();
     const r2Key = existingByHash?.r2_key ?? `${userId}/${sha256}`;
@@ -160,37 +231,75 @@ export async function handleBooksRoutes(
     const workKey = optStr(body.workKey, 200).trim();
     const search = `${title} ${author} ${name}`.toLowerCase();
 
-    await db
-      .prepare(
-        `INSERT INTO books (id, user_id, sha256, title, author, name, format, pages, characters, work_key, r2_key, size_bytes, uploaded, search, created_at, updated_at, deleted_at, trashed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, NULL, NULL)
-         ON CONFLICT(user_id, sha256) DO UPDATE SET
-           title = excluded.title, author = excluded.author, name = excluded.name,
-           format = excluded.format, pages = COALESCE(excluded.pages, books.pages),
-           characters = COALESCE(excluded.characters, books.characters),
-           work_key = CASE WHEN excluded.work_key != '' THEN excluded.work_key ELSE books.work_key END,
-           search = excluded.search, trashed_at = NULL, deleted_at = NULL, updated_at = excluded.updated_at`,
-      )
-      .bind(
-        bookId,
-        userId,
-        sha256,
-        title,
-        author,
-        name,
-        format,
-        num(body.pages),
-        num(body.characters),
-        workKey,
-        r2Key,
-        search,
-        ts,
-        ts,
-      )
-      .run();
+    try {
+      await db
+        .prepare(
+          `INSERT INTO books (id, user_id, sha256, title, author, name, format, pages, characters, work_key, r2_key, size_bytes, uploaded, search, created_at, updated_at, deleted_at, trashed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, NULL, NULL)
+           ON CONFLICT(user_id, sha256) DO UPDATE SET
+             title = excluded.title, author = excluded.author, name = excluded.name,
+             format = excluded.format, pages = COALESCE(excluded.pages, books.pages),
+             characters = COALESCE(excluded.characters, books.characters),
+             work_key = CASE WHEN excluded.work_key != '' THEN excluded.work_key ELSE books.work_key END,
+             search = excluded.search, trashed_at = NULL, deleted_at = NULL, updated_at = excluded.updated_at`,
+        )
+        .bind(
+          bookId,
+          userId,
+          sha256,
+          title,
+          author,
+          name,
+          format,
+          num(body.pages),
+          num(body.characters),
+          workKey,
+          r2Key,
+          search,
+          ts,
+          ts,
+        )
+        .run();
+    } catch (err) {
+      if (!isMissingWorkKeyError(err)) throw err;
+      await db
+        .prepare(
+          `INSERT INTO books (id, user_id, sha256, title, author, name, format, pages, characters, r2_key, size_bytes, uploaded, search, created_at, updated_at, deleted_at, trashed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, NULL, NULL)
+           ON CONFLICT(user_id, sha256) DO UPDATE SET
+             title = excluded.title, author = excluded.author, name = excluded.name,
+             format = excluded.format, pages = COALESCE(excluded.pages, books.pages),
+             characters = COALESCE(excluded.characters, books.characters),
+             search = excluded.search, trashed_at = NULL, deleted_at = NULL, updated_at = excluded.updated_at`,
+        )
+        .bind(
+          bookId,
+          userId,
+          sha256,
+          title,
+          author,
+          name,
+          format,
+          num(body.pages),
+          num(body.characters),
+          r2Key,
+          search,
+          ts,
+          ts,
+        )
+        .run();
+    }
 
     await recordSyncEvent(env, ctx, userId, "book", bookId, bookId, ts);
-    return json({ id: bookId, sha256, r2Key }, 201);
+    return json(
+      {
+        id: bookId,
+        sha256,
+        r2Key,
+        uploaded: existingByHash?.uploaded === 1 && existingByHash.deleted_at === null,
+      },
+      201,
+    );
   }
 
   // -- REST sync: GET /api/books ------------------------------------------
@@ -542,34 +651,14 @@ export async function handleBooksRoutes(
 
   // -- Native BookBridge Library compat routes ----------------------------
   if (path === "/api/library" && method === "GET") {
-    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const q = url.searchParams.get("q") ?? "";
     const trashParam = url.searchParams.get("trash") ?? "0";
     if (trashParam !== "0" && trashParam !== "1") return fail("Некорректный фильтр корзины.", 400);
-    const trashedCond = trashParam === "1" ? "b.trashed_at IS NOT NULL" : "b.trashed_at IS NULL";
-    const rows = q
-      ? await db
-          .prepare(
-            `SELECT b.*, r.location AS location, r.progress AS progress
-             FROM books b
-             LEFT JOIN reading_state r ON r.user_id = b.user_id AND r.book_id = b.id
-             WHERE b.user_id = ? AND b.deleted_at IS NULL AND ${trashedCond}
-               AND (b.search LIKE ? OR lower(b.title) LIKE ? OR lower(b.author) LIKE ? OR lower(b.name) LIKE ?)
-             ORDER BY COALESCE(b.opened_at, b.updated_at) DESC, b.created_at DESC, b.id ASC LIMIT 2000`,
-          )
-          .bind(userId, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`)
-          .all<BookRow>()
-      : await db
-          .prepare(
-            `SELECT b.*, r.location AS location, r.progress AS progress
-             FROM books b
-             LEFT JOIN reading_state r ON r.user_id = b.user_id AND r.book_id = b.id
-             WHERE b.user_id = ? AND b.deleted_at IS NULL AND ${trashedCond}
-             ORDER BY COALESCE(b.opened_at, b.updated_at) DESC, b.created_at DESC, b.id ASC LIMIT 2000`,
-          )
-          .bind(userId)
-          .all<BookRow>();
+    return json({ books: await listBooksForUser(db, userId, { trash: trashParam === "1", query: q }) });
+  }
 
-    return json({ books: (rows.results ?? []).map(toPublicBook) });
+  if (path === "/api/library/hashes" && method === "GET") {
+    return json({ hashes: await listKnownCloudBookHashes(db, userId) });
   }
 
   if (path === "/api/library/book" && method === "GET") {
@@ -677,15 +766,27 @@ export async function handleBooksRoutes(
     const characters = num(body?.characters);
     const workKey = typeof body?.workKey === "string" ? body.workKey.trim().slice(0, 200) : null;
     const search = `${title} ${author} ${row.name}`.toLowerCase();
-    await db
-      .prepare(
-        `UPDATE books SET title = ?, author = ?, search = ?,
-         pages = COALESCE(?, pages), characters = COALESCE(?, characters),
-         work_key = COALESCE(?, work_key), updated_at = ?
-         WHERE user_id = ? AND id = ?`,
-      )
-      .bind(title, author, search, pages, characters, workKey, ts, userId, id)
-      .run();
+    try {
+      await db
+        .prepare(
+          `UPDATE books SET title = ?, author = ?, search = ?,
+           pages = COALESCE(?, pages), characters = COALESCE(?, characters),
+           work_key = COALESCE(?, work_key), updated_at = ?
+           WHERE user_id = ? AND id = ?`,
+        )
+        .bind(title, author, search, pages, characters, workKey, ts, userId, id)
+        .run();
+    } catch (err) {
+      if (!isMissingWorkKeyError(err)) throw err;
+      await db
+        .prepare(
+          `UPDATE books SET title = ?, author = ?, search = ?,
+           pages = COALESCE(?, pages), characters = COALESCE(?, characters), updated_at = ?
+           WHERE user_id = ? AND id = ?`,
+        )
+        .bind(title, author, search, pages, characters, ts, userId, id)
+        .run();
+    }
 
     await recordSyncEvent(env, ctx, userId, "book", id, id, ts);
     const updated = await queryBookWithState(db, userId, id);

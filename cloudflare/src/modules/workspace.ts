@@ -19,7 +19,7 @@ export async function handleWorkspaceAssets(request: Request, env: AppEnv, url: 
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   const path = url.pathname;
 
-  if (path === "/") {
+  if (path === "/" || path === "/cloud/index.html") {
     const html = await fetchAssetHtml(env, request, "/cloud/index.html");
     if (html !== null) return htmlResponse(html, WORKSPACE_CSP, true);
   }
@@ -36,6 +36,8 @@ export async function handleWorkspaceAssets(request: Request, env: AppEnv, url: 
       headers.set("x-content-type-options", "nosniff");
       if (path === "/sw.js") {
         headers.set("cache-control", "no-cache");
+      } else if (path.startsWith("/cloud/assets/")) {
+        headers.set("cache-control", "public, max-age=31536000, immutable");
       }
       return new Response(asset.body, { status: asset.status, headers });
     }

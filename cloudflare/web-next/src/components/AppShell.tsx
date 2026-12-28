@@ -53,7 +53,11 @@ export function AppShell(): JSX.Element {
       id="toast"
       role="status"
       aria-live="polite"
-      class="fixed bottom-22 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-xs font-semibold shadow-lg max-w-[92vw] flex items-center gap-3"
+      class={
+        readingBook
+          ? "fixed top-[calc(0.65rem+env(safe-area-inset-top,0px))] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-xs font-semibold shadow-lg max-w-[min(22rem,70vw)] flex items-center gap-3 pointer-events-none"
+          : "fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-xs font-semibold shadow-lg max-w-[92vw] flex items-center gap-3"
+      }
       style={{ background: "var(--color-ink)", color: "var(--color-surface)" }}
     >
       <span class="truncate">{toast}</span>
@@ -61,7 +65,7 @@ export function AppShell(): JSX.Element {
         <button
           id="toastActionBtn"
           type="button"
-          class="font-bold underline shrink-0 cursor-pointer border-0 bg-transparent p-0 text-xs"
+          class="font-bold underline shrink-0 cursor-pointer border-0 bg-transparent p-0 text-xs pointer-events-auto"
           style={{ color: "var(--color-primary-soft)" }}
           onClick={() => {
             const act = toastAction.run;

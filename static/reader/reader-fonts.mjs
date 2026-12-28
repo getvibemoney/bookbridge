@@ -1,6 +1,6 @@
 // Uploaded fonts for book text only. Chapter CSP allows fonts from blob: and data: alone, so the bytes are fetched here
 // and reach the chapter as a blob URL; the interface document never receives a @font-face.
-const installed=new WeakSet(),ID=/^[a-f0-9]{64}$/;
+const installed=new WeakSet(),ID=/^[a-f0-9]{32,64}$/;
 
 const faceCss=(family,url,css)=>`@font-face{font-family:"${family}";src:url("${url}") format("${css}");font-display:swap;}`;
 
@@ -19,7 +19,8 @@ export async function install({addon}){
         if(!response.ok)throw Error(L.error);
         url=URL.createObjectURL(await response.blob());urls.set(font.id,url);
       }
-      row.face=faceCss(family,url,font.css);
+      const cssFmt=font.css||(font.format==='ttf'?'truetype':font.format==='otf'?'opentype':font.format||'woff2');
+      row.face=faceCss(family,url,cssFmt);
     }};
     return row;
   }
@@ -28,9 +29,14 @@ export async function install({addon}){
     fonts=list.filter(font=>ID.test(font?.id));
     rows=fonts.map(font=>rows.find(row=>row.source.id===font.id)||toRow(font));
     for(const [id,url] of urls)if(!fonts.some(font=>font.id===id)){URL.revokeObjectURL(url);urls.delete(id);}
+    try{if(window.parent&&window.parent!==window)window.parent.__BOOKBRIDGE_CUSTOM_FONTS__=fonts;}catch{}
     rendered();
   }
-  try{accept((await bridge.request('/api/reader_fonts/list',undefined,L.error)).fonts);}
+  try{
+    let preloaded=null;
+    try{if(window.parent&&window.parent!==window&&Array.isArray(window.parent.__BOOKBRIDGE_CUSTOM_FONTS__))preloaded=window.parent.__BOOKBRIDGE_CUSTOM_FONTS__;}catch{preloaded=null;}
+    accept(preloaded!==null?preloaded:(await bridge.request('/api/reader_fonts/list',undefined,L.error)).fonts);
+  }
   catch(error){console.warn('Reader fonts load failed:',error.name);failed=true;}
 
   function panel({select,refresh,current}){

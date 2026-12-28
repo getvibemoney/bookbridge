@@ -94,7 +94,13 @@ try{
   syncProgress();
   $('message').textContent=appearanceWarning;
   window.dispatchEvent(new CustomEvent(window.BookBridge.events.location,{detail:{location:{type:'pdf_page',value:viewer.currentPageNumber-1},caption:L.page+' '+viewer.currentPageNumber}}));
-  if(typeof prefetchBookToCache==='function')void prefetchBookToCache(url,{cacheName:cfg.cache?.name,maxBytes:cfg.cache?.max_book_bytes,maxEntries:cfg.cache?.max_entries});
+  if(typeof prefetchBookToCache==='function'){
+   const maxPdfPrefetch=Math.min(cfg.cache?.max_book_bytes||64*1024*1024,24*1024*1024);
+   const bgTimer=setTimeout(()=>{
+    void prefetchBookToCache(url,{cacheName:cfg.cache?.name,maxBytes:maxPdfPrefetch,maxEntries:cfg.cache?.max_entries});
+   },5000);
+   window.addEventListener('pagehide',()=>clearTimeout(bgTimer),{once:true});
+  }
  });
  let hasSearchHighlights=false,searchJumpPending=false;
  const clearSearchHighlights=()=>{if(!hasSearchHighlights)return;hasSearchHighlights=false;searchJumpPending=false;eventBus.dispatch('findbarclose',{source:window});};

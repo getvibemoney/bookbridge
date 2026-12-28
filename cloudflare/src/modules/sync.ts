@@ -4,6 +4,9 @@ import { encryptSecret, generatePatToken } from "../core/crypto";
 import { recordSyncEvent } from "../core/sync-log";
 import { translateText } from "../adapters/translate";
 import { getEffectiveQuotaBytes, getUserStorageUsed } from "../adapters/storage-r2";
+import { listBooksForUser, listKnownCloudBookHashes } from "./books";
+import { listShelvesWithBooks } from "./shelves";
+import { getMergedAppearance, getReaderPreferences, listReaderFonts } from "./reader";
 import {
   asObject,
   fail,
@@ -16,6 +19,75 @@ import {
   safeDecode,
   str,
 } from "../core/http";
+
+export async function getUserAiConfig(db: D1Database, userId: string) {
+  const row = await db
+    .prepare(
+      "SELECT provider, base_url AS baseUrl, model, api_key_enc AS apiKeyEnc, source_lang AS sourceLang, target_lang AS targetLang FROM user_ai_config WHERE user_id = ?",
+    )
+    .bind(userId)
+    .first<{
+      provider: string;
+      baseUrl: string;
+      model: string;
+      apiKeyEnc: string;
+      sourceLang: string;
+      targetLang: string;
+    }>();
+  return {
+    provider: row?.provider || "workers_ai",
+    baseUrl: row?.baseUrl || "",
+    model: row?.model || "",
+    hasApiKey: Boolean(row?.apiKeyEnc),
+    sourceLang: row?.sourceLang || BOOKBRIDGE_CONFIG.translation.source,
+    targetLang: row?.targetLang || BOOKBRIDGE_CONFIG.translation.target,
+    languages: BOOKBRIDGE_CONFIG.languages,
+  };
+}
+
+/**
+ * Single-round-trip startup payload replacing 7 sequential/burst API requests
+ * (/api/auth/get-session + /api/me + /api/cloud/status + /api/library + /api/shelves +
+ * /api/reader/appearance + /api/ai/config + /api/reader/preferences + /api/reader_fonts/list).
+ */
+export async function buildBootstrapPayload(env: AppEnv, userId: string) {
+  const db = env.DB;
+  const [user, books, cloudHashes, shelves, used, quota, cursorRow, appearance, aiConfig, readerPreferences, customFonts] =
+    await Promise.all([
+      db
+        .prepare(
+          "SELECT id, name, email, email_verified AS emailVerified, image, role, storage_quota_bytes AS storageQuotaBytes, created_at AS createdAt, updated_at AS updatedAt FROM user WHERE id = ?",
+        )
+        .bind(userId)
+        .first(),
+      listBooksForUser(db, userId, { trash: false }),
+      listKnownCloudBookHashes(db, userId),
+      listShelvesWithBooks(db, userId),
+      getUserStorageUsed(env, userId),
+      getEffectiveQuotaBytes(env, userId),
+      db
+        .prepare("SELECT last_seq AS lastSeq FROM user_sync_cursor WHERE user_id = ?")
+        .bind(userId)
+        .first<{ lastSeq: number }>(),
+      getMergedAppearance(db, userId),
+      getUserAiConfig(db, userId),
+      getReaderPreferences(db, userId),
+      listReaderFonts(db, userId),
+    ]);
+  return {
+    authenticated: true as const,
+    user: user ?? null,
+    books,
+    cloudHashes,
+    shelves,
+    storage: { usedBytes: used, quotaBytes: quota },
+    syncCursor: cursorRow?.lastSeq ?? 0,
+    appearance,
+    aiConfig,
+    readerPreferences,
+    customFonts,
+  };
+}
 
 export async function handleSyncAndCloudRoutes(
   request: Request,
@@ -153,28 +225,7 @@ export async function handleSyncAndCloudRoutes(
 
   if (path === "/api/ai/config") {
     if (method === "GET") {
-      const row = await db
-        .prepare(
-          "SELECT provider, base_url AS baseUrl, model, api_key_enc AS apiKeyEnc, source_lang AS sourceLang, target_lang AS targetLang FROM user_ai_config WHERE user_id = ?",
-        )
-        .bind(userId)
-        .first<{
-          provider: string;
-          baseUrl: string;
-          model: string;
-          apiKeyEnc: string;
-          sourceLang: string;
-          targetLang: string;
-        }>();
-      return json({
-        provider: row?.provider || "workers_ai",
-        baseUrl: row?.baseUrl || "",
-        model: row?.model || "",
-        hasApiKey: Boolean(row?.apiKeyEnc),
-        sourceLang: row?.sourceLang || BOOKBRIDGE_CONFIG.translation.source,
-        targetLang: row?.targetLang || BOOKBRIDGE_CONFIG.translation.target,
-        languages: BOOKBRIDGE_CONFIG.languages,
-      });
+      return json(await getUserAiConfig(db, userId));
     }
     if (method === "PUT") {
       const body = await asObject(request);

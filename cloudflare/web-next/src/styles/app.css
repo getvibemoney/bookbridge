@@ -95,11 +95,20 @@ body[data-view="read"][data-reader-frame="true"] {
 #app .bb-show-compact {
   display: inline;
 }
+#app .bb-hide-xs {
+  display: none;
+}
+@media (min-width: 23.75rem) {
+  #app .bb-hide-xs {
+    display: inline;
+  }
+}
 @media (min-width: 40rem) {
   #app .bb-hide-compact {
     display: inline;
   }
-  #app .bb-show-compact {
+  #app .bb-show-compact,
+  #app .bb-hide-xs {
     display: none;
   }
 }
@@ -265,7 +274,7 @@ body[data-view="read"][data-reader-frame="true"] {
   border-color: var(--color-primary);
 }
 
-#app .bb-book-card > button.bb-cover-btn {
+#app .bb-book-card button.bb-cover-btn {
   display: flex;
   flex-direction: column;
   align-items: stretch;

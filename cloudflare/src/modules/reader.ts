@@ -76,7 +76,7 @@ function appearanceAddon() {
   return BOOKBRIDGE_CONFIG.ui.reader.addons.find((a) => a.id === "appearance")!;
 }
 
-async function getMergedAppearance(db: D1Database, userId: string) {
+export async function getMergedAppearance(db: D1Database, userId: string) {
   const addon = appearanceAddon() as unknown as {
     defaults: Record<string, unknown>;
     themes: Array<{ id: string }>;
@@ -132,6 +132,43 @@ async function getMergedAppearance(db: D1Database, userId: string) {
     overrides: validOverrides,
     tokens: APPEARANCE_TOKENS,
   };
+}
+
+export async function getReaderPreferences(db: D1Database, userId: string) {
+  const r = BOOKBRIDGE_CONFIG.ui.reader;
+  const saved = await db
+    .prepare("SELECT value_json AS valueJson FROM user_settings WHERE user_id = ? AND key = 'reader_prefs'")
+    .bind(userId)
+    .first<{ valueJson: string }>();
+  let mode = r.default_mode as string;
+  let spread = r.default_spread as string;
+  if (saved?.valueJson) {
+    try {
+      const parsed = JSON.parse(saved.valueJson) as { mode?: string; spread?: string };
+      if (parsed.mode && r.modes.some((m) => m.id === parsed.mode)) mode = parsed.mode;
+      if (parsed.spread && r.spreads.some((s) => s.id === parsed.spread)) spread = parsed.spread;
+    } catch {
+      // Keep configured defaults.
+    }
+  }
+  return {
+    sheets: BOOKBRIDGE_CONFIG.ui.sheets,
+    reader: r,
+    mode,
+    spread,
+    selection_limit: BOOKBRIDGE_CONFIG.ui.quick_translation.max_chars,
+    location_protocol: LOCATION_PROTOCOL,
+  };
+}
+
+export async function listReaderFonts(db: D1Database, userId: string) {
+  const rows = await db
+    .prepare(
+      "SELECT id, name, family, format, size_bytes AS sizeBytes FROM reader_fonts WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at ASC",
+    )
+    .bind(userId)
+    .all();
+  return rows.results ?? [];
 }
 
 async function applyOrderedLocation(
@@ -472,30 +509,8 @@ export async function handleReaderRoutes(
   // -- /api/reader/preferences --------------------------------------------
   if (path === "/api/reader/preferences") {
     const r = BOOKBRIDGE_CONFIG.ui.reader;
-    const saved = await db
-      .prepare("SELECT value_json AS valueJson FROM user_settings WHERE user_id = ? AND key = 'reader_prefs'")
-      .bind(userId)
-      .first<{ valueJson: string }>();
-    let mode = r.default_mode as string;
-    let spread = r.default_spread as string;
-    if (saved?.valueJson) {
-      try {
-        const parsed = JSON.parse(saved.valueJson) as { mode?: string; spread?: string };
-        if (parsed.mode && r.modes.some((m) => m.id === parsed.mode)) mode = parsed.mode;
-        if (parsed.spread && r.spreads.some((s) => s.id === parsed.spread)) spread = parsed.spread;
-      } catch {
-        // Keep configured defaults.
-      }
-    }
     if (method === "GET") {
-      return json({
-        sheets: BOOKBRIDGE_CONFIG.ui.sheets,
-        reader: r,
-        mode,
-        spread,
-        selection_limit: BOOKBRIDGE_CONFIG.ui.quick_translation.max_chars,
-        location_protocol: LOCATION_PROTOCOL,
-      });
+      return json(await getReaderPreferences(db, userId));
     }
     if (method === "POST") {
       const body = await asObject(request);
@@ -731,13 +746,7 @@ export async function handleReaderRoutes(
 
   // -- /api/reader_fonts/* ------------------------------------------------
   if (path === "/api/reader_fonts/list" && method === "GET") {
-    const rows = await db
-      .prepare(
-        "SELECT id, name, family, format, size_bytes AS sizeBytes FROM reader_fonts WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at ASC",
-      )
-      .bind(userId)
-      .all();
-    return json({ fonts: rows.results ?? [] });
+    return json({ fonts: await listReaderFonts(db, userId) });
   }
 
   if (path === "/api/reader_fonts/upload" && method === "POST") {

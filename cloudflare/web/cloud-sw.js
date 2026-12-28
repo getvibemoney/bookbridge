@@ -1,6 +1,8 @@
 // BookBridge Cloud Service Worker — caches static shell & reader assets; never caches /api/, /cabinet, or user files.
 
 const CACHE_NAME = "bookbridge-cloud-{{CACHE_VERSION}}";
+const SHELL_CACHE_PREFIX = "bookbridge-cloud-";
+const USER_CACHES = ["bookbridge-books-v1", "bookbridge-covers-v1"];
 const PRECACHE = {{PRECACHE_JSON}};
 
 self.addEventListener("install", (event) => {
@@ -13,7 +15,13 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith(SHELL_CACHE_PREFIX) && k !== CACHE_NAME)
+            .map((k) => caches.delete(k)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });
@@ -21,7 +29,7 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("message", (event) => {
   if (event.data?.type === "clear-user-cache") {
     event.waitUntil(
-      caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))),
+      Promise.all(USER_CACHES.map((k) => caches.delete(k))),
     );
   }
 });

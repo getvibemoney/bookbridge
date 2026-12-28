@@ -13,7 +13,7 @@ import { handleReaderRoutes } from "./modules/reader";
 import { handleAnnotationsRoutes } from "./modules/annotations";
 import { handleBookmarksRoutes } from "./modules/bookmarks";
 import { handleTrainerRoutes } from "./modules/trainer";
-import { handleSyncAndCloudRoutes } from "./modules/sync";
+import { buildBootstrapPayload, handleSyncAndCloudRoutes } from "./modules/sync";
 
 export { UserSyncDO } from "./do/user-sync";
 
@@ -103,6 +103,13 @@ async function handle(request: Request, env: AppEnv, ctx: ExecutionContext | nul
 
   const catalogResp = await handleCatalogRoutes(request, url);
   if (catalogResp) return catalogResp;
+
+  if (path === "/api/bootstrap" && method === "GET") {
+    const authCtx = await resolveAuthUser(env, ctx, request);
+    if (!authCtx) return json({ authenticated: false });
+    if (authCtx.banned) return fail("Аккаунт заблокирован.", 403);
+    return json(await buildBootstrapPayload(env, authCtx.userId));
+  }
 
   const authCtx = await resolveAuthUser(env, ctx, request);
   if (!authCtx) return fail("Authentication required.", 401);

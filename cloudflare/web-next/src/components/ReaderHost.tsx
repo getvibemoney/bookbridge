@@ -8,6 +8,8 @@ import { SelectionPopover, type SelectionPayload } from "./SelectionPopover";
 import {
   activeTabSignal,
   adapterSignal,
+  hasRecentLocalWrite,
+  patchLocalBookProgress,
   readingBookSignal,
   readingTargetSignal,
   recordLocalReadingWrite,
@@ -28,6 +30,7 @@ const FALLBACK_EVENTS: Record<string, string> = {
 declare global {
   interface Window {
     __BOOKBRIDGE_LOCAL_FETCH__?: ((url: string, init?: RequestInit) => Promise<Response>) | null;
+    __BOOKBRIDGE_ACTIVE_BOOK__?: BookRecord | null;
   }
 }
 
@@ -77,6 +80,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
       ? (url: string, init?: RequestInit) => adapter.handleApiRequest!(url, init)
       : null;
     window.__BOOKBRIDGE_LOCAL_FETCH__ = localFetchFn;
+    window.__BOOKBRIDGE_ACTIVE_BOOK__ = hasRecentLocalWrite(book.id) ? null : book;
 
     const frame = frameRef.current;
     if (!frame) return;
@@ -134,6 +138,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         recordLocalReadingWrite(book.id);
         const nextPage = d.page!;
         const totalPages = Number.isInteger(d.total) && (d.total ?? 0) > 0 ? d.total : undefined;
+        patchLocalBookProgress(book.id, { position: nextPage, ...(totalPages ? { pages: totalPages } : {}) });
         window.clearTimeout(posTimer);
         posTimer = window.setTimeout(() => {
           recordLocalReadingWrite(book.id);
@@ -150,6 +155,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         }
         lastProgressRef.current = val;
         recordLocalReadingWrite(book.id);
+        patchLocalBookProgress(book.id, { progress: val });
         window.clearTimeout(progTimer);
         progTimer = window.setTimeout(() => {
           recordLocalReadingWrite(book.id);
@@ -198,6 +204,9 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
       window.clearTimeout(posTimer);
       window.clearTimeout(progTimer);
       window.removeEventListener("message", onMessage);
+      if (window.__BOOKBRIDGE_ACTIVE_BOOK__?.id === book.id) {
+        window.__BOOKBRIDGE_ACTIVE_BOOK__ = null;
+      }
       // Keep local fetch bridge alive briefly during iframe pagehide so final position flush lands in IndexedDB instead of leaking to Cloud Worker.
       if (localFetchFn) {
         window.setTimeout(() => {

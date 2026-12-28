@@ -233,12 +233,20 @@ try {
     maxBytes: cfg.cache?.max_book_bytes,
     maxEntries: cfg.cache?.max_entries,
   };
+  let preloadedBook = null;
+  try {
+    if (window.parent && window.parent !== window && window.parent.__BOOKBRIDGE_ACTIVE_BOOK__?.id === bookId) {
+      preloadedBook = window.parent.__BOOKBRIDGE_ACTIVE_BOOK__;
+    }
+  } catch {
+    preloadedBook = null;
+  }
   const bookFetchPromise = early
     ? early.then((r) => (r && r.ok ? r : fetchBookCached(fetchUrl, cacheOpts)))
     : fetchBookCached(fetchUrl, cacheOpts);
   const [br, lr, session] = await Promise.all([
     bookFetchPromise,
-    kind === 'source'
+    kind === 'source' && !preloadedBook
       ? fetch(`/api/library/book?id=${bookId}`, { credentials: 'same-origin' }).catch(() => null)
       : Promise.resolve(null),
     sessionPromise,
@@ -285,7 +293,14 @@ try {
   if (typeof requestedCfi === 'string' && /^epubcfi\(.+\)$/.test(requestedCfi)) {
     savedCfi = requestedCfi;
   }
-  if (lr) {
+  if (preloadedBook) {
+    if (typeof preloadedBook.opened === 'number' && Number.isFinite(preloadedBook.opened)) {
+      serverOpenedMs = preloadedBook.opened > 1e12 ? preloadedBook.opened : preloadedBook.opened * 1000;
+    }
+    if (!savedCfi && preloadedBook.location?.type === 'epub_cfi' && typeof preloadedBook.location.value === 'string' && preloadedBook.location.value) {
+      savedCfi = preloadedBook.location.value;
+    }
+  } else if (lr) {
     if (lr.ok) {
       const d = await lr.json();
       if (typeof d?.opened === 'number' && Number.isFinite(d.opened)) {
@@ -298,15 +313,21 @@ try {
       saveBlocked = true;
       notice(L.error + 'HTTP ' + lr.status);
     } else {
-      throw Error('HTTP ' + lr.status);
+      console.warn('Book metadata load failed with HTTP', lr.status);
     }
   }
-  // Prefer an unsynced local position ONLY when it is newer than the server's last opened timestamp (or server has no CFI).
+  // Prefer local position whenever it is strictly newer than the server/preloaded opened timestamp
+  // (including synced writes during rapid close -> reopen before library refresh completes), or when server has no CFI.
   if (!requestedCfi && kind === 'source' && !saveBlocked) {
     try {
       const rawLocal = localStorage.getItem('bb.loc.' + bookId);
       const localLoc = rawLocal ? JSON.parse(rawLocal) : null;
-      const isNewerLocal = Boolean(localLoc && !localLoc.synced && typeof localLoc.ts === 'number' && localLoc.ts > serverOpenedMs);
+      const isNewerLocal = Boolean(
+        localLoc &&
+          typeof localLoc.ts === 'number' &&
+          localLoc.ts > serverOpenedMs &&
+          (!localLoc.synced || Boolean(preloadedBook)),
+      );
       if (localLoc && typeof localLoc.value === 'string' && /^epubcfi\(.+\)$/.test(localLoc.value) && (!savedCfi || isNewerLocal)) {
         savedCfi = localLoc.value;
       }

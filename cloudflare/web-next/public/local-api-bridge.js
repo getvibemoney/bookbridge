@@ -29,19 +29,36 @@
           reqInit = {
             method: input.method,
             headers: input.headers,
+            credentials: input.credentials,
+            signal: input.signal,
           };
+          if (input.method !== "GET" && input.method !== "HEAD" && input.body !== null) {
+            reqInit.body = input.body;
+          }
         }
         return Promise.resolve(localFetch(resolved.pathname + resolved.search, reqInit)).then(function (resp) {
-          if (resp.status === 204 || (reqInit && String(reqInit.method || "").toUpperCase() === "HEAD")) {
+          var isHead = Boolean(reqInit && String(reqInit.method || "").toUpperCase() === "HEAD");
+          if (resp.status === 204 || resp.status === 205 || resp.status === 304 || isHead) {
             return new Response(null, {
               status: resp.status,
               statusText: resp.statusText,
               headers: resp.headers,
             });
           }
-          // Re-wrap in the iframe's own Response/Uint8Array realm so PDF.js instanceof Uint8Array succeeds.
-          return resp.arrayBuffer().then(function (buf) {
-            return new Response(buf, {
+          var ct = (resp.headers.get("content-type") || "").toLowerCase();
+          // PDF.js Range chunks & PDF payloads need iframe-realm ArrayBuffer/Uint8Array;
+          // large EPUB/FB2/MOBI/CBZ files stay file-backed as Blob to avoid doubling RAM.
+          if (resp.status === 206 || ct.indexOf("application/pdf") !== -1) {
+            return resp.arrayBuffer().then(function (buf) {
+              return new Response(buf, {
+                status: resp.status,
+                statusText: resp.statusText,
+                headers: resp.headers,
+              });
+            });
+          }
+          return resp.blob().then(function (blob) {
+            return new Response(blob, {
               status: resp.status,
               statusText: resp.statusText,
               headers: resp.headers,

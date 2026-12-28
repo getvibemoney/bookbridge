@@ -220,13 +220,18 @@ export async function install({addon,reader}){
 
   body.append(status,choices('theme',L.theme,swatch));
   if(reflowable)body.append(choices('font',L.font));
-  body.append(tapLockRow,vSliders,section(L.size,size),quickTiles,section(L.sheet,sheet));
+  body.append(vSliders,quickTiles,section(L.sheet,sheet));
+  const more=make('details',null,'reader-more-settings');
+  const moreSummary=make('summary',reflowable?(L.more_settings||'Точная типографика и навигация'):(L.more_settings_fixed||'Дополнительные настройки'),'reader-more-summary');
+  const moreBody=make('div',null,'reader-more-body');
+  moreBody.append(section(L.size,size),tapLockRow);
   if(reflowable){
-    if(custom)body.append(custom.panel({select:id=>change('font',id??defaults.font),current:()=>values.font,refresh(){groups.find(g=>g.key==='font').fill();sync();}}));
-    body.append(choices('spacing',L.spacing),choices('margin',L.margin),choices('align',L.align),hyphenRow);
-    if(anchors)body.append(anchorRow,make('p',anchors.labels.hint,'reader-setting-hint'));
+    if(custom)moreBody.append(custom.panel({select:id=>change('font',id??defaults.font),current:()=>values.font,refresh(){groups.find(g=>g.key==='font').fill();sync();}}));
+    moreBody.append(choices('spacing',L.spacing),choices('margin',L.margin),choices('align',L.align),hyphenRow);
+    if(anchors)moreBody.append(anchorRow,make('p',anchors.labels.hint,'reader-setting-hint'));
   }else body.append(make('p',L.fixed_hint,'reader-setting-hint'));
-  body.append(reset);document.body.append(dialog);
+  more.append(moreSummary,moreBody);
+  body.append(more,reset);document.body.append(dialog);
 
   const open=icon('type',L.open);open.id='appearanceToggle';open.setAttribute('aria-haspopup','dialog');open.setAttribute('aria-controls','readerAppearance');
   open.dataset.tabLabel=L.open;

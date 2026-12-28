@@ -756,10 +756,26 @@ $("revokeOthers").onclick = async () => {
 };
 
 $("signOut").onclick = async () => {
+  const prevUid = user?.id;
   try {
     await api("/api/auth/sign-out", {});
   } catch {
     // Ignore if already signed out.
+  }
+  try {
+    localStorage.removeItem("bookbridge.lastMode");
+    localStorage.removeItem("bookbridge.lastUser");
+    localStorage.removeItem("bookbridge.appearanceCache");
+    localStorage.removeItem("bookbridge.reader.preferences.v1");
+    if (prevUid) {
+      localStorage.removeItem(`bookbridge.booksCache:${prevUid}`);
+      localStorage.removeItem(`bookbridge.shelvesCache:${prevUid}`);
+    }
+  } catch {
+    // Ignore storage restrictions.
+  }
+  if (navigator.serviceWorker?.controller) {
+    navigator.serviceWorker.controller.postMessage({ type: "clear-user-cache" });
   }
   user = null;
   render();
@@ -801,8 +817,7 @@ async function init() {
   } else if (window.location.hash === "#signup") {
     showAuthView("signup");
   }
-  await loadConfig();
-  await loadSession();
+  await Promise.all([loadConfig(), loadSession()]);
 }
 
 void init();
