@@ -142,8 +142,36 @@ try{
   else viewer.currentScaleValue='page-fit';
   rememberScale();
  });
- const zoom=createReaderZoom({reader:cfg,min:cfg.navigation.pdf_zoom_min,max:cfg.navigation.pdf_zoom_max,current:()=>viewer.currentScale,canWheel:()=>curMode==='pages',isEnabled:isZoomGesturesEnabled,
-  apply:(value,x,y)=>{const box=vc.getBoundingClientRect(),origin=Number.isFinite(x)&&Number.isFinite(y)?[x-box.left,y-box.top]:undefined;viewer.updateScale({scaleFactor:value/viewer.currentScale,drawingDelay:Math.min(cfg.zoom.settle_ms,150),origin});syncZoomedState();},settle:rememberScale,reset:()=>{session.set('scale',null);applyMode();}});
+ let pinchBaseScale=0,pinchTargetScale=0,pinchOrigin=null,pinchRaf=0,pinchPreview=false;
+ const clearPdfPinch=()=>{if(pinchRaf){cancelAnimationFrame(pinchRaf);pinchRaf=0;}if(!pinchPreview)return;pinchPreview=false;const el=$('viewer');el.style.transform='';el.style.transformOrigin='';el.style.willChange='';};
+ const commitPdfPinch=(finalScale,x,y)=>{
+  clearPdfPinch();
+  if(!Number.isFinite(finalScale)||finalScale<=0)return;
+  const box=vc.getBoundingClientRect(),origin=Number.isFinite(x)&&Number.isFinite(y)?[x-box.left,y-box.top]:pinchOrigin||undefined;
+  viewer.updateScale({scaleFactor:finalScale/viewer.currentScale,drawingDelay:0,origin});
+  syncZoomedState();
+  rememberScale();
+ };
+ const zoom=createReaderZoom({reader:cfg,min:cfg.navigation.pdf_zoom_min,max:cfg.navigation.pdf_zoom_max,current:()=>pinchPreview?pinchTargetScale:viewer.currentScale,canWheel:()=>curMode==='pages',isEnabled:isZoomGesturesEnabled,
+  apply:(value,x,y)=>{
+   if(zoom.pinching){
+    if(!pinchPreview){pinchBaseScale=viewer.currentScale;pinchPreview=true;}
+    pinchTargetScale=value;
+    const box=vc.getBoundingClientRect(),el=$('viewer');
+    pinchOrigin=Number.isFinite(x)&&Number.isFinite(y)?[x-box.left,y-box.top]:[box.width/2,box.height/2];
+    const ratio=Math.max(0.35,Math.min(4,value/Math.max(0.05,pinchBaseScale)));
+    const ox=(pinchOrigin[0]+vc.scrollLeft),oy=(pinchOrigin[1]+vc.scrollTop);
+    if(!pinchRaf){pinchRaf=requestAnimationFrame(()=>{pinchRaf=0;if(!pinchPreview)return;el.style.willChange='transform';el.style.transformOrigin=`${ox}px ${oy}px`;el.style.transform=`translate3d(0,0,0) scale(${ratio})`;});}
+    return;
+   }
+   clearPdfPinch();
+   const box=vc.getBoundingClientRect(),origin=Number.isFinite(x)&&Number.isFinite(y)?[x-box.left,y-box.top]:undefined;
+   viewer.updateScale({scaleFactor:value/viewer.currentScale,drawingDelay:Math.min(cfg.zoom.settle_ms,150),origin});
+   syncZoomedState();
+  },
+  onPinchEnd:(value,x,y)=>commitPdfPinch(value,x,y),
+  settle:()=>{if(pinchPreview)commitPdfPinch(pinchTargetScale);else rememberScale();},
+  reset:()=>{clearPdfPinch();session.set('scale',null);applyMode();}});
  zoom.bind($('readingSurface'));
  try{
   const outline=await doc.getOutline();

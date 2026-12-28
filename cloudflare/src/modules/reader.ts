@@ -143,6 +143,7 @@ async function applyOrderedLocation(
   seq: number,
   locationStr: string | null,
   progress: number,
+  compareProgress = true,
 ) {
   const db = env.DB;
   const ts = nowMs();
@@ -154,7 +155,11 @@ async function applyOrderedLocation(
     .bind(userId, bookId, writer)
     .first<{ seq: number; location: string | null; progress: number }>();
 
-  if (receipt && seq === receipt.seq && (receipt.location !== locationStr || receipt.progress !== progress)) {
+  if (
+    receipt &&
+    seq === receipt.seq &&
+    (receipt.location !== locationStr || (compareProgress && receipt.progress !== progress))
+  ) {
     return { conflict: true as const };
   }
 
@@ -169,7 +174,7 @@ async function applyOrderedLocation(
     };
   }
 
-  await db.batch([
+  const batchRes = await db.batch([
     db
       .prepare(
         `INSERT INTO location_writers (user_id, book_id, writer, seq, location, progress, updated_at)
@@ -185,7 +190,8 @@ async function applyOrderedLocation(
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, book_id) DO UPDATE SET
            location = excluded.location, progress = excluded.progress,
-           writer = excluded.writer, seq = excluded.seq, updated_at = excluded.updated_at`,
+           writer = excluded.writer, seq = excluded.seq, updated_at = excluded.updated_at
+         WHERE excluded.updated_at >= reading_state.updated_at`,
       )
       .bind(userId, bookId, locationStr, progress, writer, seq, ts),
     db
@@ -193,10 +199,13 @@ async function applyOrderedLocation(
       .bind(ts, ts, userId, bookId),
   ]);
 
-  await recordSyncEvent(env, ctx, userId, "reading_state", bookId, bookId, ts);
+  const stateWritten = (batchRes[1]?.meta?.changes ?? 1) > 0;
+  if (stateWritten) {
+    await recordSyncEvent(env, ctx, userId, "reading_state", bookId, bookId, ts);
+  }
   return {
     conflict: false as const,
-    applied: true,
+    applied: stateWritten,
     acceptedSeq: seq,
     acceptedLocation: locationStr,
     acceptedProgress: progress,
@@ -350,21 +359,21 @@ export async function handleReaderRoutes(
       return fail("Укажите книгу и положение.");
     }
     const book = await db
-      .prepare("SELECT b.*, r.location AS location, r.progress AS progress FROM books b LEFT JOIN reading_state r ON r.user_id = b.user_id AND r.book_id = b.id WHERE b.user_id = ? AND b.id = ? AND b.deleted_at IS NULL")
+      .prepare("SELECT b.*, r.location AS location, r.progress AS progress, r.seq AS seq FROM books b LEFT JOIN reading_state r ON r.user_id = b.user_id AND r.book_id = b.id WHERE b.user_id = ? AND b.id = ? AND b.deleted_at IS NULL")
       .bind(userId, bookId)
       .first<Record<string, unknown>>();
     if (!book) return fail("Книга не найдена.", 404);
 
     const locStr = JSON.stringify(body.location);
-    const writer = str(body.writer, 200) ?? "default";
-    const seq = num(body.seq);
     const ordered = body.writer !== undefined || body.seq !== undefined;
+    const writer = ordered ? (str(body.writer, 200) ?? "default") : `auto-${newId()}`;
+    const seq = num(body.seq);
     if (ordered && (seq === null || !Number.isInteger(seq) || seq < 1)) {
       return fail("Неверный номер записи позиции.");
     }
-    const effectiveSeq = seq ?? ((typeof book.seq === "number" ? book.seq : 0) + 1);
+    const effectiveSeq = ordered ? seq! : 1;
     const currentProgress = typeof book.progress === "number" ? book.progress : 0;
-    const res = await applyOrderedLocation(env, ctx, userId, bookId, writer, effectiveSeq, locStr, currentProgress);
+    const res = await applyOrderedLocation(env, ctx, userId, bookId, writer, effectiveSeq, locStr, currentProgress, false);
     if (res.conflict) return fail("Этот номер записи позиции уже использован с другим содержимым.", 409);
 
     const updated = await db

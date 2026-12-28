@@ -49,6 +49,7 @@ export async function install({addon,reader}){
       const start=down;down=null;
       const pt=project(e),now=Date.now();
       if(!start||start.id!==e.pointerId||e.button!==0||now-start.t>maxTime||Math.hypot(pt.x-start.x,pt.y-start.y)>maxMove)return;
+      if(window.__bbPinchEndAt&&now-window.__bbPinchEndAt<250)return;
       if(isTapZonesLocked())return;
       if(e.target.closest?.('a,button,input,textarea,select,[contenteditable],dialog,.selection-menu,.reader-bar,#readerProgress'))return;
       if(hasAnySelection()||document.querySelector('dialog[open]'))return;

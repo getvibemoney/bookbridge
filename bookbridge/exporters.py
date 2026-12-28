@@ -443,7 +443,7 @@ def write_epub(output,document,parts,images,language,split):
     uid='urn:uuid:'+str(uuid.uuid4());title=esc(document['title']);author=document.get('author') or ''
     media=lambda im:'image/jpeg' if Path(im).suffix.lower() in ('.jpg','.jpeg') else 'image/png'
     items=''.join(f'<item id="c{i}" href="{n}" media-type="application/xhtml+xml"/>' for i,n in enumerate(names))+''.join(f'<item id="im{i}" href="images/{i}{Path(im).suffix}" media-type="{media(im)}"/>' for i,im in enumerate(images))
-    style='<style>body{line-height:1.5}img{max-width:100%}p{margin:0 0 1em}h1,h2,h3,h4,h5,h6{line-height:1.3}</style>'
+    style='<style>html{orphans:2;widows:2}body{line-height:1.55}img,svg{max-width:100%;max-height:94vh;height:auto;display:block;margin:0.75em auto;break-inside:avoid;page-break-inside:avoid}figure{break-inside:avoid;page-break-inside:avoid;margin:0.75em 0;text-align:center}p{margin:0 0 0.85em}h1,h2,h3,h4,h5,h6{line-height:1.25;break-after:avoid;page-break-after:avoid}hr{border:0;height:1px;background:currentColor;opacity:0.22;width:35%;margin:1.5em auto}</style>'
     with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as z:
         z.writestr('mimetype','application/epub+zip',compress_type=zipfile.ZIP_STORED)
         z.writestr('META-INF/container.xml','<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')

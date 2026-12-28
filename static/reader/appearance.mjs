@@ -5,13 +5,13 @@ const KEEP=':not(code):not(pre):not(kbd):not(samp):not(tt)';
 
 export function chapterCss({theme,font,spacing,align,hyphens,fixed=false}){
   const rules=[`html,body{background:${theme.surface}!important;color:${theme.ink}!important;}`];
-  if(theme.dark)rules.push(`body *:not(img):not(svg):not(image){color:inherit!important;background-color:transparent!important;border-color:${theme.border}!important;}`,`a,a *{color:${theme.ink}!important;}`);
+  if(theme.dark)rules.push(`body *:not(img):not(svg):not(image){color:inherit!important;background-color:transparent!important;border-color:${theme.border}!important;}`,`a:not(.bb-noteref),a:not(.bb-noteref) *{color:${theme.ink}!important;}`,`img{filter:brightness(0.86) contrast(1.04);}`);
   if(fixed)return rules.join('\n');
   if(font.face)rules.push(font.face);
   rules.push(font.force?`body,body *${KEEP}{font-family:${font.stack}!important;}`:`body{font-family:${font.stack};}`);
-  rules.push(`body,p,li,dd,dt,blockquote,div{line-height:${spacing.line_height}!important;}`);
+  rules.push(`body,p,li,dd,dt,blockquote{line-height:${spacing.line_height}!important;}`);
   if(align.id!=='book')rules.push(`p,li,blockquote{text-align:${align.id}!important;}`);
-  if(hyphens)rules.push('p,li,blockquote{-webkit-hyphens:auto;hyphens:auto;}');
+  if(hyphens)rules.push('p,li,blockquote{-webkit-hyphens:auto;hyphens:auto;-webkit-hyphenate-limit-before:3;-webkit-hyphenate-limit-after:3;hyphenate-limit-chars:6 3 3;text-wrap:pretty;}');
   return rules.join('\n');
 }
 
@@ -194,7 +194,7 @@ export async function install({addon,reader}){
   const anchorBox=make('input');anchorBox.type='checkbox';anchorBox.onchange=()=>change('anchors',anchorBox.checked);
   const anchorRow=make('label',null,'reader-check');anchorRow.append(anchorBox,make('span',anchors?.labels.toggle));
   const reset=make('button',L.reset,'quiet');reset.type='button';
-  reset.onclick=()=>{overrides={};values={...defaults};applyBrightness(brightCfg.default);paint();sync();announce(true);save();};
+  reset.onclick=()=>{overrides={};values={...defaults};applyBrightness(brightCfg.default);try{localStorage.removeItem(TAP_LOCK_KEY);}catch{}root.dataset.tapZonesLocked='false';paint();sync();announce(true);save();};
   // The sheet format stays owned by the shared paper control: this row only presses it.
   const paperSelect=document.getElementById('paperFormat'),sheet=make('div',null,'reader-choices'),syncSheet=()=>{for(const b of sheet.children)b.setAttribute('aria-pressed',String(b.dataset.value===paperSelect?.value));};
   for(const row of reader.paper.formats.filter(p=>reflowable||!p.ratio)){const b=make('button',row.label);b.type='button';b.dataset.value=row.id;b.onclick=()=>{paperSelect.value=row.id;paperSelect.dispatchEvent(new Event('change'));syncSheet();};sheet.append(b);}

@@ -105,6 +105,7 @@ const initialCatalogSession = readCatalogSession();
 export const activeTabSignal = signal<AppTab>("library");
 export const librarySubTabSignal = signal<LibrarySubTab>("books");
 export const readingBookSignal = signal<BookRecord | null>(null);
+export const readingTargetSignal = signal<{ type: string; value: string | number } | null>(null);
 export const booksSignal = signal<BookRecord[]>([]);
 export const loadingBooksSignal = signal<boolean>(true);
 export const uploadingSignal = signal<string>("");
@@ -586,7 +587,10 @@ export async function importCatalogBook(
   }
 }
 
-export async function openBookInReader(book: BookRecord) {
+export async function openBookInReader(
+  book: BookRecord,
+  targetPosition?: { type: string; value: string | number } | null,
+) {
   try {
     let targetBook = book;
     if (adapterSignal.value.mode === "local" || !isNativeReadableFormat(book.format)) {
@@ -604,6 +608,7 @@ export async function openBookInReader(book: BookRecord) {
     }
     toastSignal.value = "";
     toastActionSignal.value = null;
+    readingTargetSignal.value = targetPosition ?? null;
     readingBookSignal.value = targetBook;
     backfillBookCoverOnOpen(targetBook, adapterSignal.value, (bookId) => {
       invalidateLocalCoverCache(bookId);

@@ -130,19 +130,6 @@ export function AppShell(): JSX.Element {
               {user ? "Кабинет →" : "Подключить облако →"}
             </a>
           </div>
-
-          <div class="px-2 flex items-center justify-between" style={{ color: "var(--color-muted)" }}>
-            <span>Лицензия</span>
-            <a
-              href="https://github.com/getvibemoney/bookbridge"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="font-semibold no-underline"
-              style={{ color: "var(--color-primary-text)" }}
-            >
-              AGPL-3.0 · Код ↗
-            </a>
-          </div>
         </div>
       </aside>
 

@@ -62,7 +62,10 @@ export class CloudR2SyncAdapter implements StorageAdapter {
     try {
       resp = await fetch(path, init);
     } catch (err) {
-      if (method === "POST" && (path === "/api/library/position" || path === "/api/library/progress")) {
+      if (
+        method === "POST" &&
+        (path === "/api/library/position" || path === "/api/library/progress" || path === "/api/library/location")
+      ) {
         await enqueueOfflineOp(path, body);
         return { ok: true, queued: true } as T;
       }
@@ -303,7 +306,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
       kind: "cloud",
       usedBytes: this.usedBytes,
       quotaBytes: this.quotaBytes,
-      label: "BookBridge Cloud (R2)",
+      label: "Облако BookBridge",
     };
   }
 

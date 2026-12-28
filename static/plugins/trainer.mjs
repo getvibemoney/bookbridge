@@ -61,7 +61,7 @@ export function mount(root,ctx){
       body.append(el('p',card.translation?'trainer-translation':'trainer-translation missing',card.translation||L.no_translation));
       if(card.context)body.append(el('p','trainer-context',card.context));
       if(gap&&card.context){const line=el('div','trainer-prompt');line.append(speaker(card.context,card.lang));body.append(line);}
-      if(card.book_id)body.append(btn(L.open_book,'quiet',()=>ctx.openBook({id:card.book_id})));
+      if(card.book_id)body.append(btn(L.open_book,'quiet',()=>ctx.openBook(card.position?{id:card.book_id,position:card.position}:{id:card.book_id})));
       const bar=el('div','trainer-rate');
       for(const r of RATES){const b=btn(L['rate_'+r],'trainer-rate-'+r,run(()=>rate(card,r)));b.dataset.rating=r;if(verdict&&r===(verdict.correct?'good':'again'))b.classList.add('suggested');bar.append(b);}
       body.append(bar);
@@ -122,7 +122,11 @@ export function mount(root,ctx){
     form.hidden=true;editing=null;await Promise.all([loadCards(true),refresh()]);ctx.toast(L.saved);
   });
   const tools=el('div','trainer-tools');
-  for(const [format,label] of [['csv',L.export_csv],['anki',L.export_anki]]){const a=el('a','secondary',label);a.href='/api/trainer/export?format='+format;a.download='';tools.append(a);}
+  for(const [format,label] of [['csv',L.export_csv],['anki',L.export_anki]]){
+    const a=el('a','secondary',label);a.href='/api/trainer/export?format='+format;a.download='';
+    if(typeof ctx.download==='function'){a.onclick=e=>{e.preventDefault();void ctx.download(a.href,format==='anki'?'bookbridge-anki.tsv':'bookbridge-cards.csv');};}
+    tools.append(a);
+  }
   const head=el('div','trainer-head');head.append(search,btn(L.add,'primary',()=>edit(null)));
   panes.cards.append(head,form,total,list,more,tools);
 

@@ -101,8 +101,10 @@ class FB2Converter {
     }
     image(node) {
         const el = this.doc.createElement('img')
-        el.alt = node.getAttribute('alt')
-        el.title = node.getAttribute('title')
+        const alt = node.getAttribute('alt')
+        const title = node.getAttribute('title')
+        if (alt) el.setAttribute('alt', alt)
+        if (title) el.setAttribute('title', title)
         el.setAttribute('src', this.getImageSrc(node))
         return el
     }
@@ -189,13 +191,19 @@ const style = URL.createObjectURL(new Blob([`
 @namespace epub "http://www.idpf.org/2007/ops";
 body > img, section > img {
     display: block;
-    margin: auto;
+    margin: 0.75em auto;
+    break-inside: avoid;
+    page-break-inside: avoid;
+}
+.title, .subtitle {
+    break-after: avoid;
+    page-break-after: avoid;
 }
 .title h1 {
     text-align: center;
 }
 body > section > .title, body.notesBodyType > .title {
-    margin: 3em 0;
+    margin: 2.2em 0 1.2em;
 }
 body.notesBodyType > section .title h1 {
     text-align: start;
@@ -204,21 +212,29 @@ body.notesBodyType > section .title {
     margin: 1em 0;
 }
 p {
-    text-indent: 1em;
+    text-indent: 1.2em;
     margin: 0;
 }
 :not(p) + p, p:first-child {
     text-indent: 0;
 }
+.poem, .stanza, .epigraph {
+    break-inside: avoid;
+    page-break-inside: avoid;
+}
+.epigraph {
+    margin: 1.2em 0 1.2em 16%;
+    font-style: italic;
+}
 .poem p {
     text-indent: 0;
-    margin: 1em 0;
+    margin: 0.65em 0;
 }
 .text-author, .date {
     text-align: end;
 }
 .text-author:before {
-    content: "—";
+    content: "— ";
 }
 table {
     border-collapse: collapse;
@@ -227,11 +243,12 @@ td, th {
     padding: .25em;
 }
 a[epub|type~="noteref"] {
-    font-size: .75em;
+    font-size: .7em;
     vertical-align: super;
+    line-height: 0;
 }
-body:not(.notesBodyType) > .title, body:not(.notesBodyType) > .epigraph {
-    margin: 3em 0;
+body:not(.notesBodyType) > .title {
+    margin: 2.2em 0 1.2em;
 }
 `], { type: 'text/css' }))
 

@@ -14,7 +14,7 @@ import {
   isNativeFoliateFormat,
   isNativeReadableFormat,
 } from "../../lib/formats";
-import { STORES, idbDelete, idbGet, idbGetAll, idbPut } from "./local-db";
+import { STORES, idbDelete, idbGet, idbGetAll, idbPut, idbUpdate } from "./local-db";
 import { handleLocalTrainerRequest } from "./local-trainer";
 import { opfsFiles } from "./opfs-files";
 import type {
@@ -331,28 +331,30 @@ export class LocalOpfsAdapter implements StorageAdapter {
   }
 
   async savePosition(id: string, page: number, pages?: number): Promise<void> {
-    const book = await this.getBook(id);
-    if (!book) return;
-    const effectivePages = pages && Number.isInteger(pages) && pages > 0 ? pages : book.pages;
-    const progress =
-      effectivePages && effectivePages > 1 ? Math.min(1, Math.max(0, page / (effectivePages - 1))) : book.progress;
-    await idbPut(STORES.BOOKS, {
-      ...book,
-      pages: effectivePages ?? null,
-      position: page,
-      progress,
-      location: { type: "pdf_page", value: page },
-      opened: Math.floor(Date.now() / 1000),
+    await idbUpdate<BookRecord>(STORES.BOOKS, id, (book) => {
+      if (!book) return undefined;
+      const effectivePages = pages && Number.isInteger(pages) && pages > 0 ? pages : book.pages;
+      const progress =
+        effectivePages && effectivePages > 1 ? Math.min(1, Math.max(0, page / (effectivePages - 1))) : book.progress;
+      return {
+        ...book,
+        pages: effectivePages ?? null,
+        position: page,
+        progress,
+        location: { type: "pdf_page", value: page },
+        opened: Math.floor(Date.now() / 1000),
+      };
     });
   }
 
   async saveProgress(id: string, progress: number): Promise<void> {
-    const book = await this.getBook(id);
-    if (!book) return;
-    await idbPut(STORES.BOOKS, {
-      ...book,
-      progress: Math.min(1, Math.max(0, progress)),
-      opened: Math.floor(Date.now() / 1000),
+    await idbUpdate<BookRecord>(STORES.BOOKS, id, (book) => {
+      if (!book) return undefined;
+      return {
+        ...book,
+        progress: Math.min(1, Math.max(0, progress)),
+        opened: Math.floor(Date.now() / 1000),
+      };
     });
   }
 
@@ -566,15 +568,16 @@ export class LocalOpfsAdapter implements StorageAdapter {
 
       if (pathname === "/api/library/location" && method === "POST") {
         const id = typeof body?.id === "string" ? body.id : "";
-        const book = await this.getBook(id);
-        if (!book) return jsonResp({ error: "Книга не найдена." }, 404);
         const loc = body?.location as BookRecord["location"];
-        const updated: BookRecord = {
-          ...book,
-          location: loc ?? null,
-          opened: Math.floor(Date.now() / 1000),
-        };
-        await idbPut(STORES.BOOKS, updated);
+        const updated = await idbUpdate<BookRecord>(STORES.BOOKS, id, (book) => {
+          if (!book) return undefined;
+          return {
+            ...book,
+            location: loc ?? null,
+            opened: Math.floor(Date.now() / 1000),
+          };
+        });
+        if (!updated) return jsonResp({ error: "Книга не найдена." }, 404);
         if (typeof body?.writer === "string" && typeof body?.seq === "number") {
           return jsonResp({
             ...updated,

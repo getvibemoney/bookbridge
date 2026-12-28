@@ -719,19 +719,70 @@ try {
     applyMode();
   });
 
+  let pinchBaseScale = 0;
+  let pinchTargetScale = 0;
+  let pinchOrigin = null;
+  let pinchRaf = 0;
+  let pinchPreview = false;
+  const clearDjvuPinch = () => {
+    if (pinchRaf) {
+      cancelAnimationFrame(pinchRaf);
+      pinchRaf = 0;
+    }
+    if (!pinchPreview) return;
+    pinchPreview = false;
+    viewer.style.transform = '';
+    viewer.style.transformOrigin = '';
+    viewer.style.willChange = '';
+  };
+  const commitDjvuPinch = (finalScale, x, y) => {
+    clearDjvuPinch();
+    if (!Number.isFinite(finalScale) || finalScale <= 0) return;
+    curScaleValue = finalScale / Math.max(0.05, fitted);
+    rescaleRenderedPages(finalScale, x ?? pinchOrigin?.[0], y ?? pinchOrigin?.[1]);
+    rememberScale();
+  };
   const zoom = createReaderZoom({
     reader: cfg,
     min: N.pdf_zoom_min,
     max: N.pdf_zoom_max,
-    current: () => currentScale,
+    current: () => (pinchPreview ? pinchTargetScale : currentScale),
     canWheel: () => curMode === 'pages',
     isEnabled: isZoomGesturesEnabled,
     apply: (value, x, y) => {
+      if (zoom.pinching) {
+        if (!pinchPreview) {
+          pinchBaseScale = currentScale;
+          pinchPreview = true;
+        }
+        pinchTargetScale = value;
+        if (Number.isFinite(x) && Number.isFinite(y)) pinchOrigin = [x, y];
+        const box = vc.getBoundingClientRect();
+        const ox = (Number.isFinite(x) ? x - box.left : box.width / 2) + vc.scrollLeft;
+        const oy = (Number.isFinite(y) ? y - box.top : box.height / 2) + vc.scrollTop;
+        const ratio = Math.max(0.35, Math.min(4, value / Math.max(0.05, pinchBaseScale)));
+        if (!pinchRaf) {
+          pinchRaf = requestAnimationFrame(() => {
+            pinchRaf = 0;
+            if (!pinchPreview) return;
+            viewer.style.willChange = 'transform';
+            viewer.style.transformOrigin = `${ox}px ${oy}px`;
+            viewer.style.transform = `translate3d(0,0,0) scale(${ratio})`;
+          });
+        }
+        return;
+      }
+      clearDjvuPinch();
       curScaleValue = value / Math.max(0.05, fitted);
       rescaleRenderedPages(value, x, y);
     },
-    settle: rememberScale,
+    onPinchEnd: (value, x, y) => commitDjvuPinch(value, x, y),
+    settle: () => {
+      if (pinchPreview) commitDjvuPinch(pinchTargetScale, pinchOrigin?.[0], pinchOrigin?.[1]);
+      else rememberScale();
+    },
     reset: () => {
+      clearDjvuPinch();
       session.set('scale', null);
       curScaleValue = N.pdf_fit_by_mode[curMode];
       applyMode();

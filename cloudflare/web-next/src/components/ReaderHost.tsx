@@ -9,6 +9,7 @@ import {
   activeTabSignal,
   adapterSignal,
   readingBookSignal,
+  readingTargetSignal,
   recordLocalReadingWrite,
   refreshBooks,
   showToast,
@@ -72,9 +73,10 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
     setSelectionPayload(null);
     lastProgressRef.current = null;
     const adapter = adapterSignal.value;
-    window.__BOOKBRIDGE_LOCAL_FETCH__ = adapter.handleApiRequest
-      ? (url, init) => adapter.handleApiRequest!(url, init)
+    const localFetchFn = adapter.handleApiRequest
+      ? (url: string, init?: RequestInit) => adapter.handleApiRequest!(url, init)
       : null;
+    window.__BOOKBRIDGE_LOCAL_FETCH__ = localFetchFn;
 
     const frame = frameRef.current;
     if (!frame) return;
@@ -87,8 +89,17 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
     frame.dataset.readerTitle = book.title || book.name;
     frame.dataset.readerMeta = [book.author, book.format.toUpperCase()].filter(Boolean).join(" · ");
 
-    const page = (book.position || 0) + 1;
-    frame.src = `/reader/index.html?kind=source&id=${encodeURIComponent(book.id)}&page=${page}&engine=${encodeURIComponent(engineId)}&book=${encodeURIComponent(book.id)}&format=${encodeURIComponent(book.format)}`;
+    const targetPos = readingTargetSignal.value;
+    readingTargetSignal.value = null;
+    const targetPage =
+      targetPos?.type === "pdf_page" && typeof targetPos.value === "number" && targetPos.value >= 0
+        ? targetPos.value + 1
+        : (book.position || 0) + 1;
+    const cfiParam =
+      targetPos?.type === "epub_cfi" && typeof targetPos.value === "string" && /^epubcfi\(.+\)$/.test(targetPos.value)
+        ? `&cfi=${encodeURIComponent(targetPos.value)}`
+        : "";
+    frame.src = `/reader/index.html?kind=source&id=${encodeURIComponent(book.id)}&page=${targetPage}&engine=${encodeURIComponent(engineId)}&book=${encodeURIComponent(book.id)}&format=${encodeURIComponent(book.format)}${cfiParam}`;
 
     let posTimer = 0;
     let progTimer = 0;
@@ -157,6 +168,11 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
           readingBookSignal.value = null;
           activeTabSignal.value = "settings";
           void refreshBooks({ silent: true });
+        } else if (d.action === "auth-expired") {
+          showToast("Сессия истекла — позиция сохранена на устройстве. Войдите снова для синхронизации.", {
+            label: "Войти",
+            run: () => location.assign("/cabinet"),
+          });
         }
         return;
       }
@@ -182,10 +198,19 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
       window.clearTimeout(posTimer);
       window.clearTimeout(progTimer);
       window.removeEventListener("message", onMessage);
-      window.__BOOKBRIDGE_LOCAL_FETCH__ = null;
+      // Keep local fetch bridge alive briefly during iframe pagehide so final position flush lands in IndexedDB instead of leaking to Cloud Worker.
+      if (localFetchFn) {
+        window.setTimeout(() => {
+          if (window.__BOOKBRIDGE_LOCAL_FETCH__ === localFetchFn) {
+            window.__BOOKBRIDGE_LOCAL_FETCH__ = null;
+          }
+        }, 1500);
+      }
     };
   }, [book.id, book.format, adapterSignal.value.mode]);
 
+  const lastInsetsRef = useRef("");
+  const safeRafRef = useRef(0);
   const syncSafeAreas = () => {
     const doc = frameRef.current?.contentDocument;
     if (!doc?.documentElement) return;
@@ -199,6 +224,9 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
     const bottom = cs.paddingBottom || "0px";
     const left = cs.paddingLeft || "0px";
     probe.remove();
+    const key = `${top}|${right}|${bottom}|${left}`;
+    if (key === lastInsetsRef.current) return;
+    lastInsetsRef.current = key;
     const s = doc.documentElement.style;
     s.setProperty("--safe-top", top);
     s.setProperty("--safe-right", right);
@@ -207,11 +235,20 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
   };
 
   useEffect(() => {
-    const onResize = () => syncSafeAreas();
+    lastInsetsRef.current = "";
+    const onResize = () => {
+      if (safeRafRef.current) return;
+      safeRafRef.current = window.requestAnimationFrame(() => {
+        safeRafRef.current = 0;
+        syncSafeAreas();
+      });
+    };
     window.addEventListener("resize", onResize);
     window.addEventListener("orientationchange", onResize);
     window.visualViewport?.addEventListener("resize", onResize);
     return () => {
+      if (safeRafRef.current) window.cancelAnimationFrame(safeRafRef.current);
+      safeRafRef.current = 0;
       window.removeEventListener("resize", onResize);
       window.removeEventListener("orientationchange", onResize);
       window.visualViewport?.removeEventListener("resize", onResize);

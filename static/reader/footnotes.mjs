@@ -5,6 +5,9 @@ const PREF_KEY = 'bookbridge.footnote-drawer';
 const PREF_EVENT = 'bb-footnote-pref';
 let installed = false;
 
+const EPUB_NS = 'http://www.idpf.org/2007/ops';
+const SAFE_NOTE_TAGS = new Set(['p', 'em', 'i', 'strong', 'b', 'sub', 'sup', 'br', 'span', 'small', 'blockquote', 'ul', 'ol', 'li', 'code']);
+
 function hasToken(attr, token) {
   return String(attr || '')
     .trim()
@@ -12,13 +15,123 @@ function hasToken(attr, token) {
     .includes(token);
 }
 
+function getEpubType(el) {
+  if (!el) return '';
+  return (el.getAttributeNS?.(EPUB_NS, 'type') || el.getAttribute?.('epub:type') || '').trim();
+}
+
+export function isBacklinkElement(a) {
+  if (!a) return false;
+  const refType = getEpubType(a);
+  const refRole = a.getAttribute?.('role') || '';
+  if (hasToken(refType, 'backlink') || hasToken(refRole, 'doc-backlink')) return true;
+  try {
+    if (a.closest?.('[role="doc-backlink"], [epub\\:type~="backlink"]')) return true;
+  } catch {
+    /* ignore selector edge cases */
+  }
+  return false;
+}
+
+function resolveBlockFromTarget(el) {
+  if (!el) return null;
+  if (el.textContent && el.textContent.trim()) return el;
+  // Empty anchor <a id="n1"></a>: prefer tight note wrapper first, then next sibling, avoiding giant footnotes sections.
+  const tight = el.closest?.('aside, li, p, dd');
+  if (tight && tight.textContent?.trim()) return tight;
+  let sib = el.nextElementSibling;
+  while (sib) {
+    if (sib.textContent?.trim()) return sib;
+    sib = sib.nextElementSibling;
+  }
+  const loose = el.closest?.('section, div');
+  if (loose && loose.textContent?.trim() && loose.textContent.trim().length <= 2000) return loose;
+  return el;
+}
+
+function resolveFootnoteSource(elOrRange) {
+  if (!elOrRange) return null;
+  if (elOrRange.nodeType === 1) return resolveBlockFromTarget(elOrRange);
+  if (elOrRange.nodeType === 9) return elOrRange.body || null;
+  const node = elOrRange.startContainer;
+  if (node) {
+    const host = node.nodeType === 1 ? node : node.parentElement;
+    const block = host?.closest?.('aside,li,p,dd,section,div') || host;
+    return resolveBlockFromTarget(block);
+  }
+  return null;
+}
+
 function cleanFootnoteText(elOrRange) {
   if (!elOrRange) return '';
+  const src = resolveFootnoteSource(elOrRange);
+  if (src?.textContent) return src.textContent.trim();
   if (typeof elOrRange.textContent === 'string') return elOrRange.textContent.trim();
-  const node = elOrRange.startContainer;
-  const host = node?.nodeType === 1 ? node : node?.parentElement;
-  const block = host?.closest?.('aside,li,p,dd,section,div') || host;
-  return (block?.textContent || elOrRange.toString?.() || '').trim();
+  return (elOrRange.toString?.() || '').trim();
+}
+
+function stripNoteNoise(text, marker) {
+  let out = String(text || '').trim();
+  // Strip trailing backlink arrows (↑, ↩, ⤴, ⏎).
+  out = out.replace(/[\s\u00a0]*[↑↩⤴⏎↵]+[\s\u00a0]*$/u, '').trim();
+  if (marker) {
+    const cleanMarker = marker.replace(/^[\[\(]+|[\]\)]+$/g, '').trim();
+    if (cleanMarker) {
+      const esc = cleanMarker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      out = out.replace(new RegExp(`^\\s*(?:\\[${esc}\\]|\\(${esc}\\)|${esc}[.)]?)(?:\\s+|\\u00a0+)`, 'u'), '').trim();
+    }
+  }
+  return out;
+}
+
+function renderSafeNoteHtml(sourceEl, targetContainer, marker) {
+  const doc = targetContainer.ownerDocument || document;
+  targetContainer.replaceChildren();
+  const appendSanitized = (node, dest) => {
+    if (node.nodeType === 3) {
+      dest.append(doc.createTextNode(node.data));
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const tag = node.tagName.toLowerCase();
+    if (tag === 'script' || tag === 'style' || tag === 'iframe' || tag === 'object' || tag === 'embed') return;
+    if (tag === 'a' && isBacklinkElement(node)) return;
+    if (tag === 'a' && /^[↑↩⤴⏎↵]+$/u.test((node.textContent || '').trim())) return;
+    if (SAFE_NOTE_TAGS.has(tag)) {
+      const clone = doc.createElement(tag);
+      for (const child of node.childNodes) appendSanitized(child, clone);
+      dest.append(clone);
+    } else {
+      for (const child of node.childNodes) appendSanitized(child, dest);
+    }
+  };
+  if (sourceEl && sourceEl.nodeType === 1) {
+    const tag = sourceEl.tagName.toLowerCase();
+    if (tag === 'p' || tag === 'li' || tag === 'dd') {
+      const p = doc.createElement('p');
+      for (const child of sourceEl.childNodes) appendSanitized(child, p);
+      targetContainer.append(p);
+    } else {
+      for (const child of sourceEl.childNodes) appendSanitized(child, targetContainer);
+    }
+    // Trim leading duplicate marker from first text node and trailing backlink arrow from last.
+    const walker = doc.createTreeWalker(targetContainer, 4 /* NodeFilter.SHOW_TEXT */);
+    const firstText = walker.nextNode();
+    if (firstText && marker) {
+      const cleaned = stripNoteNoise(firstText.data, marker);
+      if (cleaned !== firstText.data) firstText.data = cleaned;
+    }
+    let lastText = firstText;
+    let cur = firstText;
+    while ((cur = walker.nextNode())) {
+      if (cur.data.trim()) lastText = cur;
+    }
+    if (lastText) {
+      lastText.data = lastText.data.replace(/[\s\u00a0]*[↑↩⤴⏎↵]+[\s\u00a0]*$/u, '');
+    }
+    if (targetContainer.textContent.trim()) return true;
+  }
+  return false;
 }
 
 export function extractFragment(href) {
@@ -64,12 +177,13 @@ export async function install({ addon, kind, id }) {
 
   // Keep className free of 'reader-dialog' so tests asserting dialog.reader-dialog count stay exact,
   // while reader.css styles dialog.reader-footnote identically.
-  const { dialog, content } = bridge.dialog({
+  const { dialog, heading, content } = bridge.dialog({
     title: L.title,
     className: 'reader-footnote',
     id: 'readerFootnote',
   });
-  const bodyEl = document.createElement('p');
+  dialog.dataset.sheet = 'true';
+  const bodyEl = document.createElement('div');
   bodyEl.className = 'reader-footnote-body';
   const footerEl = document.createElement('div');
   footerEl.className = 'reader-footnote-footer';
@@ -81,11 +195,6 @@ export async function install({ addon, kind, id }) {
   const inlineTitle = document.createElement('strong');
   inlineTitle.textContent = L.toggle;
   inlineTextWrap.append(inlineTitle);
-  if (L.drawer_hint) {
-    const inlineHint = document.createElement('small');
-    inlineHint.textContent = L.drawer_hint;
-    inlineTextWrap.append(inlineHint);
-  }
   const inlineBox = document.createElement('input');
   inlineBox.type = 'checkbox';
   inlineBox.checked = drawerEnabled;
@@ -199,18 +308,16 @@ export async function install({ addon, kind, id }) {
       : Promise.resolve(knownMap);
 
   function classifyLink({ a, href, doc, isNotesSection = false }) {
-    const refType = a?.getAttribute?.('epub:type') || '';
+    if (isBacklinkElement(a)) return { isFootnote: false, isBacklink: true, frag: extractFragment(href) };
+
+    const refType = getEpubType(a);
     const refRole = a?.getAttribute?.('role') || '';
     const rawType = a?.getAttribute?.('type') || '';
-    const isBacklink =
-      hasToken(refType, 'backlink') ||
-      hasToken(refRole, 'doc-backlink') ||
-      Boolean(a?.closest?.('[epub\\:type~="backlink"], [role="doc-backlink"]'));
-    if (isBacklink) return { isFootnote: false, isBacklink: true, frag: extractFragment(href) };
-
+    const rawHref = String(href || '').trim();
+    const sameDoc = rawHref.startsWith('#');
     const frag = extractFragment(href);
-    const target = frag && doc ? doc.getElementById(frag) : null;
-    const tType = target?.getAttribute?.('epub:type') || '';
+    const target = sameDoc && frag && doc ? doc.getElementById(frag) : null;
+    const tType = getEpubType(target);
     const tRole = target?.getAttribute?.('role') || '';
     const targetIsNote =
       hasToken(tType, 'footnote') ||
@@ -226,11 +333,14 @@ export async function install({ addon, kind, id }) {
       rawType === 'note' ||
       Boolean(a?.closest?.('sup'));
     const linkText = (a?.textContent || '').trim();
-    const numericHint = Boolean(frag) && /^(?:\[?\d{1,4}\]?|\*{1,4}|†|‡)$/.test(linkText);
+    // Avoid hijacking 4-digit years (e.g. 1984) or TOC chapter links: bare digits need bracket/note-like frag or <=3 digits.
+    const bracketedOrSymbol = /^(?:\[\d{1,4}\]|\(\d{1,4}\)|\*{1,4}|†|‡)$/u.test(linkText);
+    const shortNoteDigit = /^\d{1,3}$/.test(linkText) && /(?:note|fn|ftn|ref|comment|endnote|prim|snosk|^n\d|^f\d)/i.test(frag);
+    const numericHint = Boolean(frag) && (bracketedOrSymbol || shortNoteDigit);
     const known = frag ? knownMap.get(frag) : '';
 
     const isFootnote = Boolean(refIsNote || targetIsNote || isNotesSection || known || numericHint);
-    return { isFootnote, isBacklink: false, frag, target, known };
+    return { isFootnote, isBacklink: false, frag, target, known, marker: linkText };
   }
 
   let pendingJump = null;
@@ -242,8 +352,18 @@ export async function install({ addon, kind, id }) {
     await action.jump();
   };
 
-  function openDrawer(text, jumpCtx) {
-    bodyEl.textContent = text;
+  function openDrawer(sourceOrText, jumpCtx, marker = '') {
+    const cleanNum = String(marker || '').replace(/^[\[\(]+|[\]\)]+$/g, '').trim();
+    heading.textContent = cleanNum && cleanNum.length <= 6 ? `${L.title} ${cleanNum}` : L.title;
+    const renderedRich =
+      typeof sourceOrText !== 'string' && renderSafeNoteHtml(sourceOrText, bodyEl, marker);
+    if (!renderedRich) {
+      const plain = stripNoteNoise(
+        typeof sourceOrText === 'string' ? sourceOrText : cleanFootnoteText(sourceOrText),
+        marker,
+      );
+      bodyEl.textContent = plain;
+    }
     pendingJump = jumpCtx || null;
     jumpBtn.hidden = !(jumpCtx && jumpCtx.goTo && jumpCtx.href);
     if (!dialog.open) dialog.showModal();
@@ -259,7 +379,8 @@ export async function install({ addon, kind, id }) {
     const originLocation = typeof getCurrentLocation === 'function' ? getCurrentLocation() : null;
 
     if (info.isFootnote && drawerEnabled) {
-      const sameDocText = (info.target?.textContent || info.known || '').trim();
+      const resolvedSameDoc = resolveBlockFromTarget(info.target);
+      const sameDocText = (resolvedSameDoc?.textContent || info.known || '').trim();
       const jumpCtx =
         href && typeof goTo === 'function'
           ? {
@@ -271,22 +392,27 @@ export async function install({ addon, kind, id }) {
           : null;
 
       if (sameDocText) {
-        openDrawer(sameDocText, jumpCtx);
+        openDrawer(resolvedSameDoc?.textContent?.trim() ? resolvedSameDoc : sameDocText, jumpCtx, info.marker);
         return true;
       }
 
       Promise.resolve()
         .then(async () => {
+          let resolvedEl = null;
           let text = '';
           if (typeof resolveTarget === 'function') {
-            text = cleanFootnoteText(await resolveTarget(href));
+            const targetRes = await resolveTarget(href);
+            resolvedEl = resolveFootnoteSource(targetRes);
+            text = cleanFootnoteText(resolvedEl || targetRes);
           }
           if (!text && info.frag) {
             const map = await indexReady;
-            text = (doc?.getElementById?.(info.frag)?.textContent || map.get(info.frag) || '').trim();
+            const byId = String(href || '').trim().startsWith('#') ? resolveBlockFromTarget(doc?.getElementById?.(info.frag)) : null;
+            resolvedEl = byId;
+            text = (byId?.textContent || map.get(info.frag) || '').trim();
           }
           if (text) {
-            openDrawer(text, jumpCtx);
+            openDrawer(resolvedEl?.textContent?.trim() ? resolvedEl : text, jumpCtx, info.marker);
           } else if (jumpCtx) {
             recordReturn(originLocation, goTo);
             await jumpCtx.jump();
@@ -310,6 +436,8 @@ export async function install({ addon, kind, id }) {
   bridge.footnotes = {
     isDrawerEnabled: () => drawerEnabled,
     setDrawerEnabled: (v) => setDrawerEnabled(v),
+    classifyLink,
+    isBacklinkElement,
     handleLink,
     recordReturn,
     popReturn,

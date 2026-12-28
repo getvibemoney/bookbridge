@@ -146,8 +146,9 @@ export async function install({ addon }) {
       style.id = 'bb-bilingual-style';
       (doc.head || doc.documentElement).append(style);
     }
+    const accent = window.getComputedStyle?.(document.documentElement)?.getPropertyValue('--color-primary')?.trim() || 'currentColor';
     style.textContent = [
-      `.bb-bi-translation { margin: 0.35em 0 0.9em; padding-inline-start: 0.7em; border-inline-start: 2px solid #0071e3; font-size: 0.92em; line-height: 1.5; opacity: 0.85; }`,
+      `.bb-bi-translation { margin: 0.35em 0 0.9em; padding-inline-start: 0.7em; border-inline-start: 2px solid ${accent}; font-size: 0.92em; line-height: 1.5; opacity: 0.85; }`,
       `[data-bb-bi-mode="translation"] [data-bb-bi-orig="1"] { display: none !important; }`,
       `[data-bb-bi-mode="translation"] .bb-bi-translation { border-inline-start: 0; padding-inline-start: 0; font-size: 1em; opacity: 1; margin: 0 0 0.8em; }`,
     ].join('\n');

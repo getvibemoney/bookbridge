@@ -1,8 +1,8 @@
 // A picture set behind text only fits the size it was drawn for, so it moves above the text.
 // A class and a pseudo-element leave the DOM, and with it every EPUB CFI, untouched.
 const STYLE='reader-backdrops',LIFTED='reader-backdrop';
-const CSS=`.${LIFTED}{display:block;width:auto!important;height:auto!important;background-image:none!important}
-.${LIFTED}::before{content:'';display:block;width:100%;max-height:90vh;aspect-ratio:var(--reader-backdrop-ratio);margin-bottom:1em;background:var(--reader-backdrop) center/contain no-repeat;break-inside:avoid}
+const CSS=`.${LIFTED}{display:block;width:auto!important;height:auto!important;background-image:none!important;break-inside:avoid;page-break-inside:avoid}
+.${LIFTED}::before{content:'';display:block;width:100%;max-height:min(78vh,calc(var(--bb-col-h,78vh)*0.78));aspect-ratio:var(--reader-backdrop-ratio);margin-bottom:1em;background:var(--reader-backdrop) center/contain no-repeat;break-inside:avoid}
 .${LIFTED} :is(tbody,tr,td,th){display:block;width:auto!important;height:auto!important}
 .${LIFTED} :is(td,th)>br{display:none}
 .${LIFTED} *{margin-inline:0!important;padding-inline:0!important;max-width:none!important}`;

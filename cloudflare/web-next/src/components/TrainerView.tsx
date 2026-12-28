@@ -13,6 +13,30 @@ export function TrainerView(): JSX.Element {
   const mode = adapterSignal.value.mode;
   const revision = trainerRevisionSignal.value;
 
+  const downloadViaAdapter = async (endpoint: string, fallbackName: string) => {
+    try {
+      const adapter = adapterSignal.value;
+      const resp = adapter.handleApiRequest
+        ? await adapter.handleApiRequest(endpoint, { method: "GET" })
+        : await fetch(endpoint, { credentials: "same-origin" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fallbackName;
+      a.style.display = "none";
+      document.body.append(a);
+      a.click();
+      window.setTimeout(() => {
+        URL.revokeObjectURL(url);
+        a.remove();
+      }, 1500);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   useEffect(() => {
     let active = true;
     const el = mountRef.current;
@@ -22,6 +46,7 @@ export function TrainerView(): JSX.Element {
     const ctx = {
       api: (path: string, body?: unknown, opts?: { method?: string }) =>
         adapterSignal.value.apiJson(path, body, opts),
+      download: downloadViaAdapter,
       node: (tag: string, text?: string, cls?: string) => {
         const n = document.createElement(tag);
         if (text !== undefined) n.textContent = text;
@@ -41,9 +66,9 @@ export function TrainerView(): JSX.Element {
         }),
       dialog: (window as unknown as { BookBridge?: { dialog?: unknown } }).BookBridge?.dialog,
       config: () => BOOKBRIDGE_CONFIG,
-      openBook: (b: { id: string }) => {
+      openBook: (b: { id: string; position?: { type: string; value: string | number } | null }) => {
         void adapterSignal.value.getBook(b.id).then((book) => {
-          if (book) void openBookInReader(book);
+          if (book) void openBookInReader(book, b.position ?? null);
         });
       },
       refreshLibrary: () => refreshBooks(),
@@ -81,18 +106,18 @@ export function TrainerView(): JSX.Element {
       >
         <h1 class="m-0 text-[22px] sm:text-2xl font-bold tracking-tight leading-none">Тренажёр</h1>
         <span class="text-xs font-medium" style={{ color: "var(--color-muted)" }}>
-          FSRS · {mode === "cloud" ? "Синхронизация" : "Локально"}
+          Умное повторение · {mode === "cloud" ? "Облако" : "На устройстве"}
         </span>
       </header>
       <div class="max-w-4xl mx-auto px-4 lg:px-8 pt-4 space-y-4">
         <div class="flex flex-wrap items-center justify-end gap-2">
-          <a
-            href="/api/trainer/export?format=anki"
-            download="bookbridge-anki.tsv"
-            class="bb-pill-btn text-xs no-underline"
+          <button
+            type="button"
+            onClick={() => void downloadViaAdapter("/api/trainer/export?format=anki", "bookbridge-anki.tsv")}
+            class="bb-pill-btn text-xs cursor-pointer"
           >
             Экспорт Anki TSV
-          </a>
+          </button>
           <label class="bb-pill-btn text-xs cursor-pointer">
             <span>Импорт Anki TSV</span>
             <input

@@ -279,11 +279,19 @@ try {
   const fixedLayout = Boolean(view.isFixedLayout);
 
   let savedCfi = null;
+  let serverOpenedMs = 0;
   let saveBlocked = false;
+  const requestedCfi = params.get('cfi');
+  if (typeof requestedCfi === 'string' && /^epubcfi\(.+\)$/.test(requestedCfi)) {
+    savedCfi = requestedCfi;
+  }
   if (lr) {
     if (lr.ok) {
       const d = await lr.json();
-      if (d?.location?.type === 'epub_cfi' && typeof d.location.value === 'string' && d.location.value) {
+      if (typeof d?.opened === 'number' && Number.isFinite(d.opened)) {
+        serverOpenedMs = d.opened > 1e12 ? d.opened : d.opened * 1000;
+      }
+      if (!savedCfi && d?.location?.type === 'epub_cfi' && typeof d.location.value === 'string' && d.location.value) {
         savedCfi = d.location.value;
       }
     } else if (lr.status === 404 || lr.status === 400) {
@@ -292,6 +300,17 @@ try {
     } else {
       throw Error('HTTP ' + lr.status);
     }
+  }
+  // Prefer an unsynced local position ONLY when it is newer than the server's last opened timestamp (or server has no CFI).
+  if (!requestedCfi && kind === 'source' && !saveBlocked) {
+    try {
+      const rawLocal = localStorage.getItem('bb.loc.' + bookId);
+      const localLoc = rawLocal ? JSON.parse(rawLocal) : null;
+      const isNewerLocal = Boolean(localLoc && !localLoc.synced && typeof localLoc.ts === 'number' && localLoc.ts > serverOpenedMs);
+      if (localLoc && typeof localLoc.value === 'string' && /^epubcfi\(.+\)$/.test(localLoc.value) && (!savedCfi || isNewerLocal)) {
+        savedCfi = localLoc.value;
+      }
+    } catch {}
   }
   let font = session.settings.font_size ?? EP.font_default;
   const clampFont = (v) => Math.min(EP.font_max, Math.max(EP.font_min, v));
@@ -333,8 +352,10 @@ try {
   function themeColors() {
     const cs = getComputedStyle(document.documentElement);
     return {
-      surface: cs.getPropertyValue('--color-surface').trim() || '#fbfaf6',
-      ink: cs.getPropertyValue('--color-ink').trim() || '#1f1e1b',
+      surface: cs.getPropertyValue('--color-surface').trim() || 'Canvas',
+      ink: cs.getPropertyValue('--color-ink').trim() || 'CanvasText',
+      accent: cs.getPropertyValue('--color-primary-text').trim() || cs.getPropertyValue('--color-primary').trim() || 'currentColor',
+      highlight: cs.getPropertyValue('--highlight-yellow').trim() || cs.getPropertyValue('--color-primary-soft').trim() || 'gold',
     };
   }
 
@@ -343,19 +364,31 @@ try {
     const c = themeColors();
     const px = font * (paper?.scale || 1);
     const rules = [
-      `html, body { background: ${c.surface} !important; color: ${c.ink} !important; overflow-wrap: break-word; -webkit-touch-callout: none; }`,
+      `html, body { background: ${c.surface} !important; color: ${c.ink} !important; overflow-wrap: break-word; -webkit-touch-callout: none; --bb-noteref-ink: ${c.accent}; }`,
       ...(fixedLayout
         ? []
         : [
-            `html { font-size: ${px}px !important; }`,
+            `html { font-size: ${px}px !important; text-rendering: optimizeLegibility; font-kerning: normal; font-variant-ligatures: common-ligatures; -webkit-font-smoothing: antialiased; orphans: 2; widows: 2; }`,
             `body { font-size: 1rem !important; height: auto !important; min-height: 0 !important; overflow: visible !important; }`,
             `body, body section, body article, body main, body div { max-height: none !important; }`,
             `body, body * { max-width: 100% !important; box-sizing: border-box !important; }`,
-            `img, svg, video, canvas { max-width: 100% !important; height: auto !important; }`,
-            `table { max-width: 100% !important; word-break: break-word; }`,
-            `pre, code { white-space: pre-wrap !important; overflow-wrap: anywhere !important; }`,
-            `a[epub\\:type~="noteref"], a[role="doc-noteref"], a[type="note"], a.bb-noteref, sup > a { position: relative !important; display: inline-block !important; padding: 0.08em 0.32em !important; min-width: 1.4em !important; text-align: center !important; font-weight: 600 !important; line-height: 1.2 !important; }`,
-            `a[epub\\:type~="noteref"]::after, a[role="doc-noteref"]::after, a[type="note"]::after, a.bb-noteref::after, sup > a::after { content: "" !important; position: absolute !important; left: 50% !important; top: 50% !important; transform: translate(-50%, -50%) !important; min-width: 44px !important; min-height: 44px !important; }`,
+            `h1, h2, h3, h4, h5, h6 { line-height: 1.25; break-after: avoid; page-break-after: avoid; hyphens: none; -webkit-hyphens: none; margin-top: 1.25em; margin-bottom: 0.55em; }`,
+            `img, video, canvas { max-width: 100% !important; max-height: calc(var(--bb-col-h, 96vh) - 18px) !important; height: auto !important; object-fit: contain !important; break-inside: avoid !important; page-break-inside: avoid !important; }`,
+            `svg { max-width: 100% !important; max-height: calc(var(--bb-col-h, 96vh) - 18px) !important; height: auto !important; break-inside: avoid !important; page-break-inside: avoid !important; }`,
+            `figure, picture, .cover, .illustration, .plate, p:has(> img:only-child), p:has(> a:only-child > img:only-child) { break-inside: avoid !important; page-break-inside: avoid !important; margin-inline: 0 !important; text-align: center; }`,
+            `figure > img, p:has(> img:only-child) > img, p:has(> a:only-child > img:only-child) > a > img { display: block !important; margin: 0.65em auto !important; }`,
+            `figcaption { font-size: 0.86em; line-height: 1.4; opacity: 0.78; margin-top: 0.4em; break-before: avoid; page-break-before: avoid; }`,
+            `blockquote, pre, tr { break-inside: avoid; page-break-inside: avoid; }`,
+            `hr { border: 0; height: 1px; background: currentColor; opacity: 0.22; width: 35%; margin: 1.5em auto; }`,
+            `table { max-width: 100% !important; border-collapse: collapse; margin: 0.85em auto; font-size: 0.92em; word-break: break-word; }`,
+            `th, td { padding: 0.3em 0.55em; border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent); }`,
+            `pre, code { white-space: pre-wrap !important; overflow-wrap: anywhere !important; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; }`,
+            `pre { padding: 0.7em 0.95em; border-radius: 6px; background: color-mix(in srgb, currentColor 6%, transparent); line-height: 1.45; }`,
+            `sup, sub { line-height: 0 !important; }`,
+            `a.bb-noteref { position: relative !important; display: inline !important; font-size: 0.7em !important; font-weight: 600 !important; line-height: 0 !important; vertical-align: 0.4em !important; padding: 0.06em 0.28em !important; margin-inline: 0.08em 0.02em !important; min-width: 0 !important; border-radius: 999px !important; text-decoration: none !important; background: color-mix(in srgb, currentColor 9%, transparent) !important; color: var(--bb-noteref-ink, inherit) !important; font-variant-numeric: tabular-nums !important; white-space: nowrap !important; }`,
+            `sup > a.bb-noteref, a.bb-noteref > sup { font-size: 1em !important; vertical-align: baseline !important; }`,
+            `sup:has(> a.bb-noteref) { font-size: 0.7em !important; vertical-align: 0.4em !important; line-height: 0 !important; }`,
+            `a.bb-noteref::after { content: "" !important; position: absolute !important; left: 50% !important; top: 50% !important; transform: translate(-50%, -50%) !important; min-width: 44px !important; height: 28px !important; }`,
           ]),
     ].join('\n');
     if (typeof view.renderer.setStyles === 'function') {
@@ -391,8 +424,10 @@ try {
     const rawInline = Math.round(measureEm * font * (paper?.scale || 1));
     const compact = innerWidth < cfg.spread_min_width;
     const maxInline = compact ? innerWidth : Math.max(360, rawInline);
-    const gapPct = Number(document.documentElement.dataset.readerMarginGap) || (compact ? 7 : 5);
-    const padPx = Number(document.documentElement.dataset.readerMarginPad) || (compact ? 14 : 24);
+    const rawGapPct = Number(document.documentElement.dataset.readerMarginGap) || (compact ? 8 : 5);
+    const gapPct = compact ? Math.max(8, rawGapPct) : rawGapPct;
+    const rawPadPx = Number(document.documentElement.dataset.readerMarginPad) || (compact ? 18 : 24);
+    const padPx = compact ? Math.max(18, rawPadPx) : rawPadPx;
     const setAttr = (name, val) => {
       if (view.renderer.getAttribute(name) !== val) view.renderer.setAttribute(name, val);
     };
@@ -479,18 +514,51 @@ try {
     }
   };
 
-  // Reflowable text scales typography cleanly instead of distorting pages via CSS scale().
+  // Reflowable text uses silky 60fps GPU scale preview during 2-finger pinch and commits one anchor-locked reflow on release.
   const reflowZoom = !fixedLayout;
+  let previewFont = font;
+  let pinchRaf = 0;
+  let pinchPreviewActive = false;
+  const clearPinchPreview = () => {
+    if (pinchRaf) {
+      cancelAnimationFrame(pinchRaf);
+      pinchRaf = 0;
+    }
+    if (!pinchPreviewActive) return;
+    pinchPreviewActive = false;
+    viewer.style.transform = '';
+    viewer.style.transformOrigin = '';
+    viewer.style.willChange = '';
+  };
   const zoom = createReaderZoom({
     reader: cfg,
     min: reflowZoom ? EP.font_min : cfg.zoom.min,
     max: reflowZoom ? EP.font_max : cfg.zoom.max,
-    current: () => (reflowZoom ? font : paper?.zoom || 1),
+    current: () => (reflowZoom ? (pinchPreviewActive ? previewFont : font) : paper?.zoom || 1),
     canWheel: () => (reflowZoom ? false : curMode === 'pages'),
     isEnabled: isZoomGesturesEnabled,
     formatHud: reflowZoom ? (v) => `${Math.round(v)} ${L.pixels}` : undefined,
     apply: (value, x, y) => {
       if (reflowZoom) {
+        previewFont = value;
+        if (zoom.pinching) {
+          pinchPreviewActive = true;
+          const ratio = Math.max(0.5, Math.min(2.2, value / Math.max(1, font)));
+          const box = viewer.getBoundingClientRect();
+          const ox = Number.isFinite(x) ? Math.max(0, Math.min(box.width, x - box.left)) : box.width / 2;
+          const oy = Number.isFinite(y) ? Math.max(0, Math.min(box.height, y - box.top)) : box.height / 2;
+          if (!pinchRaf) {
+            pinchRaf = requestAnimationFrame(() => {
+              pinchRaf = 0;
+              if (!pinchPreviewActive) return;
+              viewer.style.willChange = 'transform';
+              viewer.style.transformOrigin = `${ox}px ${oy}px`;
+              viewer.style.transform = `translate3d(0,0,0) scale(${ratio})`;
+            });
+          }
+          return;
+        }
+        clearPinchPreview();
         setFont(Math.round(value));
         return;
       }
@@ -498,10 +566,24 @@ try {
       paper.zoomTo(value, x, y);
       syncTouch();
     },
+    onPinchEnd: (value) => {
+      if (!reflowZoom) return;
+      const target = Math.round(value);
+      clearPinchPreview();
+      previewFont = target;
+      setFont(target);
+    },
     settle: () => {
+      if (reflowZoom && pinchPreviewActive) {
+        const target = Math.round(previewFont);
+        clearPinchPreview();
+        setFont(target);
+        return;
+      }
       if (!reflowZoom && paper) session.set('zoom', Math.round(paper.zoom * 100) / 100);
     },
     reset: () => {
+      clearPinchPreview();
       if (reflowZoom) {
         resetView();
         return;
@@ -680,10 +762,19 @@ try {
     const docRoot = doc?.body || doc?.documentElement;
     if (!docRoot) return;
     sanitizeChapterDoc(doc);
+    const fnApi = window.BookBridge?.footnotes;
     for (const a of doc.querySelectorAll('a[href*="#"]')) {
+      const href = a.getAttribute('href') || '';
+      if (fnApi?.classifyLink) {
+        const info = fnApi.classifyLink({ a, href, doc });
+        if (info.isFootnote && !info.isBacklink) a.classList.add('bb-noteref');
+        continue;
+      }
       const txt = (a.textContent || '').trim();
-      const rt = a.getAttribute('epub:type') || a.getAttribute('role') || a.getAttribute('type') || '';
-      if (/noteref|note/i.test(rt) || a.closest('sup') || /^(?:\[?\d{1,4}\]?|\*{1,4}|†|‡)$/.test(txt)) {
+      const epubType = a.getAttributeNS?.('http://www.idpf.org/2007/ops', 'type') || a.getAttribute('epub:type') || '';
+      const rt = `${epubType} ${a.getAttribute('role') || ''} ${a.getAttribute('type') || ''}`;
+      if (/backlink/i.test(rt)) continue;
+      if (/noteref|\bnote\b/i.test(rt) || a.closest('sup') || /^(?:\[\d{1,4}\]|\(\d{1,4}\)|\*{1,4}|†|‡)$/u.test(txt)) {
         a.classList.add('bb-noteref');
       }
     }
@@ -826,10 +917,43 @@ try {
       }
     };
 
-    const onPointerUp = () => {
+    const onPointerUp = (ev) => {
+      const start = tapStart;
       clearLongPress();
       tapStart = null;
       finishDrag();
+      // Mobile proximity tap for compact superscript footnotes (same pointer, zero prior/current selection, not on a link/control).
+      if (
+        ev &&
+        start &&
+        ev.pointerType === 'touch' &&
+        ev.pointerId === start.id &&
+        !start.hadSel &&
+        !zoom.busy &&
+        !zoom.recentlyPinched() &&
+        !String(win?.getSelection?.() || '').trim() &&
+        !ev.target?.closest?.('a,button,input,select,textarea,[contenteditable]') &&
+        Math.hypot(ev.clientX - start.x, ev.clientY - start.y) <= G.max_move_px
+      ) {
+        let best = null;
+        let bestDist = 22;
+        for (const ref of doc.querySelectorAll('a.bb-noteref')) {
+          const r = ref.getBoundingClientRect();
+          if (!r.width && !r.height) continue;
+          const dx = ev.clientX < r.left ? r.left - ev.clientX : ev.clientX > r.right ? ev.clientX - r.right : 0;
+          const dy = ev.clientY < r.top ? r.top - ev.clientY : ev.clientY > r.bottom ? ev.clientY - r.bottom : 0;
+          const dist = Math.hypot(dx, dy);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = ref;
+          }
+        }
+        if (best) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          best.click();
+        }
+      }
     };
     const onPointerCancel = () => {
       clearLongPress();
@@ -1014,7 +1138,7 @@ try {
     let firstMatch = false;
     let count = 0;
     try {
-      for await (const res of view.search({ query, draw: Overlayer.highlight, drawOptions: { color: '#f5b800' } })) {
+      for await (const res of view.search({ query, draw: Overlayer.highlight, drawOptions: { color: themeColors().highlight } })) {
         if (g !== searchGen || tornDown) return;
         if (res === 'done') break;
         const items = res?.subitems || (res?.cfi ? [res] : []);

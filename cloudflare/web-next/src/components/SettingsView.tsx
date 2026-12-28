@@ -161,9 +161,13 @@ export function SettingsView(): JSX.Element {
         font: fontId,
       });
       appearanceSignal.value = next;
-      if (themeId !== "auto") {
-        applyAppearanceTokens(resolveThemeTokens(themeId));
-      }
+      const effectiveTheme =
+        themeId === "auto"
+          ? window.matchMedia?.("(prefers-color-scheme: dark)").matches
+            ? "night"
+            : "paper"
+          : themeId;
+      applyAppearanceTokens(resolveThemeTokens(effectiveTheme));
       showToast("Оформление сохранено.");
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));

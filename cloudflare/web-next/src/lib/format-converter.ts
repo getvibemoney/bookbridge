@@ -369,11 +369,36 @@ export async function extractMetadata(file: File | Blob & { name?: string }, for
   return { title: fallbackTitle, author: "" };
 }
 
+function detectSampleLang(sample: string, explicit?: string | null): string {
+  const clean = (explicit || "").trim().toLowerCase().split(/[-_]/)[0];
+  if (/^[a-z]{2,3}$/.test(clean)) return clean;
+  const text = String(sample || "").slice(0, 4000);
+  const cyr = (text.match(/[\u0400-\u04FF]/g) || []).length;
+  const lat = (text.match(/[A-Za-z]/g) || []).length;
+  const cjk = (text.match(/[\u4E00-\u9FFF\u3040-\u30FF]/g) || []).length;
+  if (cjk > cyr && cjk > lat && cjk >= 10) return "zh";
+  if (lat > cyr * 1.4 && lat >= 12) return "en";
+  if (cyr >= 6) return "ru";
+  return lat > 0 ? "en" : "ru";
+}
+
+const PREPARED_EPUB_CSS = [
+  "html { orphans: 2; widows: 2; }",
+  "body { line-height: 1.55; margin: 0; }",
+  "p { margin: 0 0 0.8em; }",
+  "h1, h2, h3, h4, h5, h6 { line-height: 1.25; break-after: avoid; page-break-after: avoid; margin: 1.3em 0 0.55em; }",
+  "img, svg { max-width: 100%; max-height: 94vh; height: auto; display: block; margin: 0.75em auto; break-inside: avoid; page-break-inside: avoid; }",
+  "figure, blockquote, pre { break-inside: avoid; page-break-inside: avoid; }",
+  "blockquote { margin: 1em 1.5em; font-style: italic; }",
+  "hr { border: 0; height: 1px; background: currentColor; opacity: 0.22; width: 35%; margin: 1.5em auto; }",
+  "pre { padding: 0.7em 0.9em; border-radius: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }",
+].join("\n");
+
 export async function buildEpubBlob({
   title,
   author,
   chapters,
-  lang = "ru",
+  lang,
 }: {
   title: string;
   author: string;
@@ -389,6 +414,11 @@ export async function buildEpubBlob({
   );
 
   const safeChapters = chapters.length ? chapters : [{ title, html: "<p></p>" }];
+  const sampleText = safeChapters
+    .slice(0, 2)
+    .map((c) => c.html.replace(/<[^>]+>/g, " "))
+    .join(" ");
+  const resolvedLang = detectSampleLang(sampleText, lang);
   const manifestItems = safeChapters
     .map((_, i) => `<item id="c${i}" href="chapter${i}.xhtml" media-type="application/xhtml+xml"/>`)
     .join("");
@@ -396,9 +426,10 @@ export async function buildEpubBlob({
   const uid = `urn:uuid:${crypto.randomUUID()}`;
   const modified = new Date().toISOString().replace(/\.\d+Z$/, "Z");
 
+  zip.file("OEBPS/style.css", PREPARED_EPUB_CSS);
   zip.file(
     "OEBPS/content.opf",
-    `<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">${uid}</dc:identifier><dc:title>${escapeXml(title)}</dc:title>${author ? `<dc:creator>${escapeXml(author)}</dc:creator>` : ""}<dc:language>${escapeXml(lang)}</dc:language><meta property="dcterms:modified">${modified}</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${manifestItems}</manifest><spine>${spineItems}</spine></package>`,
+    `<?xml version="1.0" encoding="utf-8"?><package xmlns="http://www.idpf.org/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">${uid}</dc:identifier><dc:title>${escapeXml(title)}</dc:title>${author ? `<dc:creator>${escapeXml(author)}</dc:creator>` : ""}<dc:language>${escapeXml(resolvedLang)}</dc:language><meta property="dcterms:modified">${modified}</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="css" href="style.css" media-type="text/css"/>${manifestItems}</manifest><spine>${spineItems}</spine></package>`,
   );
 
   const navLinks = safeChapters
@@ -406,13 +437,13 @@ export async function buildEpubBlob({
     .join("");
   zip.file(
     "OEBPS/nav.xhtml",
-    `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/ops"><head><title>${escapeXml(title)}</title></head><body><nav epub:type="toc"><ol>${navLinks}</ol></nav></body></html>`,
+    `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/ops" xml:lang="${escapeXml(resolvedLang)}" lang="${escapeXml(resolvedLang)}"><head><title>${escapeXml(title)}</title></head><body><nav epub:type="toc"><ol>${navLinks}</ol></nav></body></html>`,
   );
 
   for (const [i, ch] of safeChapters.entries()) {
     zip.file(
       `OEBPS/chapter${i}.xhtml`,
-      `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>${escapeXml(ch.title || title)}</title></head><body>${ch.html}</body></html>`,
+      `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xml:lang="${escapeXml(resolvedLang)}" lang="${escapeXml(resolvedLang)}"><head><title>${escapeXml(ch.title || title)}</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body>${ch.html}</body></html>`,
     );
   }
 
@@ -459,6 +490,7 @@ export async function convertToPreparedEpub(
   if (format === "fb2") {
     const raw = await decodeXmlBlob(file);
     const xml = new DOMParser().parseFromString(raw, "application/xml");
+    const fb2Lang = xml.querySelector("title-info > lang")?.textContent?.trim();
     const sections = [...xml.querySelectorAll("body:not([name]) > section")];
     const chapters = (sections.length ? sections : [...xml.querySelectorAll("body")]).map((sec, idx) => {
       const heading = sec.querySelector(":scope > title")?.textContent?.trim() || `Раздел ${idx + 1}`;
@@ -466,7 +498,7 @@ export async function convertToPreparedEpub(
       const body = ps.map((p) => `<p>${escapeXml(p.textContent?.trim() || "")}</p>`).join("\n");
       return { title: heading, html: `<h2>${escapeXml(heading)}</h2>\n${body || "<p></p>"}` };
     });
-    return buildEpubBlob({ title: metadata.title, author: metadata.author, chapters });
+    return buildEpubBlob({ title: metadata.title, author: metadata.author, chapters, lang: fb2Lang });
   }
 
   if (format === "docx") {
@@ -479,7 +511,23 @@ export async function convertToPreparedEpub(
     const chapters: Array<{ title: string; html: string }> = [];
     let currentTitle = metadata.title;
     let buf: string[] = [];
+    const renderRunHtml = (r: Element): string => {
+      const txt = [...r.getElementsByTagNameNS("*", "t")].map((t) => t.textContent || "").join("");
+      if (!txt) return "";
+      const rPr = r.getElementsByTagNameNS("*", "rPr")[0];
+      const isFlagOn = (name: string) => {
+        const el = rPr?.getElementsByTagNameNS("*", name)[0];
+        if (!el) return false;
+        const val = (el.getAttribute("w:val") || el.getAttribute("val") || "").toLowerCase();
+        return val !== "0" && val !== "false";
+      };
+      let out = escapeXml(txt);
+      if (isFlagOn("i")) out = `<em>${out}</em>`;
+      if (isFlagOn("b")) out = `<strong>${out}</strong>`;
+      return out;
+    };
     for (const p of paras) {
+      const runs = [...p.getElementsByTagNameNS("*", "r")];
       const text = [...p.getElementsByTagNameNS("*", "t")].map((t) => t.textContent || "").join("").trim();
       if (!text) continue;
       const pStyle = p.getElementsByTagNameNS("*", "pStyle")[0];
@@ -496,7 +544,8 @@ export async function convertToPreparedEpub(
         }
         buf.push(`<h${level}>${escapeXml(text)}</h${level}>`);
       } else {
-        buf.push(`<p>${escapeXml(text)}</p>`);
+        const rich = runs.map(renderRunHtml).join("").trim();
+        buf.push(`<p>${rich || escapeXml(text)}</p>`);
       }
     }
     if (buf.length > 0 || chapters.length === 0) {
@@ -512,6 +561,7 @@ export async function convertToPreparedEpub(
   if (format === "html" || format === "htm") {
     const raw = await file.text();
     const doc = new DOMParser().parseFromString(raw, "text/html");
+    const htmlLang = doc.documentElement?.getAttribute("lang") || doc.documentElement?.getAttribute("xml:lang");
     for (const bad of Array.from(doc.querySelectorAll("script,style,iframe,object,embed,form,base,link,meta"))) {
       bad.remove();
     }
@@ -528,6 +578,7 @@ export async function convertToPreparedEpub(
       title: metadata.title,
       author: metadata.author,
       chapters: [{ title: metadata.title, html: inner || "<p></p>" }],
+      lang: htmlLang || undefined,
     });
   }
 

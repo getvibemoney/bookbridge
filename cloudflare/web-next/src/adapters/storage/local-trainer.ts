@@ -123,7 +123,7 @@ async function computeCounts(nowSec: number) {
   for (const c of cards) {
     if (c.last_review === null) newCount++;
     else if (c.due <= nowSec) due++;
-    if (c.state === 2) learned++;
+    if (c.state === 2 && (c.stability ?? 0) >= 21) learned++;
   }
   return { due, new: newCount, learned };
 }
@@ -400,7 +400,11 @@ export async function handleLocalTrainerRequest(
     const format = url.searchParams.get("format") || "csv";
     const [cards, books] = await Promise.all([allCards(), idbGetAll<BookRecord>(STORES.BOOKS)]);
     const bookTitles = new Map(books.map((b) => [b.id, b.title]));
-    const esc = (v: string) => `"${String(v || "").replaceAll('"', '""')}"`;
+    const esc = (v: string) => {
+      const s = String(v || "");
+      const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${safe.replaceAll('"', '""')}"`;
+    };
     if (format === "anki") {
       const data = exportAnkiTsv(
         cards.map((c) => ({
@@ -423,7 +427,7 @@ export async function handleLocalTrainerRequest(
     }
     const header = "term,translation,context,lang,target";
     const rows = cards.map((c) => [c.term, c.translation, c.context, c.lang, c.target].map(esc).join(","));
-    return new Response([header, ...rows].join("\n"), {
+    return new Response("\uFEFF" + [header, ...rows].join("\n"), {
       headers: {
         "content-type": "text/csv; charset=utf-8",
         "content-disposition": 'attachment; filename="bookbridge-cards.csv"',

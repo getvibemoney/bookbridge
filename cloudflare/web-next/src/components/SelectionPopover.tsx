@@ -54,6 +54,7 @@ export function SelectionPopover({
   const [trainerSaved, setTrainerSaved] = useState(false);
   const [trainerBusy, setTrainerBusy] = useState(false);
   const reqIdRef = useRef(0);
+  const translationPromiseRef = useRef<Promise<string> | null>(null);
 
   const ai = aiConfigSignal.value;
   const mode = modeSignal.value;
@@ -77,27 +78,34 @@ export function SelectionPopover({
     if (!hasTranslator) {
       setTranslating(false);
       setTransErr(BILINGUAL_LABELS.unavailable);
+      translationPromiseRef.current = null;
     } else {
       setTranslating(true);
-      void translateCached(payload.text, sourceLang, targetLang, (p) =>
+      const pending = translateCached(payload.text, sourceLang, targetLang, (p) =>
         adapterSignal.value.probeTranslation(p),
       )
         .then((res) => {
-          if (reqId !== reqIdRef.current) return;
-          setTranslation(res.translation);
-          setTransModel(res.cached ? `${res.model || SELECTION_LABELS.panel_result} · ${SELECTION_LABELS.cached}` : res.model);
+          if (reqId === reqIdRef.current) {
+            setTranslation(res.translation);
+            setTransModel(res.cached ? `${res.model || SELECTION_LABELS.panel_result} · ${SELECTION_LABELS.cached}` : res.model);
+          }
+          return res.translation || "";
         })
         .catch((err) => {
-          if (reqId !== reqIdRef.current) return;
-          setTransErr(err instanceof Error ? err.message : String(err));
+          if (reqId === reqIdRef.current) {
+            setTransErr(err instanceof Error ? err.message : String(err));
+          }
+          return "";
         })
         .finally(() => {
           if (reqId === reqIdRef.current) setTranslating(false);
         });
+      translationPromiseRef.current = pending;
     }
 
     return () => {
       alive = false;
+      reqIdRef.current += 1;
       try {
         window.speechSynthesis?.cancel();
       } catch {
@@ -110,8 +118,16 @@ export function SelectionPopover({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
+    const onOutsidePointer = (e: PointerEvent) => {
+      const box = document.getElementById("selectionPopover");
+      if (box && e.target instanceof Node && !box.contains(e.target)) onClose();
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onOutsidePointer, true);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onOutsidePointer, true);
+    };
   }, [onClose]);
 
   const speakWord = () => {
@@ -135,26 +151,42 @@ export function SelectionPopover({
 
   const captureToTrainer = async () => {
     if (trainerBusy || trainerSaved) return;
+    const captureReqId = reqIdRef.current;
     setTrainerBusy(true);
+    let timeoutId = 0;
     try {
+      let resolvedTranslation = translation;
+      if (!resolvedTranslation && translationPromiseRef.current) {
+        resolvedTranslation = await Promise.race([
+          translationPromiseRef.current,
+          new Promise<string>((resolve) => {
+            timeoutId = window.setTimeout(() => resolve(""), 3000);
+          }),
+        ]);
+      }
+      if (captureReqId !== reqIdRef.current) return;
       await adapterSignal.value.apiJson("/api/trainer/capture", {
         term: payload.text,
-        translation: translation || "",
+        translation: resolvedTranslation || "",
         context: payload.context || payload.text,
         book_id: bookId,
         position: payload.position ?? null,
       });
+      if (captureReqId !== reqIdRef.current) return;
       setTrainerSaved(true);
       trainerRevisionSignal.value += 1;
       showToast(
-        translation
-          ? TRAINER_LABELS.saved.replace("{term}", payload.text.slice(0, 40)).replace("{translation}", translation.slice(0, 40))
+        resolvedTranslation
+          ? TRAINER_LABELS.saved.replace("{term}", payload.text.slice(0, 40)).replace("{translation}", resolvedTranslation.slice(0, 40))
           : `${TRAINER_LABELS.action}: «${payload.text.slice(0, 40)}»`,
       );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
+      if (captureReqId === reqIdRef.current) {
+        showToast(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setTrainerBusy(false);
+      window.clearTimeout(timeoutId);
+      if (captureReqId === reqIdRef.current) setTrainerBusy(false);
     }
   };
 
@@ -173,7 +205,7 @@ export function SelectionPopover({
       role="dialog"
       aria-modal="false"
       aria-label={SELECTION_LABELS.panel_result}
-      class="fixed left-3 right-3 z-50 mx-auto max-w-lg max-h-[48dvh] overflow-y-auto rounded-[var(--radius-lg)] border p-3.5 shadow-2xl glass-bar"
+      class="fixed left-3 right-3 z-50 mx-auto max-w-lg max-h-[44dvh] overflow-y-auto rounded-[var(--radius-lg)] border p-3.5 shadow-2xl glass-bar"
       style={{
         bottom: "calc(var(--space-4, 16px) + env(safe-area-inset-bottom, 0px))",
         background: "var(--color-surface)",

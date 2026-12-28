@@ -282,24 +282,28 @@ export function LibraryView(): JSX.Element {
 
         {/* Single Clean Control Row: [↓≡ Filter]  [Книги | Каталог]  [🔍 Search] */}
         <div class="flex items-center justify-between gap-2">
-          <button
-            id="libraryFilterBtn"
-            type="button"
-            class="bb-circle-btn bb-circle-btn-subtle relative"
-            title="Фильтры и сортировка"
-            aria-label="Фильтры и сортировка"
-            onClick={() => {
-              activeSheetSignal.value = { type: "filters" };
-            }}
-          >
-            <IconFilterSort />
-            {hasActiveFilter && (
-              <span
-                class="w-2 h-2 rounded-full absolute top-2 right-2"
-                style={{ background: "var(--color-primary)" }}
-              />
-            )}
-          </button>
+          {subTab === "books" ? (
+            <button
+              id="libraryFilterBtn"
+              type="button"
+              class="bb-circle-btn bb-circle-btn-subtle relative"
+              title="Фильтры и сортировка"
+              aria-label="Фильтры и сортировка"
+              onClick={() => {
+                activeSheetSignal.value = { type: "filters" };
+              }}
+            >
+              <IconFilterSort />
+              {hasActiveFilter && (
+                <span
+                  class="w-2 h-2 rounded-full absolute top-2 right-2"
+                  style={{ background: "var(--color-primary)" }}
+                />
+              )}
+            </button>
+          ) : (
+            <span class="w-11 h-11 shrink-0" aria-hidden="true" />
+          )}
 
           <div class="bb-subtabs" role="tablist" aria-label="Раздел библиотеки">
             <button
@@ -627,8 +631,8 @@ export function LibraryView(): JSX.Element {
                                 >
                                   {formatsLabel}
                                 </span>
-                                {group.editions.length === 1 && formatFileSize(book.sizeBytes) ? (
-                                  <span>· {formatFileSize(book.sizeBytes)}</span>
+                                {group.editions.length === 1 && book.progress ? (
+                                  <span>· {Math.round(book.progress * 100)}%</span>
                                 ) : null}
                               </div>
                             </div>
@@ -636,7 +640,7 @@ export function LibraryView(): JSX.Element {
                         </button>
                         <button
                           type="button"
-                          class="bb-circle-btn bb-circle-btn-ghost absolute right-[-6px] bottom-[-6px]"
+                          class="bb-circle-btn bb-circle-btn-ghost absolute right-0 bottom-0"
                           aria-label={`Управление: ${book.title}`}
                           onClick={() => {
                             activeSheetSignal.value = { type: "book", book, editions: group.editions };
@@ -730,19 +734,6 @@ export function LibraryView(): JSX.Element {
                 </div>
               )}
             </section>
-
-            {/* Subtle AGPL-3.0 Source Link for Mobile/Tablet (Sidebar has it on Desktop) */}
-            <footer class="bb-mobile-only pt-2 pb-2 text-center text-xs" style={{ color: "var(--color-muted)" }}>
-              <span>BookBridge · </span>
-              <a
-                href="https://github.com/getvibemoney/bookbridge"
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ color: "var(--color-primary-text)" }}
-              >
-                AGPL-3.0 · Открытый исходный код
-              </a>
-            </footer>
           </>
         )}
       </div>

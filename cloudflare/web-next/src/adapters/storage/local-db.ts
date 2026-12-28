@@ -103,3 +103,30 @@ export async function idbDelete(storeName: string, key: IDBValidKey): Promise<vo
     tx.onerror = () => reject(tx.error);
   });
 }
+
+export async function idbUpdate<T>(
+  storeName: string,
+  key: IDBValidKey,
+  updater: (current: T | undefined) => T | undefined,
+): Promise<T | undefined> {
+  const db = await openLocalDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readwrite");
+    const store = tx.objectStore(storeName);
+    let result: T | undefined;
+    const req = store.get(key);
+    req.onsuccess = () => {
+      try {
+        result = updater(req.result as T | undefined);
+        if (result !== undefined) store.put(result);
+      } catch (err) {
+        tx.abort();
+        reject(err);
+      }
+    };
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
+  });
+}

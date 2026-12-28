@@ -33,9 +33,9 @@
     if(options.signal)init.signal=options.signal;
     const response=await fetch(path,init);
     let data;
-    try{data=await response.json();}catch{throw Error((typeof error==='function'?error():error)||'HTTP '+response.status);}
-    if(!response.ok)throw Error(data.error||(typeof error==='function'?error():error)||'HTTP '+response.status);
-    if(data===null){console.warn('Empty API response');throw Error((typeof error==='function'?error():error)||'Empty API response');}
+    try{data=await response.json();}catch{const err=Error((typeof error==='function'?error():error)||'HTTP '+response.status);err.status=response.status;throw err;}
+    if(!response.ok){const err=Error(data.error||(typeof error==='function'?error():error)||'HTTP '+response.status);err.status=response.status;throw err;}
+    if(data===null){console.warn('Empty API response');const err=Error((typeof error==='function'?error():error)||'Empty API response');err.status=response.status;throw err;}
     return data;
   }
   const message=(key,values)=>text(window.BookBridgeUI,key,values),locale=()=>message('locale');

@@ -323,12 +323,15 @@ class View {
         this.#lastExpandedKey = ''
         const doc = this.document
         if (!doc?.documentElement) return
+        const viewH = Math.max(80, Math.floor(this.#element.clientHeight || innerHeight))
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
             'padding': vertical ? `${gap}px 0` : `0 ${gap}px`,
             'column-width': 'auto',
             'height': 'auto',
             'width': 'auto',
+            '--bb-col-w': `${Math.max(80, Math.trunc(columnWidth))}px`,
+            '--bb-col-h': `${viewH}px`,
         })
         setStylesImportant(doc.body, {
             [vertical ? 'max-height' : 'max-width']: `${columnWidth}px`,
@@ -354,6 +357,8 @@ class View {
             'width': `${width}px`,
             'padding': vertical ? `${gap / 2}px 0` : `0 ${gap / 2}px`,
             'overflow': 'hidden',
+            '--bb-col-h': `${Math.max(80, Math.floor(height))}px`,
+            '--bb-col-w': `${Math.max(80, Math.trunc(columnWidth))}px`,
             // force wrap long words
             'overflow-wrap': 'break-word',
             // reset some potentially problematic props
@@ -373,27 +378,62 @@ class View {
         this.setImageSize()
         this.expand()
     }
+    #origImageLimits = new WeakMap()
     setImageSize() {
-        const { width, height, margin } = this.#layout
+        const { width, height, margin, columnWidth } = this.#layout
         const vertical = this.#vertical
         const doc = this.document
         const root = doc?.body || doc?.documentElement
         if (!root) return
-        for (const el of root.querySelectorAll('img, svg, video')) {
-            // preserve max size if they are already set
-            const { maxHeight, maxWidth } = doc.defaultView.getComputedStyle(el)
+        const colW = Math.max(80, Math.trunc(columnWidth || width))
+        const colH = Math.max(80, Math.floor(height))
+        for (const el of root.querySelectorAll('img, svg, video, canvas')) {
+            let orig = this.#origImageLimits.get(el)
+            if (!orig) {
+                const cs = doc.defaultView.getComputedStyle(el)
+                orig = { maxHeight: cs.maxHeight, maxWidth: cs.maxWidth }
+                this.#origImageLimits.set(el, orig)
+            }
+            const fig = el.closest?.('figure')
+            const hasCaption = Boolean(fig?.querySelector('figcaption'))
+            const safeH = Math.max(80, colH - (hasCaption ? 64 : 18))
+            const safeW = Math.max(80, vertical ? width - margin * 2 : colW)
+            const parent = el.parentElement
+            const isStandalone = Boolean(
+                el.tagName?.toLowerCase() !== 'svg' &&
+                parent &&
+                ['p', 'div', 'figure', 'section', 'article', 'main', 'body'].includes(parent.tagName?.toLowerCase()) &&
+                !Array.from(parent.childNodes).some(
+                    n => n !== el && (n.nodeType === 3 ? n.textContent.trim() : n.nodeType === 1 && n.tagName?.toLowerCase() !== 'br')
+                )
+            )
             setStylesImportant(el, {
                 'max-height': vertical
-                    ? (maxHeight !== 'none' && maxHeight !== '0px' ? maxHeight : '100%')
-                    : `${height - margin * 2}px`,
+                    ? (orig.maxHeight !== 'none' && orig.maxHeight !== '0px' ? orig.maxHeight : '100%')
+                    : `${safeH}px`,
                 'max-width': vertical
-                    ? `${width - margin * 2}px`
-                    : (maxWidth !== 'none' && maxWidth !== '0px' ? maxWidth : '100%'),
+                    ? `${safeW}px`
+                    : (orig.maxWidth !== 'none' && orig.maxWidth !== '0px' && orig.maxWidth.endsWith('%') ? orig.maxWidth : '100%'),
                 'object-fit': 'contain',
                 'page-break-inside': 'avoid',
                 'break-inside': 'avoid',
                 'box-sizing': 'border-box',
+                ...(isStandalone ? { 'display': 'block', 'margin-inline': 'auto' } : {}),
             })
+            if (fig) {
+                setStylesImportant(fig, {
+                    'page-break-inside': 'avoid',
+                    'break-inside': 'avoid',
+                    'max-width': '100%',
+                    'margin-inline': '0',
+                })
+            } else if (isStandalone && parent && parent !== doc.body) {
+                setStylesImportant(parent, {
+                    'page-break-inside': 'avoid',
+                    'break-inside': 'avoid',
+                    'margin-inline': '0',
+                })
+            }
         }
     }
     expand() {
@@ -798,14 +838,17 @@ export class Paginator extends HTMLElement {
         this.sections = book.sections
         book.transformTarget?.addEventListener('data', ({ detail }) => {
             if (detail.type !== 'text/css') return
-            const w = innerWidth
-            const h = innerHeight
-            detail.data = Promise.resolve(detail.data).then(data => data
+            const rewriteViewportUnits = css => css.replace(
+                /url\([^)]*\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|@(?:media|supports)[^{;]+|(?<![\w.-])(-?\d*\.?\d+)(vw|vh)(?![\w-])/gi,
+                (match, num, unit) => {
+                    if (!unit) return match
+                    const v = unit.toLowerCase() === 'vw' ? '--bb-col-w' : '--bb-col-h'
+                    return `calc(var(${v}, 100%) * ${parseFloat(num) / 100})`
+                },
+            )
+            detail.data = Promise.resolve(detail.data).then(data => rewriteViewportUnits(data
                 // unprefix as most of the props are (only) supported unprefixed
-                .replace(/(?<=[{\s;])-epub-/gi, '')
-                // replace vw and vh as they cause problems with layout
-                .replace(/(\d*\.?\d+)vw/gi, (_, d) => parseFloat(d) * w / 100 + 'px')
-                .replace(/(\d*\.?\d+)vh/gi, (_, d) => parseFloat(d) * h / 100 + 'px')
+                .replace(/(?<=[{\s;])-epub-/gi, ''))
                 // `page-break-*` unsupported in columns; replace with `column-break-*`
                 .replace(/page-break-(after|before|inside)\s*:/gi, (_, x) =>
                     `-webkit-column-break-${x}:`)
