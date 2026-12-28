@@ -47,6 +47,7 @@ interface BookRow {
   cover_r2_key: string | null;
   origin: string;
   source_book_id: string | null;
+  work_key?: string | null;
   opened_at: number | null;
   position: number;
   created_at: number;
@@ -88,6 +89,7 @@ export function toPublicBook(row: BookRow) {
     location: parsedLocation,
     trashed: row.trashed_at !== null && row.trashed_at !== undefined,
     origin: row.origin || "source",
+    workKey: row.work_key || "",
     outputs: [],
     sizeBytes: row.size_bytes ?? 0,
     uploaded: row.uploaded === 1,
@@ -155,16 +157,18 @@ export async function handleBooksRoutes(
     const title = optStr(body.title, 500) || name.replace(/\.[^.]+$/, "");
     const author = optStr(body.author, 500);
     const format = optStr(body.format, 20).toLowerCase() || name.split(".").pop()?.toLowerCase() || "";
+    const workKey = optStr(body.workKey, 200).trim();
     const search = `${title} ${author} ${name}`.toLowerCase();
 
     await db
       .prepare(
-        `INSERT INTO books (id, user_id, sha256, title, author, name, format, pages, characters, r2_key, size_bytes, uploaded, search, created_at, updated_at, deleted_at, trashed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, NULL, NULL)
+        `INSERT INTO books (id, user_id, sha256, title, author, name, format, pages, characters, work_key, r2_key, size_bytes, uploaded, search, created_at, updated_at, deleted_at, trashed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, NULL, NULL)
          ON CONFLICT(user_id, sha256) DO UPDATE SET
            title = excluded.title, author = excluded.author, name = excluded.name,
            format = excluded.format, pages = COALESCE(excluded.pages, books.pages),
            characters = COALESCE(excluded.characters, books.characters),
+           work_key = CASE WHEN excluded.work_key != '' THEN excluded.work_key ELSE books.work_key END,
            search = excluded.search, trashed_at = NULL, deleted_at = NULL, updated_at = excluded.updated_at`,
       )
       .bind(
@@ -177,6 +181,7 @@ export async function handleBooksRoutes(
         format,
         num(body.pages),
         num(body.characters),
+        workKey,
         r2Key,
         search,
         ts,
@@ -549,7 +554,7 @@ export async function handleBooksRoutes(
              LEFT JOIN reading_state r ON r.user_id = b.user_id AND r.book_id = b.id
              WHERE b.user_id = ? AND b.deleted_at IS NULL AND ${trashedCond}
                AND (b.search LIKE ? OR lower(b.title) LIKE ? OR lower(b.author) LIKE ? OR lower(b.name) LIKE ?)
-             ORDER BY COALESCE(b.opened_at, b.updated_at) DESC, b.created_at DESC, b.id ASC LIMIT 1000`,
+             ORDER BY COALESCE(b.opened_at, b.updated_at) DESC, b.created_at DESC, b.id ASC LIMIT 2000`,
           )
           .bind(userId, `%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`)
           .all<BookRow>()
@@ -559,7 +564,7 @@ export async function handleBooksRoutes(
              FROM books b
              LEFT JOIN reading_state r ON r.user_id = b.user_id AND r.book_id = b.id
              WHERE b.user_id = ? AND b.deleted_at IS NULL AND ${trashedCond}
-             ORDER BY COALESCE(b.opened_at, b.updated_at) DESC, b.created_at DESC, b.id ASC LIMIT 1000`,
+             ORDER BY COALESCE(b.opened_at, b.updated_at) DESC, b.created_at DESC, b.id ASC LIMIT 2000`,
           )
           .bind(userId)
           .all<BookRow>();
@@ -670,14 +675,16 @@ export async function handleBooksRoutes(
 
     const pages = num(body?.pages);
     const characters = num(body?.characters);
+    const workKey = typeof body?.workKey === "string" ? body.workKey.trim().slice(0, 200) : null;
     const search = `${title} ${author} ${row.name}`.toLowerCase();
     await db
       .prepare(
         `UPDATE books SET title = ?, author = ?, search = ?,
-         pages = COALESCE(?, pages), characters = COALESCE(?, characters), updated_at = ?
+         pages = COALESCE(?, pages), characters = COALESCE(?, characters),
+         work_key = COALESCE(?, work_key), updated_at = ?
          WHERE user_id = ? AND id = ?`,
       )
-      .bind(title, author, search, pages, characters, ts, userId, id)
+      .bind(title, author, search, pages, characters, workKey, ts, userId, id)
       .run();
 
     await recordSyncEvent(env, ctx, userId, "book", id, id, ts);

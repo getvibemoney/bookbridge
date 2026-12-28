@@ -8,6 +8,7 @@ import { CABINET_CSP, cabinetConfig, cabinetPage } from "./modules/cabinet";
 import { handleWorkspaceAssets } from "./modules/workspace";
 import { handleCatalogRoutes } from "./modules/catalog";
 import { handleBooksRoutes } from "./modules/books";
+import { handleShelvesRoutes } from "./modules/shelves";
 import { handleReaderRoutes } from "./modules/reader";
 import { handleAnnotationsRoutes } from "./modules/annotations";
 import { handleBookmarksRoutes } from "./modules/bookmarks";
@@ -126,6 +127,7 @@ async function handle(request: Request, env: AppEnv, ctx: ExecutionContext | nul
 
   const handlers = [
     handleBooksRoutes,
+    handleShelvesRoutes,
     handleReaderRoutes,
     handleAnnotationsRoutes,
     handleBookmarksRoutes,

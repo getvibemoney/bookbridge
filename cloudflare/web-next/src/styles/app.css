@@ -311,6 +311,13 @@ body[data-view="read"][data-reader-frame="true"] {
 #app .divide-y > * {
   border-color: var(--color-border);
 }
+#app .no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+#app .no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
 #app #toast button#toastActionBtn {
   background: transparent;
   border: 0;

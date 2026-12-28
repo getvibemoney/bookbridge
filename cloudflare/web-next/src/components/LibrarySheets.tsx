@@ -8,16 +8,20 @@ import {
   FORMAT_FILTERS,
   activeSheetSignal,
   adapterSignal,
+  createShelf,
   filterChipSignal,
   formatFilterSignal,
   modeSignal,
+  openBookInReader,
   openCatalogTab,
   refreshBooks,
   setSortBy,
   setViewMode,
+  shelvesSignal,
   showToast,
   showTrashSignal,
   sortBySignal,
+  toggleBookOnShelf,
   viewModeSignal,
   type FilterChip,
   type SortBy,
@@ -276,13 +280,25 @@ export function LibrarySheets({ onPickFile }: { onPickFile: () => void }): JSX.E
     );
   }
 
-  return <ManageBookSheet book={sheet.book} onClose={close} />;
+  return <ManageBookSheet book={sheet.book} editions={sheet.editions || [sheet.book]} onClose={close} />;
 }
 
-function ManageBookSheet({ book, onClose }: { book: BookRecord; onClose: () => void }): JSX.Element {
+function ManageBookSheet({
+  book,
+  editions,
+  onClose,
+}: {
+  book: BookRecord;
+  editions: BookRecord[];
+  onClose: () => void;
+}): JSX.Element {
   const [title, setTitle] = useState(book.title || "");
   const [author, setAuthor] = useState(book.author || "");
+  const [newShelfName, setNewShelfName] = useState("");
   const [busy, setBusy] = useState(false);
+  const shelves = shelvesSignal.value;
+  const isCloud = modeSignal.value === "cloud";
+  const allEditionIds = editions.map((e) => e.id);
 
   useEffect(() => {
     setTitle(book.title || "");
@@ -294,7 +310,9 @@ function ManageBookSheet({ book, onClose }: { book: BookRecord; onClose: () => v
     if (!title.trim()) return;
     setBusy(true);
     try {
-      await adapterSignal.value.updateDetails(book.id, title.trim(), author.trim());
+      for (const ed of editions) {
+        await adapterSignal.value.updateDetails(ed.id, title.trim(), author.trim());
+      }
       await refreshBooks();
       showToast("Данные книги обновлены.");
       onClose();
@@ -305,16 +323,40 @@ function ManageBookSheet({ book, onClose }: { book: BookRecord; onClose: () => v
     }
   };
 
-  const handleDownload = async () => {
+  const handleDownloadEdition = async (target: BookRecord) => {
     try {
-      const blob = await adapterSignal.value.getOriginalBlob(book.id);
+      const blob = await adapterSignal.value.getOriginalBlob(target.id);
       if (!blob) {
         showToast("Файл книги не найден.");
         return;
       }
-      downloadBlob(blob, book.name || `${book.title}.${book.format}`);
+      downloadBlob(blob, target.name || `${target.title}.${target.format}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleOpenEdition = async (target: BookRecord) => {
+    onClose();
+    await openBookInReader(target);
+  };
+
+  const handleAddShelf = async (e: Event) => {
+    e.preventDefault();
+    const name = newShelfName.trim();
+    if (!name) return;
+    setBusy(true);
+    try {
+      const created = await createShelf(name);
+      if (created) {
+        await toggleBookOnShelf(created.id, allEditionIds, false);
+        setNewShelfName("");
+        showToast(`Добавлено на полку «${created.name}»`);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -396,6 +438,110 @@ function ManageBookSheet({ book, onClose }: { book: BookRecord; onClose: () => v
         </div>
       </div>
 
+      {/* Available Formats — Open or Download any format of this book */}
+      <div class="space-y-2">
+        <div class="text-xs font-semibold px-1" style={{ color: "var(--color-muted)" }}>
+          {editions.length > 1 ? `Доступные форматы (${editions.length})` : "Формат и скачивание"}
+        </div>
+        <div
+          class="rounded-[var(--radius-lg)] border overflow-hidden divide-y"
+          style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
+        >
+          {editions.map((ed) => {
+            const edSize = formatFileSize(ed.sizeBytes);
+            const edPct = Math.round(Math.min(1, Math.max(0, ed.progress || 0)) * 100);
+            return (
+              <div key={ed.id} class="p-3 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-sm font-bold uppercase flex items-center gap-2">
+                    <span>{ed.format}</span>
+                    {edSize ? (
+                      <span class="text-xs font-normal normal-case tabular-nums" style={{ color: "var(--color-muted)" }}>
+                        {edSize}
+                      </span>
+                    ) : null}
+                    {edPct > 0 ? (
+                      <span class="text-xs font-semibold normal-case tabular-nums" style={{ color: "var(--color-primary-text)" }}>
+                        {edPct}%
+                      </span>
+                    ) : null}
+                  </div>
+                  <div class="text-[11px] truncate" style={{ color: "var(--color-muted)" }}>
+                    {ed.name}
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    class="bb-pill-btn bb-pill-btn-primary !min-h-[32px] !px-3 text-xs"
+                    disabled={busy}
+                    onClick={() => void handleOpenEdition(ed)}
+                  >
+                    Открыть
+                  </button>
+                  <button
+                    type="button"
+                    class="bb-pill-btn !min-h-[32px] !px-3 text-xs"
+                    disabled={busy}
+                    onClick={() => void handleDownloadEdition(ed)}
+                  >
+                    Скачать
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {isCloud && (
+        <div class="space-y-2">
+          <div class="text-xs font-semibold px-1" style={{ color: "var(--color-muted)" }}>
+            Полки
+          </div>
+          {shelves.length > 0 && (
+            <div class="flex flex-wrap gap-1.5">
+              {shelves.map((sh) => {
+                const onShelf = allEditionIds.some((bid) => sh.bookIds.includes(bid));
+                return (
+                  <button
+                    key={sh.id}
+                    type="button"
+                    class="bb-chip"
+                    aria-pressed={onShelf}
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await toggleBookOnShelf(sh.id, allEditionIds, onShelf);
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : String(err));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    {sh.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <form class="flex gap-1.5" onSubmit={handleAddShelf}>
+            <input
+              type="text"
+              class="bb-field-input flex-1 !py-1.5 text-xs"
+              placeholder="Новая полка…"
+              value={newShelfName}
+              onInput={(e) => setNewShelfName((e.target as HTMLInputElement).value)}
+            />
+            <button type="submit" disabled={busy || !newShelfName.trim()} class="bb-pill-btn !min-h-[34px] text-xs shrink-0">
+              + Создать
+            </button>
+          </form>
+        </div>
+      )}
+
       <form class="space-y-3" onSubmit={saveMeta}>
         <label class="block space-y-1">
           <span class="text-xs font-semibold" style={{ color: "var(--color-muted)" }}>
@@ -429,13 +575,14 @@ function ManageBookSheet({ book, onClose }: { book: BookRecord; onClose: () => v
         class="rounded-[var(--radius-lg)] border overflow-hidden divide-y"
         style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
       >
-        <button type="button" class="bb-sheet-row-btn" onClick={handleDownload} disabled={busy}>
-          <span class="text-sm font-medium">
-            Скачать оригинал ({[book.format.toUpperCase(), sizeLabel].filter(Boolean).join(" · ")})
-          </span>
-        </button>
         <button type="button" class="bb-sheet-row-btn" onClick={handleTrashToggle} disabled={busy}>
-          <span class="text-sm font-medium">{book.trashed ? "Восстановить из корзины" : "Убрать в корзину"}</span>
+          <span class="text-sm font-medium">
+            {book.trashed
+              ? "Восстановить из корзины"
+              : editions.length > 1
+                ? `Убрать в корзину (${book.format.toUpperCase()})`
+                : "Убрать в корзину"}
+          </span>
         </button>
         <button
           type="button"
@@ -444,7 +591,9 @@ function ManageBookSheet({ book, onClose }: { book: BookRecord; onClose: () => v
           onClick={handleDeletePerm}
           disabled={busy}
         >
-          <span class="text-sm font-semibold">Удалить навсегда</span>
+          <span class="text-sm font-semibold">
+            {editions.length > 1 ? `Удалить навсегда (${book.format.toUpperCase()})` : "Удалить навсегда"}
+          </span>
         </button>
       </div>
     </BottomSheet>

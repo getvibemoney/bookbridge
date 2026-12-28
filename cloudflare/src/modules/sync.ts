@@ -73,9 +73,14 @@ export async function handleSyncAndCloudRoutes(
     const fetchByIds = async (sqlPrefix: string, ids: Set<string> | undefined) => {
       if (!ids || ids.size === 0) return [];
       const arr = [...ids].slice(0, 200);
-      const placeholders = arr.map(() => "?").join(",");
-      const res = await db.prepare(`${sqlPrefix} (${placeholders})`).bind(userId, ...arr).all();
-      return res.results ?? [];
+      const out: Record<string, unknown>[] = [];
+      for (let i = 0; i < arr.length; i += 80) {
+        const slice = arr.slice(i, i + 80);
+        const placeholders = slice.map(() => "?").join(",");
+        const res = await db.prepare(`${sqlPrefix} (${placeholders})`).bind(userId, ...slice).all();
+        if (res.results?.length) out.push(...(res.results as Record<string, unknown>[]));
+      }
+      return out;
     };
 
     const [books, readingStates, annotations, bookmarks, trainerCards, readerStates] = await Promise.all([

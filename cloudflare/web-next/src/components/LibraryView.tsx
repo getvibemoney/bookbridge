@@ -3,15 +3,17 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { getStarterCatalogBooks } from "../adapters/catalog/registry";
 import type { CatalogBookEntry } from "../adapters/catalog/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
+import { openAllAnnotationsModal } from "../lib/annotations-bridge";
 import { formatFileSize } from "../lib/format-size";
 import {
   ACCEPTED_FILE_EXTENSIONS,
   FORMAT_FILTERS,
+  activeShelfIdSignal,
   activeSheetSignal,
   continueReadingSignal,
   filterChipSignal,
-  filteredBooksSignal,
   formatFilterSignal,
+  groupedBooksSignal,
   librarySubTabSignal,
   loadingBooksSignal,
   migratableLocalBooksSignal,
@@ -24,6 +26,8 @@ import {
   readingBookSignal,
   refreshBooks,
   searchQuerySignal,
+  shelvesSignal,
+  showToast,
   showTrashSignal,
   sortBySignal,
   syncStatusSignal,
@@ -57,7 +61,9 @@ export function LibraryView(): JSX.Element {
   const starterClassics = getStarterCatalogBooks();
 
   const subTab = librarySubTabSignal.value;
-  const books = filteredBooksSignal.value;
+  const groups = groupedBooksSignal.value;
+  const shelves = shelvesSignal.value;
+  const activeShelfId = activeShelfIdSignal.value;
   const continueList = continueReadingSignal.value;
   const heroBook = continueList[0] || null;
   const viewMode = viewModeSignal.value;
@@ -367,6 +373,51 @@ export function LibraryView(): JSX.Element {
           </div>
         )}
 
+        {/* Personal Shelves + Quick Quotes Row */}
+        {subTab === "books" && !trashMode && (shelves.length > 0 || mode === "cloud") && (
+          <div class="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar" role="region" aria-label="Полки и цитаты">
+            <button
+              id="libraryQuotesQuickBtn"
+              type="button"
+              class="bb-chip shrink-0"
+              onClick={() => {
+                openAllAnnotationsModal().catch((e) => showToast(e instanceof Error ? e.message : String(e)));
+              }}
+            >
+              Цитаты и заметки
+            </button>
+            {shelves.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  class="bb-chip shrink-0"
+                  aria-pressed={!activeShelfId}
+                  onClick={() => {
+                    activeShelfIdSignal.value = "";
+                  }}
+                >
+                  Все полки
+                </button>
+                {shelves
+                  .filter((s) => s.count > 0)
+                  .map((shelf) => (
+                    <button
+                      key={shelf.id}
+                      type="button"
+                      class="bb-chip shrink-0"
+                      aria-pressed={activeShelfId === shelf.id}
+                      onClick={() => {
+                        activeShelfIdSignal.value = activeShelfId === shelf.id ? "" : shelf.id;
+                      }}
+                    >
+                      {shelf.name} ({shelf.count})
+                    </button>
+                  ))}
+              </>
+            )}
+          </div>
+        )}
+
         {/* Active Filter Pill (only visible when a filter is active) */}
         {subTab === "books" && (activeChipLabel || activeFormatLabel) && !trashMode && (
           <div class="flex flex-wrap items-center gap-1.5">
@@ -460,7 +511,7 @@ export function LibraryView(): JSX.Element {
                 <div class="py-14 text-center text-sm" style={{ color: "var(--color-muted)" }}>
                   Загружаю библиотеку…
                 </div>
-              ) : books.length === 0 ? (
+              ) : groups.length === 0 ? (
                 <div class="space-y-5">
                   <div
                     class="rounded-[var(--radius-lg)] border p-7 text-center space-y-3"
@@ -544,46 +595,58 @@ export function LibraryView(): JSX.Element {
                       : "grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-x-3.5 gap-y-5"
                   }
                 >
-                  {books.map((book) => (
-                    <article key={book.id} class="bb-book-card relative min-w-0">
-                      <button
-                        type="button"
-                        class="bb-cover-btn"
-                        onClick={() => void openBookInReader(book)}
-                      >
-                        <BookCover book={book} compact={viewMode === "compact"} />
-                        {viewMode === "compact" ? (
-                          <div class="mt-1 pr-7 min-w-0 text-[11px] font-medium truncate" style={{ color: "var(--color-ink)" }}>
-                            {book.title || book.name}
-                          </div>
-                        ) : (
-                          <div class="mt-2 pr-9 min-w-0">
-                            <div class="text-xs sm:text-sm font-semibold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
+                  {groups.map((group) => {
+                    const book = group.primary;
+                    const formatsLabel = [...new Set(group.editions.map((e) => e.format.toUpperCase()))].join(" / ");
+                    return (
+                      <article key={group.key} class="bb-book-card relative min-w-0">
+                        <button
+                          type="button"
+                          class="bb-cover-btn"
+                          onClick={() => void openBookInReader(book)}
+                        >
+                          <BookCover book={book} compact={viewMode === "compact"} />
+                          {viewMode === "compact" ? (
+                            <div class="mt-1 pr-7 min-w-0 text-[11px] font-medium truncate" style={{ color: "var(--color-ink)" }}>
                               {book.title || book.name}
                             </div>
-                            {book.author && (
-                              <div class="text-[11px] truncate mt-0.5" style={{ color: "var(--color-muted)" }}>
-                                {book.author}
+                          ) : (
+                            <div class="mt-2 pr-9 min-w-0">
+                              <div class="text-xs sm:text-sm font-semibold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
+                                {book.title || book.name}
                               </div>
-                            )}
-                            <div class="text-[11px] font-medium truncate mt-0.5 tabular-nums" style={{ color: "var(--color-muted)" }}>
-                              {[book.format.toUpperCase(), formatFileSize(book.sizeBytes)].filter(Boolean).join(" · ")}
+                              {book.author && (
+                                <div class="text-[11px] truncate mt-0.5" style={{ color: "var(--color-muted)" }}>
+                                  {book.author}
+                                </div>
+                              )}
+                              <div class="text-[11px] font-medium truncate mt-0.5 tabular-nums flex items-center gap-1" style={{ color: "var(--color-muted)" }}>
+                                <span
+                                  class={group.editions.length > 1 ? "font-bold" : ""}
+                                  style={group.editions.length > 1 ? { color: "var(--color-primary-text)" } : undefined}
+                                >
+                                  {formatsLabel}
+                                </span>
+                                {group.editions.length === 1 && formatFileSize(book.sizeBytes) ? (
+                                  <span>· {formatFileSize(book.sizeBytes)}</span>
+                                ) : null}
+                              </div>
                             </div>
-                          </div>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        class="bb-circle-btn bb-circle-btn-ghost absolute right-[-6px] bottom-[-6px]"
-                        aria-label={`Управление: ${book.title}`}
-                        onClick={() => {
-                          activeSheetSignal.value = { type: "book", book };
-                        }}
-                      >
-                        <IconMore class="w-4 h-4" />
-                      </button>
-                    </article>
-                  ))}
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          class="bb-circle-btn bb-circle-btn-ghost absolute right-[-6px] bottom-[-6px]"
+                          aria-label={`Управление: ${book.title}`}
+                          onClick={() => {
+                            activeSheetSignal.value = { type: "book", book, editions: group.editions };
+                          }}
+                        >
+                          <IconMore class="w-4 h-4" />
+                        </button>
+                      </article>
+                    );
+                  })}
                 </div>
               ) : (
                 <div
@@ -591,10 +654,12 @@ export function LibraryView(): JSX.Element {
                   class="rounded-[var(--radius-lg)] border overflow-hidden divide-y"
                   style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
                 >
-                  {books.map((book) => {
+                  {groups.map((group) => {
+                    const book = group.primary;
                     const pct = Math.round((book.progress || 0) * 100);
+                    const multi = group.editions.length > 1;
                     return (
-                      <div key={book.id} class="flex items-center">
+                      <div key={group.key} class="flex items-center">
                         <button
                           type="button"
                           class="bb-list-row-btn flex-1 min-w-0"
@@ -607,8 +672,26 @@ export function LibraryView(): JSX.Element {
                             <div class="text-sm font-semibold leading-snug line-clamp-2 break-words">
                               {book.title || book.name}
                             </div>
-                            <div class="text-xs truncate italic tabular-nums" style={{ color: "var(--color-muted)" }}>
-                              {[book.author, book.format.toUpperCase(), formatFileSize(book.sizeBytes)].filter(Boolean).join(" · ")}
+                            <div class="text-xs truncate italic tabular-nums flex flex-wrap items-center gap-1.5" style={{ color: "var(--color-muted)" }}>
+                              {book.author ? <span>{book.author} ·</span> : null}
+                              {multi ? (
+                                group.editions.map((ed) => (
+                                  <span
+                                    key={ed.id}
+                                    class="not-italic inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold uppercase"
+                                    style={{
+                                      background: "var(--color-primary-soft)",
+                                      color: "var(--color-primary-text)",
+                                    }}
+                                  >
+                                    {ed.format}
+                                  </span>
+                                ))
+                              ) : (
+                                <span>
+                                  {[book.format.toUpperCase(), formatFileSize(book.sizeBytes)].filter(Boolean).join(" · ")}
+                                </span>
+                              )}
                             </div>
                             <div class="h-1 rounded-full overflow-hidden" style={{ background: "color-mix(in srgb, var(--color-muted) 16%, transparent)" }}>
                               <div class="h-full rounded-full" style={{ width: `${pct}%`, background: "var(--color-primary)" }} />
@@ -620,7 +703,7 @@ export function LibraryView(): JSX.Element {
                           class="bb-circle-btn bb-circle-btn-ghost mr-1 shrink-0"
                           aria-label={`Управление: ${book.title}`}
                           onClick={() => {
-                            activeSheetSignal.value = { type: "book", book };
+                            activeSheetSignal.value = { type: "book", book, editions: group.editions };
                           }}
                         >
                           <IconMore class="w-4 h-4" />

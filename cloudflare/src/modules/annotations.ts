@@ -33,9 +33,9 @@ async function listNativeAnnotations(db: D1Database, userId: string, bookId: str
         .prepare(
           `SELECT a.id, a.book_id, a.anchor_json, a.color, a.note, a.created_at, b.title AS book_title
            FROM annotations a
-           JOIN books b ON b.user_id = a.user_id AND b.id = a.book_id AND b.deleted_at IS NULL
-           WHERE a.user_id = ? AND a.book_id = ? AND a.deleted_at IS NULL
-           ORDER BY a.created_at ASC, a.id ASC LIMIT 1000`,
+           LEFT JOIN books b ON b.user_id = a.user_id AND b.id = a.book_id
+           WHERE a.user_id = ? AND a.book_id = ? AND a.deleted_at IS NULL AND (b.id IS NULL OR b.deleted_at IS NULL)
+           ORDER BY a.created_at ASC, a.id ASC LIMIT 10000`,
         )
         .bind(userId, bookId)
         .all<AnnRow>()
@@ -43,9 +43,9 @@ async function listNativeAnnotations(db: D1Database, userId: string, bookId: str
         .prepare(
           `SELECT a.id, a.book_id, a.anchor_json, a.color, a.note, a.created_at, b.title AS book_title
            FROM annotations a
-           JOIN books b ON b.user_id = a.user_id AND b.id = a.book_id AND b.deleted_at IS NULL
-           WHERE a.user_id = ? AND a.deleted_at IS NULL
-           ORDER BY a.created_at ASC, a.id ASC LIMIT 1000`,
+           LEFT JOIN books b ON b.user_id = a.user_id AND b.id = a.book_id
+           WHERE a.user_id = ? AND a.deleted_at IS NULL AND (b.id IS NULL OR b.deleted_at IS NULL)
+           ORDER BY a.created_at DESC, a.id ASC LIMIT 10000`,
         )
         .bind(userId)
         .all<AnnRow>();
@@ -53,14 +53,16 @@ async function listNativeAnnotations(db: D1Database, userId: string, bookId: str
   const marks = [];
   for (const r of rows.results ?? []) {
     try {
+      const parsedAnchor = JSON.parse(r.anchor_json) as Record<string, unknown>;
+      const fallbackTitle = typeof parsedAnchor?.bookTitle === "string" ? parsedAnchor.bookTitle : "";
       marks.push({
         id: r.id,
         book_id: r.book_id,
-        anchor: JSON.parse(r.anchor_json),
+        anchor: parsedAnchor,
         color: r.color,
         note: r.note,
         created: Math.floor(r.created_at / 1000),
-        book_title: r.book_title ?? "",
+        book_title: r.book_title ?? fallbackTitle,
       });
     } catch {
       // Skip corrupted anchor rows.
@@ -113,6 +115,73 @@ export async function handleAnnotationsRoutes(
     });
   }
 
+  // -- REST sync: POST /api/annotations/batch -----------------------------
+  if (path === "/api/annotations/batch" && method === "POST") {
+    const body = await asObject(request);
+    const items = Array.isArray(body?.items) ? body.items : null;
+    if (!items || items.length === 0 || items.length > 250) {
+      return fail("items array (1..250) is required.");
+    }
+    const localBookIds = [
+      ...new Set(
+        items
+          .map((x) => (x && typeof x === "object" ? str((x as Record<string, unknown>).bookId, 200) : null))
+          .filter((x): x is string => typeof x === "string" && x.length > 0 && !x.startsWith("ext:")),
+      ),
+    ];
+    const validBooks = new Set<string>();
+    for (let i = 0; i < localBookIds.length; i += 80) {
+      const slice = localBookIds.slice(i, i + 80);
+      const ph = slice.map(() => "?").join(",");
+      const found = await db
+        .prepare(`SELECT id FROM books WHERE user_id = ? AND deleted_at IS NULL AND id IN (${ph})`)
+        .bind(userId, ...slice)
+        .all<{ id: string }>();
+      for (const r of found.results ?? []) validBooks.add(r.id);
+    }
+
+    const stmts: D1PreparedStatement[] = [];
+    let skipped = 0;
+    for (const raw of items) {
+      if (!raw || typeof raw !== "object") {
+        skipped++;
+        continue;
+      }
+      const rec = raw as Record<string, unknown>;
+      const id = str(rec.id, 200) ?? newId();
+      const bookId = str(rec.bookId, 200);
+      const anchorJson = str(rec.anchorJson, 50_000);
+      if (!bookId || !anchorJson) {
+        skipped++;
+        continue;
+      }
+      if (!bookId.startsWith("ext:") && !validBooks.has(bookId)) {
+        skipped++;
+        continue;
+      }
+      const createdRaw = typeof rec.createdAt === "number" && Number.isFinite(rec.createdAt) && rec.createdAt > 0
+        ? Math.trunc(rec.createdAt)
+        : ts;
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO annotations (id, user_id, book_id, anchor_json, color, note, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(user_id, id) DO UPDATE SET
+               book_id = excluded.book_id, anchor_json = excluded.anchor_json,
+               color = excluded.color, note = excluded.note,
+               updated_at = excluded.updated_at, deleted_at = NULL`,
+          )
+          .bind(id, userId, bookId, anchorJson, optStr(rec.color, 50), optStr(rec.note, 10_000), createdRaw, ts),
+      );
+    }
+    if (stmts.length) {
+      await db.batch(stmts);
+      await recordSyncEvent(env, ctx, userId, "annotation", "batch", null, ts);
+    }
+    return json({ ok: true, imported: stmts.length, skipped }, 201);
+  }
+
   // -- REST sync: POST /api/annotations -----------------------------------
   if (path === "/api/annotations" && method === "POST") {
     const body = await asObject(request);
@@ -120,11 +189,13 @@ export async function handleAnnotationsRoutes(
     const bookId = str(body?.bookId, 200);
     const anchorJson = str(body?.anchorJson, 50_000);
     if (!bookId || !anchorJson) return fail("bookId and anchorJson are required.");
-    const book = await db
-      .prepare("SELECT id FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
-      .bind(userId, bookId)
-      .first();
-    if (!book) return fail("Book not found.", 404);
+    if (!bookId.startsWith("ext:")) {
+      const book = await db
+        .prepare("SELECT id FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
+        .bind(userId, bookId)
+        .first();
+      if (!book) return fail("Book not found.", 404);
+    }
     await db
       .prepare(
         `INSERT INTO annotations (id, user_id, book_id, anchor_json, color, note, created_at, updated_at, deleted_at)
@@ -176,15 +247,54 @@ export async function handleAnnotationsRoutes(
     const ui = BOOKBRIDGE_CONFIG.ui;
     const options = ui.reader.addons.find((a) => a.id === "selection")?.annotations;
     const markData = parseReaderMark(body, options, ui.quick_translation.max_chars);
-    if (!markData) return fail(ui.reader.labels.error);
-    const { bookId, color, note, anchor } = markData;
-    const book = await db
-      .prepare("SELECT id FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
-      .bind(userId, bookId)
-      .first();
-    if (!book) return fail("Книга не найдена.", 404);
 
-    const normalizedAnchor = JSON.stringify(anchor);
+    let bookId: string;
+    let color: string;
+    let note: string;
+    let normalizedAnchor: string;
+
+    if (markData) {
+      bookId = markData.bookId;
+      color = markData.color;
+      note = markData.note;
+      normalizedAnchor = JSON.stringify(markData.anchor);
+    } else {
+      // Allow editing imported archive/fallback annotations (start=0, end=0 or ext:* book)
+      const rawBookId = str(body?.id, 200);
+      const rawColor = str(body?.color, 50);
+      const rawNote = typeof body?.note === "string" ? body.note : "";
+      const rawAnchor = body?.anchor;
+      const validColor = Boolean(rawColor && options?.colors.some((c) => c.id === rawColor));
+      const anchorObj =
+        rawAnchor && typeof rawAnchor === "object" && !Array.isArray(rawAnchor)
+          ? (rawAnchor as Record<string, unknown>)
+          : null;
+      const quoteStr = typeof anchorObj?.quote === "string" ? anchorObj.quote.trim() : "";
+      if (
+        !rawBookId ||
+        !validColor ||
+        !options?.enabled ||
+        rawNote.length > options.note_max_chars ||
+        !anchorObj ||
+        !quoteStr ||
+        quoteStr.length > ui.quick_translation.max_chars
+      ) {
+        return fail(ui.reader.labels.error);
+      }
+      bookId = rawBookId;
+      color = rawColor!;
+      note = rawNote;
+      normalizedAnchor = JSON.stringify(anchorObj);
+    }
+
+    if (!bookId.startsWith("ext:")) {
+      const book = await db
+        .prepare("SELECT id FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
+        .bind(userId, bookId)
+        .first();
+      if (!book) return fail("Книга не найдена.", 404);
+    }
+
     const existing = await db
       .prepare("SELECT id FROM annotations WHERE user_id = ? AND book_id = ? AND anchor_json = ?")
       .bind(userId, bookId, normalizedAnchor)
@@ -206,7 +316,7 @@ export async function handleAnnotationsRoutes(
     }
 
     await recordSyncEvent(env, ctx, userId, "annotation", id, bookId, ts);
-    return json(await listNativeAnnotations(db, userId, bookId));
+    return json(await listNativeAnnotations(db, userId, bookId.startsWith("ext:") ? null : bookId));
   }
 
   if (path === "/api/reader/annotations/remove" && method === "POST") {
@@ -244,6 +354,17 @@ export async function handleAnnotationsRoutes(
     const bookIds = [...new Set(result.marks.map((m) => m.book_id))].sort();
     const books: Array<{ file_id: string; title: string; author?: string; sha256: string; format: string }> = [];
     for (const id of bookIds) {
+      if (id.startsWith("ext:")) {
+        const sample = result.marks.find((m) => m.book_id === id);
+        books.push({
+          file_id: id,
+          title: sample?.book_title || id,
+          author: typeof sample?.anchor?.bookAuthor === "string" ? sample.anchor.bookAuthor : "",
+          sha256: "",
+          format: "bookmate-archive",
+        });
+        continue;
+      }
       const b = await db
         .prepare("SELECT id AS file_id, title, author, sha256, format FROM books WHERE user_id = ? AND id = ?")
         .bind(userId, id)

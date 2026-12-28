@@ -11,18 +11,37 @@ export function createAnnotationManager({document,request,labels:L,options,bookI
   document.defaultView.BookBridge.icon(download,'download',L.export);download.download='';download.title=L.export_help;download.onclick=e=>{if(busy)e.preventDefault();};tools.append(undo,download);body.insertBefore(tools,search);
   function syncTools(){undo.hidden=!removed;undo.disabled=busy;download.setAttribute('aria-disabled',String(busy));download.href='/api/reader/annotations/export'+(bookId||filter.value?'?id='+encodeURIComponent(bookId||filter.value):'');}
   syncTools();
-  function filtered(){
+  const PAGE_SIZE=100;
+  let visibleLimit=PAGE_SIZE;
+  function filtered(resetPage=true){
+    if(resetPage)visibleLimit=PAGE_SIZE;
     syncTools();list.replaceChildren();const term=search.value.toLocaleLowerCase();
+    const matched=[];
     for(const m of marks){
       if(filter.value&&m.book_id!==filter.value)continue;
       if(term&&!`${m.anchor.quote} ${m.note} ${m.book_title||''}`.toLocaleLowerCase().includes(term))continue;
+      matched.push(m);
+    }
+    if(marks.length>PAGE_SIZE){
+      status.textContent=matched.length===marks.length?`Цитат: ${matched.length}`:`Найдено: ${matched.length} из ${marks.length}`;
+    }else if(status.textContent.startsWith('Цитат:')||status.textContent.startsWith('Найдено:')){
+      status.textContent='';
+    }
+    const slice=matched.slice(0,visibleLimit);
+    for(const m of slice){
       const row=el('article',null,'annotation-card'),q=el('blockquote',m.anchor.quote),note=el('p',m.note),name=el('small',m.book_title||'');
       const c=options.colors.find(c=>c.id===m.color);row.style.borderInlineStartColor=c?.value||'';
       row.append(name,q,note,button(L.edit,()=>edit(m)));
-      if(openBook)row.append(button(L.open_book,async()=>{try{await openBook({id:m.book_id});dialog.close();}catch(e){status.textContent=e.message;}}));
+      if(openBook&&m.book_id&&!String(m.book_id).startsWith('ext:'))row.append(button(L.open_book,async()=>{try{await openBook({id:m.book_id});dialog.close();}catch(e){status.textContent=e.message;}}));
       list.append(row);
     }
-    if(!list.children.length)list.append(el('p',L.empty,'state'));
+    if(matched.length>visibleLimit){
+      const rem=matched.length-visibleLimit;
+      const more=button(`Показать ещё (${Math.min(PAGE_SIZE,rem)} из ${rem})`,()=>{visibleLimit+=PAGE_SIZE;filtered(false);});
+      more.className='quiet';
+      list.append(more);
+    }
+    if(!matched.length)list.append(el('p',L.empty,'state'));
   }
   async function load(){
     const seq=++generation;dialog.dataset.mode='list';status.textContent=document.defaultView.BookBridge.message('loading');

@@ -230,6 +230,87 @@ export async function handleReaderRoutes(
     return json({ state: row ?? null });
   }
 
+  // -- REST sync: POST /api/reading-state/batch ---------------------------
+  if (path === "/api/reading-state/batch" && method === "POST") {
+    const body = await asObject(request);
+    const items = Array.isArray(body?.items) ? body.items : null;
+    if (!items || items.length === 0 || items.length > 100) {
+      return fail("items array (1..100) is required.");
+    }
+    const writer = str(body?.writer, 200) ?? "bookmate-import";
+    const bookIds = [
+      ...new Set(
+        items
+          .map((x) => (x && typeof x === "object" ? str((x as Record<string, unknown>).bookId, 200) : null))
+          .filter((x): x is string => Boolean(x)),
+      ),
+    ];
+    const validBooks = new Set<string>();
+    const existingState = new Set<string>();
+    for (let i = 0; i < bookIds.length; i += 80) {
+      const slice = bookIds.slice(i, i + 80);
+      const ph = slice.map(() => "?").join(",");
+      const [found, existing] = await Promise.all([
+        db
+          .prepare(`SELECT id FROM books WHERE user_id = ? AND deleted_at IS NULL AND id IN (${ph})`)
+          .bind(userId, ...slice)
+          .all<{ id: string }>(),
+        db
+          .prepare(`SELECT book_id AS bookId FROM reading_state WHERE user_id = ? AND writer != ? AND book_id IN (${ph})`)
+          .bind(userId, writer, ...slice)
+          .all<{ bookId: string }>(),
+      ]);
+      for (const r of found.results ?? []) validBooks.add(r.id);
+      for (const r of existing.results ?? []) existingState.add(r.bookId);
+    }
+
+    const stmts: D1PreparedStatement[] = [];
+    let imported = 0;
+    let skipped = 0;
+    for (const raw of items) {
+      if (!raw || typeof raw !== "object") {
+        skipped++;
+        continue;
+      }
+      const rec = raw as Record<string, unknown>;
+      const bookId = str(rec.bookId, 200);
+      const progress = num(rec.progress);
+      if (!bookId || !validBooks.has(bookId) || existingState.has(bookId) || progress === null || progress < 0 || progress > 1) {
+        skipped++;
+        continue;
+      }
+      const location = typeof rec.location === "string" && rec.location ? rec.location.slice(0, 50_000) : null;
+      const openedAtRaw = num(rec.openedAt);
+      const openedAt = openedAtRaw && openedAtRaw > 0 ? Math.trunc(openedAtRaw) : null;
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO reading_state (user_id, book_id, location, progress, writer, seq, updated_at)
+             VALUES (?, ?, ?, ?, ?, 1, ?)
+             ON CONFLICT(user_id, book_id) DO UPDATE SET
+               location = COALESCE(excluded.location, reading_state.location),
+               progress = excluded.progress,
+               updated_at = excluded.updated_at
+             WHERE reading_state.writer = ?`,
+          )
+          .bind(userId, bookId, location, progress, writer, ts, writer),
+      );
+      if (openedAt) {
+        stmts.push(
+          db
+            .prepare("UPDATE books SET opened_at = COALESCE(opened_at, ?) WHERE user_id = ? AND id = ?")
+            .bind(openedAt, userId, bookId),
+        );
+      }
+      imported++;
+    }
+    if (stmts.length) {
+      await db.batch(stmts);
+      await recordSyncEvent(env, ctx, userId, "reading_state", "batch", null, ts);
+    }
+    return json({ ok: true, imported, skipped });
+  }
+
   // -- REST sync: PUT /api/reading-state ----------------------------------
   if (path === "/api/reading-state" && method === "PUT") {
     const body = await asObject(request);

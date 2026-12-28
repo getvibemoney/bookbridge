@@ -92,6 +92,67 @@ export async function handleBookmarksRoutes(
     });
   }
 
+  // -- REST sync: POST /api/bookmarks/batch -------------------------------
+  if (path === "/api/bookmarks/batch" && method === "POST") {
+    const body = await asObject(request);
+    const items = Array.isArray(body?.items) ? body.items : null;
+    if (!items || items.length === 0 || items.length > 100) {
+      return fail("items array (1..100) is required.");
+    }
+    const bookIds = [
+      ...new Set(
+        items
+          .map((x) => (x && typeof x === "object" ? str((x as Record<string, unknown>).bookId, 200) : null))
+          .filter((x): x is string => Boolean(x)),
+      ),
+    ];
+    const validBooks = new Set<string>();
+    for (let i = 0; i < bookIds.length; i += 80) {
+      const slice = bookIds.slice(i, i + 80);
+      const ph = slice.map(() => "?").join(",");
+      const found = await db
+        .prepare(`SELECT id FROM books WHERE user_id = ? AND deleted_at IS NULL AND id IN (${ph})`)
+        .bind(userId, ...slice)
+        .all<{ id: string }>();
+      for (const r of found.results ?? []) validBooks.add(r.id);
+    }
+    const stmts: D1PreparedStatement[] = [];
+    let skipped = 0;
+    for (const raw of items) {
+      if (!raw || typeof raw !== "object") {
+        skipped++;
+        continue;
+      }
+      const rec = raw as Record<string, unknown>;
+      const id = str(rec.id, 200) ?? newId();
+      const bookId = str(rec.bookId, 200);
+      const locationJson = str(rec.locationJson, 50_000);
+      if (!bookId || !locationJson || !validBooks.has(bookId)) {
+        skipped++;
+        continue;
+      }
+      const createdRaw = typeof rec.createdAt === "number" && Number.isFinite(rec.createdAt) && rec.createdAt > 0
+        ? Math.trunc(rec.createdAt)
+        : ts;
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO bookmarks (id, user_id, book_id, location_json, label, created_at, updated_at, deleted_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT(user_id, id) DO UPDATE SET
+               book_id = excluded.book_id, location_json = excluded.location_json,
+               label = excluded.label, updated_at = excluded.updated_at, deleted_at = NULL`,
+          )
+          .bind(id, userId, bookId, locationJson, optStr(rec.label, 500), createdRaw, ts),
+      );
+    }
+    if (stmts.length) {
+      await db.batch(stmts);
+      await recordSyncEvent(env, ctx, userId, "bookmark", "batch", null, ts);
+    }
+    return json({ ok: true, imported: stmts.length, skipped }, 201);
+  }
+
   // -- REST sync: POST /api/bookmarks -------------------------------------
   if (path === "/api/bookmarks" && method === "POST") {
     const body = await asObject(request);

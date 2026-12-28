@@ -5,7 +5,15 @@ import { getCatalogAdapter } from "../adapters/catalog/registry";
 import type { CatalogBookEntry, CatalogResolvedBook, CatalogSearchField } from "../adapters/catalog/types";
 import { CloudR2SyncAdapter } from "../adapters/storage/cloud-r2-adapter";
 import { LocalOpfsAdapter } from "../adapters/storage/local-opfs-adapter";
-import type { AiConfigState, AppearanceState, BookRecord, StorageAdapter, StorageUsage } from "../adapters/storage/types";
+import type {
+  AiConfigState,
+  AppearanceState,
+  BookEditionGroup,
+  BookRecord,
+  ShelfRecord,
+  StorageAdapter,
+  StorageUsage,
+} from "../adapters/storage/types";
 import { APPEARANCE_TOKENS, BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { invalidateLocalCoverCache } from "../components/BookCover";
 import { createCloudSync, type CloudSyncHandle } from "../lib/cloud-sync";
@@ -23,7 +31,12 @@ export type LibrarySubTab = "books" | "catalog";
 export type ViewMode = "tiles" | "list" | "compact";
 export type SortBy = "recent" | "added" | "title" | "author" | "progress";
 export type FilterChip = "all" | "reading" | "unread" | "finished" | "translations";
-export type ActiveSheet = null | { type: "add" } | { type: "menu" } | { type: "filters" } | { type: "book"; book: BookRecord };
+export type ActiveSheet =
+  | null
+  | { type: "add" }
+  | { type: "menu" }
+  | { type: "filters" }
+  | { type: "book"; book: BookRecord; editions?: BookRecord[] };
 export interface ToastAction {
   label: string;
   run: () => void | Promise<void>;
@@ -168,6 +181,8 @@ effect(() => {
 });
 export const filterChipSignal = signal<FilterChip>("all");
 export const formatFilterSignal = signal<string>("all");
+export const shelvesSignal = signal<ShelfRecord[]>([]);
+export const activeShelfIdSignal = signal<string>("");
 export const showTrashSignal = signal<boolean>(false);
 const savedView = typeof localStorage !== "undefined" ? localStorage.getItem("bookbridge.view") : "";
 export const viewModeSignal = signal<ViewMode>(
@@ -220,6 +235,15 @@ export const filteredBooksSignal = computed(() => {
     list = list.filter((b) => matchesFormatFilter(b.format, fmtFilter));
   }
 
+  const shelfId = activeShelfIdSignal.value;
+  if (shelfId && !trash) {
+    const shelf = shelvesSignal.value.find((s) => s.id === shelfId);
+    if (shelf) {
+      const idSet = new Set(shelf.bookIds);
+      list = list.filter((b) => idSet.has(b.id));
+    }
+  }
+
   return [...list].sort((a, b) => {
     if (sort === "added") return b.added - a.added;
     if (sort === "title") return (a.title || a.name).localeCompare(b.title || b.name, "ru");
@@ -228,6 +252,133 @@ export const filteredBooksSignal = computed(() => {
     return (b.opened || b.added) - (a.opened || a.added);
   });
 });
+
+function normEditionText(s: string): string {
+  return (s || "")
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/ё/g, "е")
+    .replace(/[^a-zа-я0-9]+/g, " ")
+    .trim();
+}
+
+const FORMAT_RANK: Record<string, number> = {
+  epub: 0,
+  fb2: 1,
+  pdf: 2,
+  djvu: 3,
+  txt: 4,
+  docx: 5,
+};
+
+/**
+ * Groups books that belong to the same logical work (via explicit workKey or
+ * matching normalized title+author across DIFFERENT formats) into a single
+ * unified multi-format library entry so every format can be opened or downloaded.
+ */
+export const groupedBooksSignal = computed<BookEditionGroup[]>(() => {
+  const list = filteredBooksSignal.value;
+  if (showTrashSignal.value) {
+    return list.map((b) => ({ key: b.id, primary: b, editions: [b] }));
+  }
+
+  const groups: BookEditionGroup[] = [];
+  const byWorkKey = new Map<string, BookEditionGroup>();
+  const byTitleAuthor = new Map<string, BookEditionGroup>();
+
+  for (const book of list) {
+    const wk = (book.workKey || "").trim();
+    if (wk) {
+      const existing = byWorkKey.get(wk);
+      if (existing) {
+        existing.editions.push(book);
+        continue;
+      }
+      const grp: BookEditionGroup = { key: `wk:${wk}`, primary: book, editions: [book] };
+      byWorkKey.set(wk, grp);
+      groups.push(grp);
+      continue;
+    }
+
+    const nt = normEditionText(book.title || book.name.replace(/\.[^.]+$/, ""));
+    const na = normEditionText(book.author || "");
+    const taKey = nt && na ? `${nt}::${na}` : "";
+    const existingTa = taKey ? byTitleAuthor.get(taKey) : undefined;
+    if (existingTa && !existingTa.editions.some((e) => e.format.toLowerCase() === book.format.toLowerCase())) {
+      existingTa.editions.push(book);
+      continue;
+    }
+
+    const grp: BookEditionGroup = { key: book.id, primary: book, editions: [book] };
+    if (taKey && !existingTa) byTitleAuthor.set(taKey, grp);
+    groups.push(grp);
+  }
+
+  for (const grp of groups) {
+    if (grp.editions.length <= 1) continue;
+    grp.editions.sort((a, b) => {
+      const ra = FORMAT_RANK[a.format.toLowerCase()] ?? 99;
+      const rb = FORMAT_RANK[b.format.toLowerCase()] ?? 99;
+      if (ra !== rb) return ra - rb;
+      return (b.sizeBytes || 0) - (a.sizeBytes || 0);
+    });
+    // Pick best primary edition: highest reading progress, else EPUB with cover, else first sorted format
+    let best = grp.editions[0];
+    for (const ed of grp.editions) {
+      if ((ed.progress || 0) > (best.progress || 0)) {
+        best = ed;
+      } else if ((ed.progress || 0) === (best.progress || 0)) {
+        const edScore = (ed.format.toLowerCase() === "epub" ? 2 : 0) + (ed.hasCover ? 1 : 0);
+        const bestScore = (best.format.toLowerCase() === "epub" ? 2 : 0) + (best.hasCover ? 1 : 0);
+        if (edScore > bestScore) best = ed;
+      }
+    }
+    grp.primary = best;
+  }
+
+  return groups;
+});
+
+export async function refreshShelves() {
+  if (modeSignal.value !== "cloud") {
+    shelvesSignal.value = [];
+    activeShelfIdSignal.value = "";
+    return;
+  }
+  try {
+    const res = await adapterSignal.value.apiJson<{ shelves: ShelfRecord[] }>("/api/shelves");
+    shelvesSignal.value = Array.isArray(res?.shelves) ? res.shelves : [];
+    if (activeShelfIdSignal.value && !shelvesSignal.value.some((s) => s.id === activeShelfIdSignal.value)) {
+      activeShelfIdSignal.value = "";
+    }
+  } catch {
+    // Keep existing shelves if offline or server predates migration.
+  }
+}
+
+export async function createShelf(name: string): Promise<ShelfRecord | null> {
+  const clean = name.trim();
+  if (!clean || modeSignal.value !== "cloud") return null;
+  await adapterSignal.value.apiJson("/api/shelves", { name: clean });
+  await refreshShelves();
+  return shelvesSignal.value.find((s) => s.name === clean) ?? null;
+}
+
+export async function toggleBookOnShelf(shelfId: string, bookIds: string[], currentlyInShelf: boolean) {
+  if (modeSignal.value !== "cloud" || !bookIds.length) return;
+  if (currentlyInShelf) {
+    for (const bid of bookIds) {
+      await adapterSignal.value.apiJson(
+        `/api/shelves/${encodeURIComponent(shelfId)}/books/${encodeURIComponent(bid)}`,
+        undefined,
+        { method: "DELETE" },
+      );
+    }
+  } else {
+    await adapterSignal.value.apiJson(`/api/shelves/${encodeURIComponent(shelfId)}/books`, { bookIds });
+  }
+  await refreshShelves();
+}
 
 export const continueReadingSignal = computed(() => {
   if (showTrashSignal.value) return [];
@@ -342,6 +493,9 @@ export async function refreshBooks(opts?: { silent?: boolean }) {
     ]);
     booksSignal.value = books;
     storageUsageSignal.value = usage;
+    if (modeSignal.value === "cloud") {
+      void refreshShelves();
+    }
     if (!showTrashSignal.value) {
       const uid = userSignal.value?.id || "local";
       writeCachedBooks(`bookbridge.booksCache:${uid}`, books);

@@ -19,10 +19,26 @@ export interface BookRecord {
   location: BookLocation | null;
   trashed: boolean;
   origin: "source" | "output" | string;
+  workKey?: string;
   outputs?: Array<{ id: string; format: string; mode?: string }>;
   sizeBytes?: number;
   uploaded?: boolean;
   hasCover?: boolean;
+}
+
+export interface ShelfRecord {
+  id: string;
+  name: string;
+  description: string;
+  position: number;
+  bookIds: string[];
+  count: number;
+}
+
+export interface BookEditionGroup {
+  key: string;
+  primary: BookRecord;
+  editions: BookRecord[];
 }
 
 export interface AppearanceState {
