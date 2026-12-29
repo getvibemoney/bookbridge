@@ -1,7 +1,13 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { isNonLatinScriptQuery, matchesSearchField } from "./languages";
 import { catalogFetch } from "./proxy-fetch";
-import type { CatalogAdapter, CatalogBookEntry, CatalogResolvedBook, CatalogSearchOptions } from "./types";
+import {
+  attachPageMeta,
+  type CatalogAdapter,
+  type CatalogBookEntry,
+  type CatalogResolvedBook,
+  type CatalogSearchOptions,
+} from "./types";
 
 const BASE = "https://standardebooks.org";
 
@@ -24,8 +30,8 @@ export class StandardEbooksAdapter implements CatalogAdapter {
   readonly languages = this.cfg.languages;
 
   async browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
-    if ((opts?.page ?? 1) > 1) return [];
-    if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return [];
+    if ((opts?.page ?? 1) > 1) return attachPageMeta([], { hasMore: false, rawCount: 0 });
+    if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return attachPageMeta([], { hasMore: false, rawCount: 0 });
     const resp = await catalogFetch(`${BASE}/feeds/atom/new-releases`, { signal: opts?.signal });
     const xmlText = await resp.text();
     const doc = new DOMParser().parseFromString(xmlText, "application/xml");
@@ -69,14 +75,14 @@ export class StandardEbooksAdapter implements CatalogAdapter {
         license: "CC0 / Public Domain",
       });
     }
-    return results;
+    return attachPageMeta(results, { hasMore: false, rawCount: results.length });
   }
 
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
     const q = query.trim();
     if (!q) return this.browseFeatured(opts);
-    if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return [];
-    if ((!opts?.lang || opts.lang === "all") && isNonLatinScriptQuery(q)) return [];
+    if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return attachPageMeta([], { hasMore: false, rawCount: 0 });
+    if ((!opts?.lang || opts.lang === "all") && isNonLatinScriptQuery(q)) return attachPageMeta([], { hasMore: false, rawCount: 0 });
     const page = Math.max(1, opts?.page ?? 1);
     const pageParam = page > 1 ? `&page=${page}` : "";
     const resp = await catalogFetch(`${BASE}/ebooks?query=${encodeURIComponent(q)}${pageParam}`, { signal: opts?.signal });
@@ -114,7 +120,8 @@ export class StandardEbooksAdapter implements CatalogAdapter {
       });
     }
     const filtered = results.filter((entry) => matchesSearchField(entry, q, opts?.searchField));
-    return filtered.length ? filtered : results;
+    const hasNext = Boolean(doc.querySelector('nav a[rel="next"], a[rel="next"]'));
+    return attachPageMeta(filtered.length ? filtered : results, { hasMore: hasNext, rawCount: results.length });
   }
 
   async resolveBook(entry: CatalogBookEntry, signal?: AbortSignal): Promise<CatalogResolvedBook> {
@@ -144,6 +151,8 @@ export class StandardEbooksAdapter implements CatalogAdapter {
       if (resolvedPath) {
         downloadUrl = new URL(resolvedPath, BASE).toString();
       }
+    } else {
+      await probe.body?.cancel().catch(() => {});
     }
     return {
       title: entry.title,

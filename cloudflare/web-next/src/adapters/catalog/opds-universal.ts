@@ -4,12 +4,13 @@ import { formatFromHrefOrMime, isSupportedBookHrefOrMime } from "../../lib/forma
 import { STORES, idbGet, idbPut } from "../storage/local-db";
 import { matchesSearchField } from "./languages";
 import { catalogFetch, encodeBasicAuth } from "./proxy-fetch";
-import type {
-  CatalogAdapter,
-  CatalogBookEntry,
-  CatalogResolvedBook,
-  CatalogSearchOptions,
-  CustomOpdsFeed,
+import {
+  attachPageMeta,
+  type CatalogAdapter,
+  type CatalogBookEntry,
+  type CatalogResolvedBook,
+  type CatalogSearchOptions,
+  type CustomOpdsFeed,
 } from "./types";
 
 const OPDS_FEEDS_KEY = "opds_feeds";
@@ -57,11 +58,15 @@ export function parseOpds12Atom(
   xmlText: string,
   baseUrl: string,
   feedMeta: { adapterId: string; feedId?: string; feedLabel?: string; opdsAuth?: string },
-): { entries: CatalogBookEntry[]; searchTemplate?: string } {
+): { entries: CatalogBookEntry[]; searchTemplate?: string; nextUrl?: string } {
   const doc = new DOMParser().parseFromString(xmlText, "application/xml");
   const topLinks = Array.from(doc.documentElement?.children || []).filter((el) => el.localName === "link");
   const searchLink = topLinks.find((l) => l.getAttribute("rel") === "search")?.getAttribute("href");
   const searchTemplate = searchLink ? resolveRelUrl(searchLink, baseUrl) : undefined;
+  const nextLink = topLinks
+    .find((l) => (l.getAttribute("rel") || "").toLowerCase().split(/\s+/).includes("next"))
+    ?.getAttribute("href");
+  const nextUrl = nextLink ? resolveRelUrl(nextLink, baseUrl) : undefined;
 
   const entries: CatalogBookEntry[] = [];
   for (const entry of Array.from(doc.getElementsByTagNameNS("*", "entry"))) {
@@ -107,7 +112,7 @@ export function parseOpds12Atom(
       opdsAuth: feedMeta.opdsAuth,
     });
   }
-  return { entries, searchTemplate };
+  return { entries, searchTemplate, nextUrl };
 }
 
 interface Opds2Link {
@@ -151,9 +156,11 @@ export function parseOpds20Json(
   feed: Opds2Feed,
   baseUrl: string,
   feedMeta: { adapterId: string; feedId?: string; feedLabel?: string; opdsAuth?: string },
-): { entries: CatalogBookEntry[]; searchTemplate?: string } {
+): { entries: CatalogBookEntry[]; searchTemplate?: string; nextUrl?: string } {
   const searchLink = feed.links?.find((l) => l.rel === "search" || (Array.isArray(l.rel) && l.rel.includes("search")))?.href;
   const searchTemplate = searchLink ? resolveRelUrl(searchLink, baseUrl) : undefined;
+  const nextLink = feed.links?.find((l) => l.rel === "next" || (Array.isArray(l.rel) && l.rel.includes("next")))?.href;
+  const nextUrl = nextLink ? resolveRelUrl(nextLink, baseUrl) : undefined;
   const entries: CatalogBookEntry[] = [];
 
   for (const pub of feed.publications || []) {
@@ -183,7 +190,7 @@ export function parseOpds20Json(
       opdsAuth: feedMeta.opdsAuth,
     });
   }
-  return { entries, searchTemplate };
+  return { entries, searchTemplate, nextUrl };
 }
 
 export class OpdsUniversalAdapter implements CatalogAdapter {
@@ -197,18 +204,32 @@ export class OpdsUniversalAdapter implements CatalogAdapter {
   readonly supportsSearch = this.cfg.supports_search;
   readonly languages = this.cfg.languages;
 
-  private async pickFeed(feedId?: string): Promise<CustomOpdsFeed | null> {
+  private pageCursors = new Map<string, Map<number, { url: string; serverFiltered: boolean }>>();
+
+  private cursorMapFor(key: string): Map<number, { url: string; serverFiltered: boolean }> {
+    let m = this.pageCursors.get(key);
+    if (!m) {
+      m = new Map<number, { url: string; serverFiltered: boolean }>();
+      this.pageCursors.set(key, m);
+    }
+    return m;
+  }
+
+  private async pickFeeds(feedId?: string): Promise<CustomOpdsFeed[]> {
     const feeds = await listOpdsFeeds();
-    if (!feeds.length) return null;
-    if (feedId) return feeds.find((f) => f.id === feedId) || feeds[0];
-    return feeds[0];
+    if (!feeds.length) return [];
+    if (feedId) {
+      const found = feeds.find((f) => f.id === feedId);
+      return found ? [found] : [];
+    }
+    return feeds;
   }
 
   private async loadFeed(
     feed: CustomOpdsFeed,
     targetUrl: string,
     signal?: AbortSignal,
-  ): Promise<{ entries: CatalogBookEntry[]; searchTemplate?: string }> {
+  ): Promise<{ entries: CatalogBookEntry[]; searchTemplate?: string; nextUrl?: string }> {
     const opdsAuth = encodeBasicAuth(feed.username, feed.password);
     const resp = await catalogFetch(targetUrl, { opdsAuth, signal });
     const ct = (resp.headers.get("content-type") || "").toLowerCase();
@@ -227,35 +248,97 @@ export class OpdsUniversalAdapter implements CatalogAdapter {
     return parseOpds12Atom(raw, targetUrl, meta);
   }
 
+  private async loadFeedPage(
+    feed: CustomOpdsFeed,
+    mode: "browse" | "search",
+    query: string,
+    opts?: CatalogSearchOptions,
+  ): Promise<{ entries: CatalogBookEntry[]; hasMore: boolean }> {
+    const page = Math.max(1, opts?.page ?? 1);
+    const q = query.trim();
+    const cursorKey = `${feed.id}::${mode}::${q.toLowerCase()}::${opts?.searchField || "all"}`;
+    const cursors = this.cursorMapFor(cursorKey);
+
+    let loaded: { entries: CatalogBookEntry[]; searchTemplate?: string; nextUrl?: string };
+    let usedSearchTemplate = false;
+
+    if (page === 1) {
+      cursors.clear();
+      const initial = await this.loadFeed(feed, feed.url, opts?.signal);
+      if (mode === "search" && q && initial.searchTemplate && (initial.searchTemplate.includes("{searchTerms}") || initial.searchTemplate.includes("{query}"))) {
+        usedSearchTemplate = true;
+        const url = initial.searchTemplate
+          .replace("{searchTerms}", encodeURIComponent(q))
+          .replace("{query}", encodeURIComponent(q));
+        loaded = await this.loadFeed(feed, url, opts?.signal);
+      } else {
+        loaded = initial;
+      }
+    } else {
+      const nextCursor = cursors.get(page);
+      if (!nextCursor) return { entries: [], hasMore: false };
+      usedSearchTemplate = nextCursor.serverFiltered;
+      loaded = await this.loadFeed(feed, nextCursor.url, opts?.signal);
+    }
+
+    if (loaded.nextUrl) {
+      cursors.set(page + 1, { url: loaded.nextUrl, serverFiltered: usedSearchTemplate });
+    }
+
+    let entries = loaded.entries;
+    if (mode === "search" && q) {
+      if (usedSearchTemplate) {
+        const filtered = entries.filter((entry) => matchesSearchField(entry, q, opts?.searchField));
+        entries = filtered.length ? filtered : entries;
+      } else {
+        const ql = q.toLowerCase();
+        entries = entries.filter((e) => {
+          if (opts?.searchField === "author") return e.author.toLowerCase().includes(ql);
+          if (opts?.searchField === "title") return e.title.toLowerCase().includes(ql);
+          return `${e.title} ${e.author}`.toLowerCase().includes(ql);
+        });
+      }
+    }
+
+    return { entries, hasMore: Boolean(loaded.nextUrl) };
+  }
+
   async browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
-    if ((opts?.page ?? 1) > 1) return [];
-    const feed = await this.pickFeed(opts?.feedId);
-    if (!feed) return [];
-    const { entries } = await this.loadFeed(feed, feed.url, opts?.signal);
-    return entries;
+    const feeds = await this.pickFeeds(opts?.feedId);
+    if (!feeds.length) return attachPageMeta([], { hasMore: false, rawCount: 0 });
+    const settled = await Promise.allSettled(feeds.map((f) => this.loadFeedPage(f, "browse", "", opts)));
+    const entries: CatalogBookEntry[] = [];
+    let anyMore = false;
+    let firstErr: unknown = null;
+    for (const r of settled) {
+      if (r.status === "fulfilled") {
+        entries.push(...r.value.entries);
+        if (r.value.hasMore) anyMore = true;
+      } else if (!firstErr) {
+        firstErr = r.reason;
+      }
+    }
+    if (!entries.length && firstErr && feeds.length === 1) throw firstErr;
+    return attachPageMeta(entries, { hasMore: anyMore, rawCount: entries.length });
   }
 
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
-    if ((opts?.page ?? 1) > 1) return [];
-    const feed = await this.pickFeed(opts?.feedId);
-    if (!feed) return [];
-    const q = query.trim();
-    const initial = await this.loadFeed(feed, feed.url, opts?.signal);
-    if (!q) return initial.entries;
-    if (initial.searchTemplate && (initial.searchTemplate.includes("{searchTerms}") || initial.searchTemplate.includes("{query}"))) {
-      const url = initial.searchTemplate
-        .replace("{searchTerms}", encodeURIComponent(q))
-        .replace("{query}", encodeURIComponent(q));
-      const found = await this.loadFeed(feed, url, opts?.signal);
-      const filtered = found.entries.filter((entry) => matchesSearchField(entry, q, opts?.searchField));
-      return filtered.length ? filtered : found.entries;
+    const feeds = await this.pickFeeds(opts?.feedId);
+    if (!feeds.length) return attachPageMeta([], { hasMore: false, rawCount: 0 });
+    const settled = await Promise.allSettled(feeds.map((f) => this.loadFeedPage(f, "search", query, opts)));
+    const entries: CatalogBookEntry[] = [];
+    let anyMore = false;
+    let firstErr: unknown = null;
+    for (const r of settled) {
+      if (r.status === "fulfilled") {
+        entries.push(...r.value.entries);
+        if (r.value.hasMore) anyMore = true;
+      } else if (!firstErr) {
+        firstErr = r.reason;
+      }
     }
-    const ql = q.toLowerCase();
-    return initial.entries.filter((e) => {
-      if (opts?.searchField === "author") return e.author.toLowerCase().includes(ql);
-      if (opts?.searchField === "title") return e.title.toLowerCase().includes(ql);
-      return `${e.title} ${e.author}`.toLowerCase().includes(ql);
-    });
+    if (!entries.length && firstErr && feeds.length === 1) throw firstErr;
+    return attachPageMeta(entries, { hasMore: anyMore, rawCount: entries.length });
   }
 
   async resolveBook(entry: CatalogBookEntry): Promise<CatalogResolvedBook> {

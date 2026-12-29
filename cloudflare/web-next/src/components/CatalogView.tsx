@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { deduplicateCatalogEntries, streamFederatedSearch, type ProviderStreamStatus } from "../adapters/catalog/federated-search";
+import { adapterPageHasMore, deduplicateCatalogEntries, streamFederatedSearch, type ProviderStreamStatus } from "../adapters/catalog/federated-search";
 import { listOpdsFeeds, removeOpdsFeed, saveOpdsFeed } from "../adapters/catalog/opds-universal";
 import { CATALOG_LANGUAGES } from "../adapters/catalog/languages";
 import { loadCatalogBookRamPreview, type RamPreviewResult } from "../adapters/catalog/ram-preview";
@@ -360,7 +360,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
     formatFilter,
     searchField,
     activeQuery.trim(),
-    selectedFeedId,
+    sourceId === "opds" ? selectedFeedId : "",
     [...enabledIds].sort(),
     opdsFeeds.length,
   ]);
@@ -371,8 +371,10 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
   const [streamStatuses, setStreamStatuses] = useState<ProviderStreamStatus[]>(() => initialHit?.statuses ?? []);
   const [page, setPage] = useState<number>(() => initialHit?.page ?? 1);
   const [hasMore, setHasMore] = useState<boolean>(() => initialHit?.hasMore ?? false);
+  const [streaming, setStreaming] = useState<boolean>(false);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
+  const exhaustedRef = useRef<string[]>([]);
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [selectedBook, setSelectedBook] = useState<CatalogBookEntry | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState<boolean>(false);
@@ -403,12 +405,15 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
   }, []);
 
   const pageSize = BOOKBRIDGE_CONFIG.catalog.federated.page_size ?? 40;
-  const moreThreshold = Math.min(12, Math.floor(pageSize * 0.4));
 
   const runFetch = async (targetPage: number, append: boolean, controller: AbortController, baseEntries: CatalogBookEntry[]) => {
     setErrorMsg("");
+    setStreaming(true);
     if (append) setLoadingMore(true);
-    else setLoading(true);
+    else {
+      exhaustedRef.current = [];
+      setLoading(true);
+    }
 
     const commitCache = (nextEntries: CatalogBookEntry[], nextStatuses: ProviderStreamStatus[], nextHasMore: boolean) => {
       catalogResultsCacheSignal.value = {
@@ -433,6 +438,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
           setEntries(starters);
           setPage(1);
           setHasMore(false);
+          setStreaming(false);
           setLoading(false);
           setLoadingMore(false);
           commitCache(starters, [], false);
@@ -448,10 +454,12 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
             lang: langFilter,
             format: formatFilter,
             searchField,
-            feedId: selectedFeedId || undefined,
+            // In "all" mode, query every subscribed OPDS feed; keep single-feed filtering strictly for OPDS mode.
+            feedId: undefined,
             page: targetPage,
             pageSize,
             existingEntries: append ? baseEntries : [],
+            exhaustedAdapterIds: append ? exhaustedRef.current : [],
             signal: controller.signal,
             timeoutMs: BOOKBRIDGE_CONFIG.catalog.federated.adapter_timeout_ms,
           },
@@ -461,8 +469,10 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
             setEntries(update.entries);
             setPage(update.page);
             setHasMore(update.hasMore);
+            exhaustedRef.current = update.exhaustedAdapterIds;
             if (update.entries.length > 0) setLoading(false);
             if (update.done) {
+              setStreaming(false);
               setLoading(false);
               setLoadingMore(false);
               commitCache(update.entries, update.statuses, update.hasMore);
@@ -483,6 +493,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
         setEntries([]);
         setPage(1);
         setHasMore(false);
+        setStreaming(false);
         setLoading(false);
         setLoadingMore(false);
         return;
@@ -493,7 +504,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
         lang: langFilter,
         format: formatFilter,
         searchField,
-        feedId: selectedFeedId || undefined,
+        feedId: adapter.id === "opds" ? selectedFeedId || undefined : undefined,
         page: targetPage,
         pageSize,
         signal: controller.signal,
@@ -503,9 +514,9 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
         : await adapter.browseFeatured(opts);
       if (controller.signal.aborted) return;
       const merged = append ? deduplicateCatalogEntries([...baseEntries, ...items]) : items;
-      const nextHasMore = items.length >= moreThreshold && (!append || merged.length > baseEntries.length);
+      const nextHasMore = adapterPageHasMore(items);
       const nextStatuses: ProviderStreamStatus[] = [
-        { id: adapter.id, label: adapter.label, state: "done", count: items.length },
+        { id: adapter.id, label: adapter.label, state: "done", count: items.length, hasMore: nextHasMore },
       ];
       setEntries(merged);
       setPage(targetPage);
@@ -524,6 +535,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
       );
     } finally {
       if (!controller.signal.aborted) {
+        setStreaming(false);
         setLoading(false);
         setLoadingMore(false);
       }
@@ -537,6 +549,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
       setStreamStatuses(cached.statuses);
       setPage(cached.page);
       setHasMore(cached.hasMore);
+      setStreaming(false);
       setLoading(false);
       setLoadingMore(false);
       return;
@@ -549,7 +562,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
   }, [cacheKey]);
 
   const handleLoadMore = () => {
-    if (loading || loadingMore || !hasMore) return;
+    if (loading || loadingMore || streaming || !hasMore) return;
     loadAbortRef.current?.abort();
     const controller = new AbortController();
     loadAbortRef.current = controller;
@@ -558,7 +571,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
 
   // Automatic infinite pagination while scrolling (or when user sorts results).
   useEffect(() => {
-    if (!hasMore || loading || loadingMore) return;
+    if (!hasMore || loading || loadingMore || streaming) return;
     const node = sentinelRef.current;
     if (!node || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
@@ -569,13 +582,13 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasMore, loading, loadingMore, page, entries.length]);
+  }, [hasMore, loading, loadingMore, streaming, page, entries.length]);
 
   useEffect(() => {
-    if (sortBy !== "relevance" && hasMore && !loading && !loadingMore && entries.length < pageSize * 2) {
+    if (sortBy !== "relevance" && hasMore && !loading && !loadingMore && !streaming && entries.length < pageSize * 2) {
       handleLoadMore();
     }
-  }, [sortBy, hasMore, loading, loadingMore, entries.length]);
+  }, [sortBy, hasMore, loading, loadingMore, streaming, entries.length]);
 
   const onSubmitSearch = (e: Event) => {
     e.preventDefault();
@@ -637,8 +650,14 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
           return 0;
         });
 
+  const activeFilterCount =
+    (sourceId !== "all" ? 1 : 0) +
+    (langFilter !== "all" ? 1 : 0) +
+    (formatFilter !== "all" ? 1 : 0) +
+    (searchField !== "all" ? 1 : 0);
+
   return (
-    <div class={embedded ? "space-y-2.5" : "pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] lg:pb-10"}>
+    <div class={embedded ? "space-y-2.5 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] lg:pb-8" : "pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] lg:pb-10"}>
       {!embedded && (
         <header
           class="sticky top-0 z-20 glass-bar px-4 lg:px-8 pt-[max(0.65rem,env(safe-area-inset-top,0px))] pb-2.5 border-b flex items-center justify-between gap-2"
@@ -705,14 +724,14 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
             </button>
           </div>
           {embedded && (
-            <div class="flex items-center gap-2 shrink-0">
+            <div class="flex items-center gap-2 shrink-0 w-full sm:w-auto">
               <button
                 id="catalogSourcesBtn"
                 type="button"
                 class="bb-pill-btn bb-pill-btn-soft shrink-0"
                 onClick={() => setSourcesOpen(true)}
               >
-                Источники
+                Источники ({enabledAdapters.length})
               </button>
               <button
                 id="catalogFiltersToggle"
@@ -721,14 +740,27 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
                 aria-expanded={filtersOpen}
                 onClick={() => setFiltersOpen((v) => !v)}
               >
-                Фильтры
+                Фильтры{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
               </button>
+              <select
+                id="catalogSort"
+                aria-label="Сортировка каталога"
+                class="bb-chip !text-base sm:!text-sm !min-h-[44px] sm:!min-h-[36px] flex-1 sm:flex-initial min-w-0"
+                value={sortBy}
+                onChange={(e) => setSortBy((e.target as HTMLSelectElement).value)}
+              >
+                {BOOKBRIDGE_CONFIG.catalog.sorts.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
         </form>
 
-        {/* Compact Single-Row Scope, Sort & View Controls (scrolls horizontally on narrow phones) */}
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        {/* Scope, Sort (desktop/non-embedded) & View Controls — hidden on narrow mobile unless filtersOpen to prevent stacked control crowding */}
+        <div class={`${embedded && !filtersOpen ? "hidden sm:flex" : "flex"} items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5`}>
           <div class="flex items-center gap-1.5 shrink-0" role="group" aria-label="Поле поиска">
             {SEARCH_FIELDS.map((sf) => (
               <button
@@ -745,19 +777,21 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
           </div>
           <span class="w-px h-5 shrink-0 mx-0.5" style={{ background: "var(--color-border)" }} aria-hidden="true" />
           <div class="flex items-center gap-1.5 shrink-0" role="group" aria-label="Сортировка и вид каталога">
-            <select
-              id="catalogSort"
-              aria-label="Сортировка каталога"
-              class="bb-chip"
-              value={sortBy}
-              onChange={(e) => setSortBy((e.target as HTMLSelectElement).value)}
-            >
-              {BOOKBRIDGE_CONFIG.catalog.sorts.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
+            {!embedded && (
+              <select
+                id="catalogSort"
+                aria-label="Сортировка каталога"
+                class="bb-chip !text-base sm:!text-sm"
+                value={sortBy}
+                onChange={(e) => setSortBy((e.target as HTMLSelectElement).value)}
+              >
+                {BOOKBRIDGE_CONFIG.catalog.sorts.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            )}
             {BOOKBRIDGE_CONFIG.catalog.views.map((v) => (
               <button
                 key={v.id}
@@ -773,8 +807,8 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
           </div>
         </div>
 
-        {/* Source Chips */}
-        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="tablist" aria-label="Библиотеки">
+        {/* Source Chips — visible on desktop or when filtersOpen on mobile */}
+        <div class={`${embedded && !filtersOpen ? "hidden sm:flex" : "flex"} items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5`} role="tablist" aria-label="Библиотеки">
           <button
             type="button"
             role="tab"
@@ -841,7 +875,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
               ))}
               <select
                 aria-label="Все 32 языка каталога"
-                class="bb-chip shrink-0"
+                class="bb-chip shrink-0 !text-base sm:!text-sm"
                 value={langFilter}
                 onChange={(e) => setLangFilter((e.target as HTMLSelectElement).value)}
               >
@@ -946,9 +980,13 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
             class="p-6 rounded-[var(--radius-lg)] border text-center space-y-2"
             style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
           >
-            <div class="text-sm font-bold">Ничего не найдено</div>
+            <div class="text-sm font-bold">
+              {hasMore ? "На этой странице нет совпадений с фильтром" : "Ничего не найдено"}
+            </div>
             <p class="m-0 text-xs" style={{ color: "var(--color-muted)" }}>
-              Попробуйте другой запрос, формат, язык или источник.
+              {hasMore
+                ? "В источниках есть следующие страницы результатов — нажмите «Загрузить ещё»."
+                : "Попробуйте другой запрос, формат, язык или источник."}
             </p>
           </div>
         ) : (
@@ -1052,22 +1090,22 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
                 })}
               </div>
             )}
-
-            <div id="catalogLoadSentinel" ref={sentinelRef} class="h-1" aria-hidden="true" />
-            {hasMore && (
-              <div class="pt-3 flex justify-center">
-                <button
-                  id="catalogLoadMore"
-                  type="button"
-                  disabled={loadingMore}
-                  class="bb-pill-btn bb-pill-btn-soft"
-                  onClick={handleLoadMore}
-                >
-                  {loadingMore ? "Загружаю ещё…" : "Загрузить ещё"}
-                </button>
-              </div>
-            )}
           </>
+        )}
+
+        <div id="catalogLoadSentinel" ref={sentinelRef} class="h-1" aria-hidden="true" />
+        {hasMore && (
+          <div class="pt-3 flex justify-center">
+            <button
+              id="catalogLoadMore"
+              type="button"
+              disabled={loading || loadingMore || streaming}
+              class="bb-pill-btn bb-pill-btn-soft"
+              onClick={handleLoadMore}
+            >
+              {loadingMore || streaming ? "Загружаю ещё…" : "Загрузить ещё"}
+            </button>
+          </div>
         )}
       </div>
 

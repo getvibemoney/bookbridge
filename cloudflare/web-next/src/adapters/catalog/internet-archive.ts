@@ -1,7 +1,13 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { matchesSearchField, toIso2, toIso3 } from "./languages";
 import { catalogFetch } from "./proxy-fetch";
-import type { CatalogAdapter, CatalogBookEntry, CatalogResolvedBook, CatalogSearchOptions } from "./types";
+import {
+  attachPageMeta,
+  type CatalogAdapter,
+  type CatalogBookEntry,
+  type CatalogResolvedBook,
+  type CatalogSearchOptions,
+} from "./types";
 
 interface IaDoc {
   identifier?: string;
@@ -27,15 +33,18 @@ function firstStr(v: string | string[] | undefined): string {
 
 function detectFormat(formats: string[] | undefined, preferred?: string): string {
   const lower = (formats || []).map((f) => f.toLowerCase());
+  const isPlainText = (f: string) =>
+    f === "txt" || f.includes("plain text") || f.includes("djvutxt") || (f.includes("text") && !f.includes("pdf"));
   if (preferred && preferred !== "all") {
-    if (preferred === "djvu" && lower.some((f) => f.includes("djvu"))) return "djvu";
+    if (preferred === "djvu" && lower.some((f) => f.includes("djvu") && !f.includes("djvutxt"))) return "djvu";
     if (preferred === "pdf" && lower.some((f) => f.includes("pdf"))) return "pdf";
     if (preferred === "epub" && lower.some((f) => f.includes("epub"))) return "epub";
-    if (preferred === "txt" && lower.some((f) => f.includes("text") || f === "txt")) return "txt";
+    if (preferred === "txt" && lower.some(isPlainText)) return "txt";
   }
   if (lower.some((f) => f.includes("epub"))) return "epub";
   if (lower.some((f) => f.includes("pdf"))) return "pdf";
-  if (lower.some((f) => f.includes("djvu"))) return "djvu";
+  if (lower.some((f) => f.includes("djvu") && !f.includes("djvutxt"))) return "djvu";
+  if (lower.some(isPlainText)) return "txt";
   return "pdf";
 }
 
@@ -58,7 +67,7 @@ export class InternetArchiveAdapter implements CatalogAdapter {
       if (!id || !title) continue;
       const author = firstStr(d.creator).trim();
       const rawLang = firstStr(d.language).toLowerCase();
-      const lang = toIso2(rawLang);
+      const lang = toIso2(rawLang) || undefined;
       const yearNum = d.year ? Number(String(d.year).slice(0, 4)) : undefined;
       const format = detectFormat(d.format, preferredFormat);
       const rawIsbn = firstStr(d.isbn).replace(/[^0-9Xx]/g, "");
@@ -90,7 +99,7 @@ export class InternetArchiveAdapter implements CatalogAdapter {
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
     const page = Math.max(1, opts?.page ?? 1);
     const pageSize = Math.max(10, opts?.pageSize ?? BOOKBRIDGE_CONFIG.catalog.federated.page_size ?? 40);
-    const raw = (query.trim() || "classic").replace(/["()]/g, " ").replace(/\s+/g, " ").trim();
+    const raw = (query.trim() || "classic").replace(/["():]/g, " ").replace(/\s+/g, " ").trim();
     const fieldExpr =
       opts?.searchField === "title"
         ? `title:(${raw})`
@@ -106,6 +115,7 @@ export class InternetArchiveAdapter implements CatalogAdapter {
       if (opts.format === "djvu") terms.push("format:DjVu");
       else if (opts.format === "epub") terms.push("format:EPUB");
       else if (opts.format === "pdf") terms.push("format:PDF");
+      else if (opts.format === "txt") terms.push('(format:"DjVuTXT" OR format:"Text")');
     }
     const params = new URLSearchParams({
       q: terms.join(" AND "),
@@ -120,10 +130,15 @@ export class InternetArchiveAdapter implements CatalogAdapter {
     const resp = await catalogFetch(`https://archive.org/advancedsearch.php?${params.toString()}`, {
       signal: opts?.signal,
     });
-    const data = (await resp.json()) as { response?: { docs?: IaDoc[] } };
-    const mapped = this.mapDocs(data.response?.docs || [], opts?.format);
+    const data = (await resp.json()) as { response?: { numFound?: number; start?: number; docs?: IaDoc[] } };
+    const rawDocs = data.response?.docs || [];
+    const numFound = typeof data.response?.numFound === "number" ? data.response.numFound : rawDocs.length;
+    const start = typeof data.response?.start === "number" ? data.response.start : (page - 1) * pageSize;
+    const hasMore = rawDocs.length > 0 && start + rawDocs.length < numFound;
+    const mapped = this.mapDocs(rawDocs, opts?.format);
     const filtered = mapped.filter((entry) => matchesSearchField(entry, raw, opts?.searchField));
-    return filtered.length ? filtered : mapped;
+    const finalEntries = filtered.length ? filtered : mapped;
+    return attachPageMeta(finalEntries, { hasMore, rawCount: rawDocs.length, total: numFound });
   }
 
   async resolveBook(entry: CatalogBookEntry, signal?: AbortSignal): Promise<CatalogResolvedBook> {

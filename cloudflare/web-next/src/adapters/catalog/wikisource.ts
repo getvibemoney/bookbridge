@@ -2,7 +2,13 @@ import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { buildEpubBlob } from "../../lib/format-converter";
 import { detectQueryScriptLanguages, matchesSearchField } from "./languages";
 import { catalogFetch } from "./proxy-fetch";
-import type { CatalogAdapter, CatalogBookEntry, CatalogResolvedBook, CatalogSearchOptions } from "./types";
+import {
+  attachPageMeta,
+  type CatalogAdapter,
+  type CatalogBookEntry,
+  type CatalogResolvedBook,
+  type CatalogSearchOptions,
+} from "./types";
 
 interface WikisourceSearchHit {
   pageid: number;
@@ -129,7 +135,7 @@ export class WikisourceAdapter implements CatalogAdapter {
   readonly languages = this.cfg.languages;
 
   async browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
-    if ((opts?.page ?? 1) > 1) return [];
+    if ((opts?.page ?? 1) > 1) return attachPageMeta([], { hasMore: false, rawCount: 0 });
     const lang = opts?.lang && opts.lang !== "all" ? opts.lang : "all";
     const starters = BOOKBRIDGE_CONFIG.catalog.starter_books.filter(
       (b) => b.adapter_id === "wikisource" && (lang === "all" || b.lang === lang),
@@ -163,7 +169,7 @@ export class WikisourceAdapter implements CatalogAdapter {
         license: "Public Domain (Wikisource)",
       });
     }
-    return entries;
+    return attachPageMeta(entries, { hasMore: false, rawCount: entries.length });
   }
 
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
@@ -179,17 +185,22 @@ export class WikisourceAdapter implements CatalogAdapter {
       opts?.lang && opts.lang !== "all" && opts.lang in supported
         ? opts.lang
         : detected.find((c) => c in supported) || "en";
-    const srsearch = opts?.searchField === "title" ? `intitle:${q}` : q;
+    const quotedTitle = q.includes(" ") ? `intitle:"${q.replace(/"/g, " ")}"` : `intitle:${q}`;
+    const srsearch = opts?.searchField === "title" ? quotedTitle : q;
     const runQuery = async (term: string) => {
       const apiUrl = `https://${lang}.wikisource.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(term)}&srnamespace=0&srlimit=${srlimit}&sroffset=${sroffset}&format=json`;
       const resp = await catalogFetch(apiUrl, { signal: opts?.signal });
-      const data = (await resp.json()) as { query?: { search?: WikisourceSearchHit[] } };
-      return data.query?.search || [];
+      const data = (await resp.json()) as { continue?: unknown; query?: { searchinfo?: { totalhits?: number }; search?: WikisourceSearchHit[] } };
+      return {
+        hits: data.query?.search || [],
+        hasMore: Boolean(data.continue),
+        total: data.query?.searchinfo?.totalhits,
+      };
     };
-    let hits = await runQuery(srsearch);
-    if (!hits.length && srsearch !== q) hits = await runQuery(q);
+    let res = await runQuery(srsearch);
+    if (!res.hits.length && srsearch !== q) res = await runQuery(q);
 
-    const mapped = hits
+    const mapped = res.hits
       .filter((h) => !WIKI_SKIP_NS_RE.test(h.title))
       .map((h) => {
         const parsed = splitTitleAndAuthor(h.title);
@@ -208,7 +219,11 @@ export class WikisourceAdapter implements CatalogAdapter {
         };
       });
     const fieldFiltered = mapped.filter((entry) => matchesSearchField(entry, q, opts?.searchField));
-    return fieldFiltered.length ? fieldFiltered : mapped;
+    return attachPageMeta(fieldFiltered.length ? fieldFiltered : mapped, {
+      hasMore: res.hasMore && res.hits.length > 0,
+      rawCount: res.hits.length,
+      total: res.total,
+    });
   }
 
   async resolveBook(entry: CatalogBookEntry): Promise<CatalogResolvedBook> {
@@ -250,15 +265,33 @@ export class WikisourceAdapter implements CatalogAdapter {
       if (extracted.paragraphCount < 5 && subLinks.length > 0) {
         const maxChapters = BOOKBRIDGE_CONFIG.catalog.federated.max_wikisource_chapters ?? 200;
         const toFetch = subLinks.slice(0, maxChapters);
+        let failedChapters = 0;
         for (let i = 0; i < toFetch.length; i += 4) {
           const batch = toFetch.slice(i, i + 4);
-          const pages = await Promise.all(batch.map((p) => fetchWikiParse(lang, p, signal).catch(() => null)));
+          const pages = await Promise.all(
+            batch.map((p) =>
+              fetchWikiParse(lang, p, signal).catch(() => {
+                failedChapters++;
+                return null;
+              }),
+            ),
+          );
           for (const p of pages) {
             if (!p) continue;
             const chTitle = p.title.split("/").pop() || p.title;
             const ch = extractCleanChapterHtml(p.html, chTitle);
             if (ch.paragraphCount > 0) chapters.push({ title: chTitle, html: ch.html });
           }
+        }
+        if (failedChapters > 0 && chapters.length === 0) {
+          throw new Error(`Не удалось загрузить главы книги из Викитеки (${failedChapters} ошибок). Повторите попытку позже.`);
+        }
+        if (failedChapters > 0 || subLinks.length > maxChapters) {
+          const skippedCount = failedChapters + Math.max(0, subLinks.length - maxChapters);
+          chapters.push({
+            title: "Примечание о загрузке",
+            html: `<h2>Примечание о загрузке</h2><p>Не все разделы Викитеки удалось загрузить за один проход (пропущено: ${skippedCount}). Полная версия доступна на странице источника.</p>`,
+          });
         }
       }
     }

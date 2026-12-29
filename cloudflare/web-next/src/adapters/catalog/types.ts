@@ -68,6 +68,23 @@ export interface CatalogAdapter {
   buildFile?(entry: CatalogBookEntry, signal?: AbortSignal): Promise<File>;
 }
 
+export interface CatalogPageMeta {
+  hasMore: boolean;
+  rawCount?: number;
+  total?: number;
+}
+
+const PAGE_META = new WeakMap<CatalogBookEntry[], CatalogPageMeta>();
+
+export function attachPageMeta(entries: CatalogBookEntry[], meta: CatalogPageMeta): CatalogBookEntry[] {
+  PAGE_META.set(entries, meta);
+  return entries;
+}
+
+export function readPageMeta(entries: CatalogBookEntry[]): CatalogPageMeta | undefined {
+  return PAGE_META.get(entries);
+}
+
 export interface CustomOpdsFeed {
   id: string;
   label: string;

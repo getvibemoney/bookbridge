@@ -37,24 +37,37 @@ const ALLOWED_CONTENT_TYPES = new Set([
 const BASIC_AUTH_RE = /^Basic [A-Za-z0-9+/=]{1,512}$/;
 
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_KEYS = 1000;
+const RATE_MAX_KEYS = 2000;
+const EDGE_CACHE_MAX_BYTES = 2 * 1024 * 1024;
 const ipHits = new Map<string, number[]>();
 
-function checkRateLimit(ip: string, limit: number): boolean {
+type RateBucket = "meta" | "media";
+
+function classifyTargetBucket(targetUrl: URL): RateBucket {
+  const p = targetUrl.pathname.toLowerCase();
+  if (/\.(?:epub|pdf|fb2|djvu|djv|mobi|azw3|cbz|cbr|zip|txt|docx)$/i.test(p) || p.includes("/download/")) {
+    return "media";
+  }
+  return "meta";
+}
+
+function checkRateLimit(ip: string, bucket: RateBucket, baseLimit: number): boolean {
+  const limit = bucket === "meta" ? Math.max(baseLimit * 3, 180) : baseLimit;
+  const key = `${ip}:${bucket}`;
   const now = Date.now();
   const cutoff = now - RATE_WINDOW_MS;
-  const prev = ipHits.get(ip);
+  const prev = ipHits.get(key);
   const recent = prev ? prev.filter((t) => t > cutoff) : [];
   if (recent.length >= limit) {
-    ipHits.set(ip, recent);
+    ipHits.set(key, recent);
     return false;
   }
   recent.push(now);
-  if (ipHits.size >= RATE_MAX_KEYS && !ipHits.has(ip)) {
+  if (ipHits.size >= RATE_MAX_KEYS && !ipHits.has(key)) {
     const oldest = ipHits.keys().next().value;
     if (oldest !== undefined) ipHits.delete(oldest);
   }
-  ipHits.set(ip, recent);
+  ipHits.set(key, recent);
   return true;
 }
 
@@ -178,11 +191,6 @@ export async function handleCatalogRoutes(request: Request, url: URL): Promise<R
   }
 
   const proxyCfg = BOOKBRIDGE_CONFIG.catalog.proxy;
-  const ip = clientIp(request);
-  if (!checkRateLimit(ip, proxyCfg.rate_limit_per_min)) {
-    return fail("Too many catalog requests. Please wait a minute.", 429);
-  }
-
   const targetRaw = url.searchParams.get("url") ?? "";
   const initialCheck = validateExternalCatalogUrl(targetRaw);
   if (!initialCheck.ok) {
@@ -194,15 +202,37 @@ export async function handleCatalogRoutes(request: Request, url: URL): Promise<R
     return fail("Invalid OPDS authorization header.", 400);
   }
 
+  const bucket = classifyTargetBucket(initialCheck.url);
+  const ip = clientIp(request);
+  if (!checkRateLimit(ip, bucket, proxyCfg.rate_limit_per_min)) {
+    return fail("Too many catalog requests. Please wait a minute.", 429);
+  }
+
+  const canEdgeCache = request.method === "GET" && !opdsAuth && bucket === "meta" && typeof caches !== "undefined" && "default" in caches;
+  const edgeCacheKey = canEdgeCache
+    ? new Request(`https://bookbridge-catalog-cache.invalid/proxy?url=${encodeURIComponent(initialCheck.url.toString())}`, {
+        method: "GET",
+      })
+    : null;
+  if (edgeCacheKey) {
+    try {
+      const hit = await (caches as unknown as { default: Cache }).default.match(edgeCacheKey);
+      if (hit) return hit;
+    } catch {
+      // Ignore cache lookup failure in local/test runtimes.
+    }
+  }
+
   const initialOrigin = initialCheck.url.origin;
   let currentUrl = initialCheck.url;
   let upstream: Response | null = null;
 
   for (let hop = 0; hop <= proxyCfg.max_redirects; hop++) {
     const reqHeaders = new Headers({
-      "user-agent": "BookBridge/2.0 (+https://book.33startups.com)",
+      "user-agent": "Mozilla/5.0 (compatible; BookBridge/2.0; +https://book.33startups.com)",
       accept:
-        "application/atom+xml, application/opds+json, application/json, application/xml, application/epub+zip, application/pdf, image/*, */*;q=0.8",
+        "text/html, application/xhtml+xml, application/atom+xml, application/opds+json, application/json, application/xml, application/epub+zip, application/pdf, image/*, */*;q=0.8",
+      "accept-language": "en-US,en;q=0.9,ru;q=0.8",
     });
     if (opdsAuth && currentUrl.origin === initialOrigin) {
       reqHeaders.set("authorization", opdsAuth);
@@ -286,8 +316,22 @@ export async function handleCatalogRoutes(request: Request, url: URL): Promise<R
         ? limitStream(upstream.body, maxBytes)
         : upstream.body;
 
-  return new Response(body, {
+  const response = new Response(body, {
     status: upstream.status,
     headers,
   });
+  if (
+    edgeCacheKey &&
+    upstream.status === 200 &&
+    (!Number.isFinite(declaredLength) || declaredLength <= EDGE_CACHE_MAX_BYTES) &&
+    !mime.startsWith("application/epub") &&
+    mime !== "application/pdf"
+  ) {
+    try {
+      await (caches as unknown as { default: Cache }).default.put(edgeCacheKey, response.clone());
+    } catch {
+      // Ignore cache write errors.
+    }
+  }
+  return response;
 }

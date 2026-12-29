@@ -1,7 +1,13 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { detectQueryScriptLanguages, matchesSearchField } from "./languages";
 import { catalogFetch } from "./proxy-fetch";
-import type { CatalogAdapter, CatalogBookEntry, CatalogResolvedBook, CatalogSearchOptions } from "./types";
+import {
+  attachPageMeta,
+  type CatalogAdapter,
+  type CatalogBookEntry,
+  type CatalogResolvedBook,
+  type CatalogSearchOptions,
+} from "./types";
 
 interface GutendexAuthor {
   name?: string;
@@ -17,6 +23,8 @@ interface GutendexBook {
 }
 
 interface GutendexResponse {
+  count?: number;
+  next?: string | null;
   results?: GutendexBook[];
 }
 
@@ -77,15 +85,17 @@ export class GutendexAdapter implements CatalogAdapter {
   private async searchGutenbergHtml(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
     const page = Math.max(1, opts?.page ?? 1);
     const startIndex = (page - 1) * 25 + 1;
+    const langTerm = opts?.lang && opts.lang !== "all" ? ` l.${opts.lang}` : "";
     const resp = await catalogFetch(
-      `https://www.gutenberg.org/ebooks/search/?query=${encodeURIComponent(query)}&start_index=${startIndex}`,
+      `https://www.gutenberg.org/ebooks/search/?query=${encodeURIComponent(query + langTerm)}&start_index=${startIndex}`,
       { signal: opts?.signal },
     );
     const doc = new DOMParser().parseFromString(await resp.text(), "text/html");
     const detected = detectQueryScriptLanguages(query);
     const inferredLang = opts?.lang && opts.lang !== "all" ? opts.lang : detected[0] || "en";
     const out: CatalogBookEntry[] = [];
-    for (const li of Array.from(doc.querySelectorAll("li.booklink"))) {
+    const links = Array.from(doc.querySelectorAll("li.booklink"));
+    for (const li of links) {
       const href = li.querySelector("a.link")?.getAttribute("href") || "";
       const idMatch = /^\/ebooks\/(\d+)/.exec(href);
       if (!idMatch) continue;
@@ -109,7 +119,9 @@ export class GutendexAdapter implements CatalogAdapter {
       });
     }
     const filtered = out.filter((item) => matchesSearchField(item, query, opts?.searchField));
-    return filtered.length ? filtered : out;
+    const finalEntries = filtered.length ? filtered : out;
+    const hasNextLink = Boolean(doc.querySelector('a[accesskey="+"], a[title="Go to the next page of results."], li.statusline a[href*="start_index="]'));
+    return attachPageMeta(finalEntries, { hasMore: links.length >= 25 || hasNextLink, rawCount: links.length });
   }
 
   async browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
@@ -119,18 +131,21 @@ export class GutendexAdapter implements CatalogAdapter {
     if (page > 1) params.set("page", String(page));
     const qs = params.toString();
     const url = `https://gutendex.com/books/${qs ? `?${qs}` : ""}`;
-    const fastTimeout =
+    const fastTimeout = Math.min(
+      2500,
       ("gutendex_fallback_timeout_ms" in BOOKBRIDGE_CONFIG.catalog.federated
         ? Number(BOOKBRIDGE_CONFIG.catalog.federated.gutendex_fallback_timeout_ms)
-        : 4500) || 4500;
+        : 2500) || 2500,
+    );
     try {
       const resp = await catalogFetch(url, { signal: combinedSignal(opts?.signal, fastTimeout) });
       const data = (await resp.json()) as GutendexResponse;
-      return this.mapBooks(data.results || []);
+      const mapped = this.mapBooks(data.results || []);
+      return attachPageMeta(mapped, { hasMore: Boolean(data.next), rawCount: data.results?.length || 0, total: data.count });
     } catch (err) {
-      if (page > 1) return [];
-      if (err instanceof Error && /\b404\b/.test(err.message)) return [];
-      return BOOKBRIDGE_CONFIG.catalog.starter_books
+      if (page > 1) return attachPageMeta([], { hasMore: false, rawCount: 0 });
+      if (err instanceof Error && /\b404\b/.test(err.message)) return attachPageMeta([], { hasMore: false, rawCount: 0 });
+      const fallback = BOOKBRIDGE_CONFIG.catalog.starter_books
         .filter((b) => b.adapter_id === "gutendex" && (!opts?.lang || opts.lang === "all" || b.lang === opts.lang))
         .map((b) => ({
           id: b.id,
@@ -145,6 +160,7 @@ export class GutendexAdapter implements CatalogAdapter {
           sourceLabel: this.label,
           license: "Public Domain (Gutenberg)",
         }));
+      return attachPageMeta(fallback, { hasMore: false, rawCount: fallback.length });
     }
   }
 
@@ -155,10 +171,12 @@ export class GutendexAdapter implements CatalogAdapter {
     const params = new URLSearchParams({ search: q.toLowerCase() });
     if (opts?.lang && opts.lang !== "all") params.set("languages", opts.lang);
     if (page > 1) params.set("page", String(page));
-    const fastTimeout =
+    const fastTimeout = Math.min(
+      2500,
       ("gutendex_fallback_timeout_ms" in BOOKBRIDGE_CONFIG.catalog.federated
         ? Number(BOOKBRIDGE_CONFIG.catalog.federated.gutendex_fallback_timeout_ms)
-        : 4500) || 4500;
+        : 2500) || 2500,
+    );
     try {
       const resp = await catalogFetch(`https://gutendex.com/books/?${params.toString()}`, {
         signal: combinedSignal(opts?.signal, fastTimeout),
@@ -166,10 +184,14 @@ export class GutendexAdapter implements CatalogAdapter {
       const data = (await resp.json()) as GutendexResponse;
       const mapped = this.mapBooks(data.results || []);
       const filtered = mapped.filter((item) => matchesSearchField(item, q, opts?.searchField));
-      return filtered.length ? filtered : mapped;
+      return attachPageMeta(filtered.length ? filtered : mapped, {
+        hasMore: Boolean(data.next),
+        rawCount: data.results?.length || 0,
+        total: data.count,
+      });
     } catch (err) {
       if (opts?.signal?.aborted) throw err;
-      if (page > 1 && err instanceof Error && /\b404\b/.test(err.message)) return [];
+      if (page > 1 && err instanceof Error && /\b404\b/.test(err.message)) return attachPageMeta([], { hasMore: false, rawCount: 0 });
       return this.searchGutenbergHtml(q, opts);
     }
   }

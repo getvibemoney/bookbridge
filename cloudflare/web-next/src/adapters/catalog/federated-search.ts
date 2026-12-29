@@ -1,10 +1,11 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { INPUT_FORMATS, normalizeFormat } from "../../lib/formats";
-import type {
-  CatalogAdapter,
-  CatalogBookEntry,
-  CatalogFormatVariant,
-  CatalogSearchOptions,
+import {
+  readPageMeta,
+  type CatalogAdapter,
+  type CatalogBookEntry,
+  type CatalogFormatVariant,
+  type CatalogSearchOptions,
 } from "./types";
 
 export interface ProviderStreamStatus {
@@ -12,6 +13,7 @@ export interface ProviderStreamStatus {
   label: string;
   state: "pending" | "done" | "error";
   count: number;
+  hasMore?: boolean;
   error?: string;
 }
 
@@ -21,6 +23,7 @@ export interface FederatedStreamUpdate {
   done: boolean;
   page: number;
   hasMore: boolean;
+  exhaustedAdapterIds: string[];
 }
 
 function formatRank(format: string): number {
@@ -44,19 +47,34 @@ export function normalizeIsbn(isbn?: string): string {
   return cleaned.length === 10 || cleaned.length === 13 ? cleaned : "";
 }
 
+const STRIP_PAREN_RE =
+  /\(\s*(?:1[5-9]\d{2}|20\d{2}|epub|pdf|fb2|djvu|txt|illustrated|unabridged|edition|ed\.|со|дореф\.?)\s*\)|\[\s*(?:epub|pdf|fb2|djvu|txt|\d+\/\d+)\s*\]/giu;
+
+function normalizeText(s: string): string {
+  return (s || "")
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .normalize("NFC")
+    .toLowerCase();
+}
+
 export function normalizeBookKey(title: string, author: string): string {
-  const cleanTitle = (title || "")
-    .toLowerCase()
-    .replace(/\[[^\]]*\]|\([^)]*\)/g, " ")
+  const cleanTitle = normalizeText(title)
+    .replace(STRIP_PAREN_RE, " ")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
-  const cleanAuthor = (author || "")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim()
-    .split(/\s+/)
-    .slice(-1)[0] || "";
-  return `${cleanTitle}::${cleanAuthor}`;
+  const rawAuthor = normalizeText(author).trim();
+  let surname = "";
+  if (rawAuthor && !/^\d{3,4}$/.test(rawAuthor)) {
+    if (rawAuthor.includes(",")) {
+      const beforeComma = rawAuthor.split(",")[0].replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+      surname = beforeComma.split(/\s+/).slice(-1)[0] || "";
+    } else {
+      const cleaned = rawAuthor.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+      surname = cleaned.split(/\s+/).slice(-1)[0] || "";
+    }
+  }
+  return `${cleanTitle}::${surname}`;
 }
 
 function entryScore(e: CatalogBookEntry): number {
@@ -77,8 +95,18 @@ export function deduplicateCatalogEntries(entries: CatalogBookEntry[]): CatalogB
   for (const item of entries) {
     const isbn = normalizeIsbn(item.isbn);
     const titleKey = normalizeBookKey(item.title, item.author);
-    const existingKey = (isbn && isbnToKey.get(isbn)) || (byKey.has(titleKey) ? titleKey : null);
-    const key = existingKey || titleKey;
+    let existingKey: string | null = null;
+    if (isbn && isbnToKey.has(isbn)) {
+      existingKey = isbnToKey.get(isbn)!;
+    } else if (byKey.has(titleKey)) {
+      const candidate = byKey.get(titleKey)!;
+      const existingIsbn = normalizeIsbn(candidate.isbn);
+      // Never collapse two entries with distinct valid ISBNs into one work.
+      if (!isbn || !existingIsbn || isbn === existingIsbn) {
+        existingKey = titleKey;
+      }
+    }
+    const key = existingKey || (isbn && byKey.has(titleKey) ? `${titleKey}::isbn:${isbn}` : titleKey);
     if (isbn) isbnToKey.set(isbn, key);
 
     const variant: CatalogFormatVariant = {
@@ -99,8 +127,17 @@ export function deduplicateCatalogEntries(entries: CatalogBookEntry[]): CatalogB
     }
 
     const variants = [...(existing.variants || [])];
-    if (!variants.some((v) => v.format === variant.format && v.adapterId === variant.adapterId)) {
-      variants.push(variant);
+    const incomingVariants = item.variants?.length ? item.variants : [variant];
+    for (const v of incomingVariants) {
+      const isSame = variants.some(
+        (cur) =>
+          cur.format === v.format &&
+          cur.adapterId === v.adapterId &&
+          (cur.entry.id === v.entry.id ||
+            (cur.entry.downloadUrl && v.entry.downloadUrl && cur.entry.downloadUrl === v.entry.downloadUrl) ||
+            (!cur.entry.downloadUrl && !v.entry.downloadUrl)),
+      );
+      if (!isSame) variants.push(v);
     }
     const sources = [...new Set([...(existing.sources || []), item.sourceLabel || item.adapterId])];
 
@@ -119,6 +156,12 @@ export function deduplicateCatalogEntries(entries: CatalogBookEntry[]): CatalogB
   }
 
   return [...byKey.values()];
+}
+
+export function adapterPageHasMore(rows: CatalogBookEntry[]): boolean {
+  const meta = readPageMeta(rows);
+  if (meta) return meta.hasMore;
+  return rows.length > 0;
 }
 
 function withTimeoutSignal(outer?: AbortSignal, timeoutMs = 12_000): { signal: AbortSignal; cleanup: () => void } {
@@ -141,34 +184,54 @@ function withTimeoutSignal(outer?: AbortSignal, timeoutMs = 12_000): { signal: A
 export async function streamFederatedSearch(
   adapters: readonly CatalogAdapter[],
   query: string,
-  opts: CatalogSearchOptions & { timeoutMs?: number; existingEntries?: CatalogBookEntry[] },
+  opts: CatalogSearchOptions & {
+    timeoutMs?: number;
+    existingEntries?: CatalogBookEntry[];
+    exhaustedAdapterIds?: readonly string[];
+  },
   onUpdate: (update: FederatedStreamUpdate) => void,
 ): Promise<void> {
   const page = Math.max(1, opts.page ?? 1);
   const pageSize = Math.max(10, opts.pageSize ?? BOOKBRIDGE_CONFIG.catalog.federated.page_size ?? 40);
   const baseEntries = opts.existingEntries || [];
-  if (adapters.length === 0) {
-    onUpdate({ entries: baseEntries, statuses: [], done: true, page, hasMore: false });
+  const previouslyExhausted = new Set(page > 1 ? opts.exhaustedAdapterIds || [] : []);
+  const activeAdapters = adapters.filter((a) => !previouslyExhausted.has(a.id));
+
+  if (activeAdapters.length === 0) {
+    onUpdate({
+      entries: baseEntries,
+      statuses: adapters.map((a) => ({ id: a.id, label: a.label, state: "done", count: 0, hasMore: false })),
+      done: true,
+      page,
+      hasMore: false,
+      exhaustedAdapterIds: [...previouslyExhausted],
+    });
     return;
   }
 
   const timeoutMs = opts.timeoutMs ?? BOOKBRIDGE_CONFIG.catalog.federated.adapter_timeout_ms;
-  const statuses: ProviderStreamStatus[] = adapters.map((a) => ({
-    id: a.id,
-    label: a.label,
-    state: "pending",
-    count: 0,
-  }));
+  const statuses: ProviderStreamStatus[] = adapters.map((a) =>
+    previouslyExhausted.has(a.id)
+      ? { id: a.id, label: a.label, state: "done", count: 0, hasMore: false }
+      : { id: a.id, label: a.label, state: "pending", count: 0 },
+  );
   const rawCollected: CatalogBookEntry[] = [...baseEntries];
-  const prevCount = deduplicateCatalogEntries(baseEntries).length;
   let finished = 0;
-  let maybeMore = false;
-  const moreThreshold = Math.min(12, Math.floor(pageSize * 0.4));
+  let anyHasMore = false;
+  const exhaustedSet = new Set(previouslyExhausted);
 
-  onUpdate({ entries: baseEntries, statuses: [...statuses], done: false, page, hasMore: false });
+  onUpdate({
+    entries: baseEntries,
+    statuses: [...statuses],
+    done: false,
+    page,
+    hasMore: false,
+    exhaustedAdapterIds: [...exhaustedSet],
+  });
 
   await Promise.all(
-    adapters.map(async (adapter, idx) => {
+    activeAdapters.map(async (adapter) => {
+      const idx = adapters.findIndex((a) => a.id === adapter.id);
       const { signal, cleanup } = withTimeoutSignal(opts.signal, timeoutMs);
       try {
         const rows = query.trim()
@@ -176,12 +239,15 @@ export async function streamFederatedSearch(
           : await adapter.browseFeatured({ ...opts, page, pageSize, signal });
         if (opts.signal?.aborted) return;
         rawCollected.push(...rows);
-        if (rows.length >= moreThreshold) maybeMore = true;
+        const providerMore = adapterPageHasMore(rows);
+        if (providerMore) anyHasMore = true;
+        else exhaustedSet.add(adapter.id);
         statuses[idx] = {
           id: adapter.id,
           label: adapter.label,
           state: "done",
           count: rows.length,
+          hasMore: providerMore,
         };
       } catch (err) {
         if (opts.signal?.aborted) return;
@@ -190,6 +256,7 @@ export async function streamFederatedSearch(
           label: adapter.label,
           state: "error",
           count: 0,
+          hasMore: false,
           error: err instanceof Error ? err.message : String(err),
         };
       } finally {
@@ -197,14 +264,14 @@ export async function streamFederatedSearch(
         finished++;
         if (!opts.signal?.aborted) {
           const deduped = deduplicateCatalogEntries(rawCollected);
-          const done = finished === adapters.length;
-          const gained = deduped.length > prevCount;
+          const done = finished === activeAdapters.length;
           onUpdate({
             entries: deduped,
             statuses: [...statuses],
             done,
             page,
-            hasMore: maybeMore && (!done || gained || page === 1),
+            hasMore: anyHasMore,
+            exhaustedAdapterIds: [...exhaustedSet],
           });
         }
       }

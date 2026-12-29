@@ -30,13 +30,77 @@ export function toIso3(lang2?: string | null): string | undefined {
   return ISO3_MAP[clean];
 }
 
+const LANG_NAME_ALIASES: Record<string, string> = {
+  english: "en",
+  russian: "ru",
+  german: "de",
+  deutsch: "de",
+  french: "fr",
+  français: "fr",
+  francais: "fr",
+  spanish: "es",
+  español: "es",
+  espanol: "es",
+  italian: "it",
+  portuguese: "pt",
+  chinese: "zh",
+  japanese: "ja",
+  korean: "ko",
+  arabic: "ar",
+  ukrainian: "uk",
+  polish: "pl",
+  turkish: "tr",
+  dutch: "nl",
+  swedish: "sv",
+  czech: "cs",
+  greek: "el",
+  hebrew: "he",
+  hindi: "hi",
+  bengali: "bn",
+  belarusian: "be",
+  bulgarian: "bg",
+  finnish: "fi",
+  norwegian: "no",
+  danish: "da",
+  romanian: "ro",
+  hungarian: "hu",
+  persian: "fa",
+  farsi: "fa",
+  thai: "th",
+  vietnamese: "vi",
+  indonesian: "id",
+  latin: "la",
+  ger: "de",
+  fre: "fr",
+  dut: "nl",
+  chi: "zh",
+  cze: "cs",
+  gre: "el",
+  per: "fa",
+  rum: "ro",
+  ben: "bn",
+  bel: "be",
+};
+
+const ISO3_TO_ISO2: Record<string, string> = (() => {
+  const map: Record<string, string> = {};
+  for (const [iso2, iso3] of Object.entries(ISO3_MAP)) {
+    if (iso3) map[iso3.toLowerCase()] = iso2;
+  }
+  return map;
+})();
+
 export function toIso2(rawLang?: string | null): string {
   if (!rawLang) return "en";
   const clean = rawLang.trim().toLowerCase();
-  if (clean.length === 2 && clean in BOOKBRIDGE_CONFIG.languages) return clean;
-  const exact = Object.entries(ISO3_MAP).find(([, iso3]) => clean === iso3 || clean.includes(iso3));
-  if (exact) return exact[0];
-  return clean.length >= 2 ? clean.slice(0, 2) : "en";
+  if (!clean || clean === "und" || clean === "mul" || clean === "zxx" || clean === "unknown") return "";
+  const primary = clean.split(/[-_\s;/,]+/)[0] || clean;
+  if (primary.length === 2 && primary in BOOKBRIDGE_CONFIG.languages) return primary;
+  if (primary in ISO3_TO_ISO2) return ISO3_TO_ISO2[primary];
+  if (clean in LANG_NAME_ALIASES) return LANG_NAME_ALIASES[clean];
+  if (primary in LANG_NAME_ALIASES) return LANG_NAME_ALIASES[primary];
+  if (primary.length === 2 && /^[a-z]{2}$/.test(primary)) return primary;
+  return "";
 }
 
 export function detectQueryScriptLanguages(query: string): string[] {

@@ -1,10 +1,18 @@
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
 import { isNonLatinScriptQuery } from "./languages";
 import { catalogFetch } from "./proxy-fetch";
-import type { CatalogAdapter, CatalogBookEntry, CatalogResolvedBook, CatalogSearchOptions } from "./types";
+import {
+  attachPageMeta,
+  type CatalogAdapter,
+  type CatalogBookEntry,
+  type CatalogResolvedBook,
+  type CatalogSearchOptions,
+} from "./types";
 
-function parseArxivAtom(xmlText: string, sourceLabel: string, adapterId: string): CatalogBookEntry[] {
+function parseArxivAtom(xmlText: string, sourceLabel: string, adapterId: string): { entries: CatalogBookEntry[]; totalResults: number } {
   const doc = new DOMParser().parseFromString(xmlText, "application/xml");
+  const totalNode = doc.getElementsByTagNameNS("*", "totalResults")[0];
+  const totalResults = Number(totalNode?.textContent?.trim() || "0") || 0;
   const out: CatalogBookEntry[] = [];
   for (const entry of Array.from(doc.getElementsByTagNameNS("*", "entry"))) {
     const rawId = entry.getElementsByTagNameNS("*", "id")[0]?.textContent?.trim() || "";
@@ -41,7 +49,20 @@ function parseArxivAtom(xmlText: string, sourceLabel: string, adapterId: string)
       license: "arXiv Open Access",
     });
   }
-  return out;
+  return { entries: out, totalResults };
+}
+
+function buildArxivSearchQuery(query: string, field?: string): string {
+  const prefix = field === "title" ? "ti:" : field === "author" ? "au:" : "all:";
+  const tokens = query
+    .replace(/["():]/g, " ")
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (tokens.length <= 1) {
+    return `${prefix}${encodeURIComponent(tokens[0] || query)}`;
+  }
+  return tokens.map((tok) => `${prefix}${encodeURIComponent(tok)}`).join("+AND+");
 }
 
 export class ArxivAdapter implements CatalogAdapter {
@@ -56,29 +77,33 @@ export class ArxivAdapter implements CatalogAdapter {
   readonly languages = this.cfg.languages;
 
   async browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
-    if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return [];
-    if (opts?.format && opts.format !== "all" && opts.format !== "pdf") return [];
+    if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return attachPageMeta([], { hasMore: false, rawCount: 0 });
+    if (opts?.format && opts.format !== "all" && opts.format !== "pdf") return attachPageMeta([], { hasMore: false, rawCount: 0 });
     const page = Math.max(1, opts?.page ?? 1);
     const pageSize = Math.max(10, opts?.pageSize ?? BOOKBRIDGE_CONFIG.catalog.federated.page_size ?? 40);
     const start = (page - 1) * pageSize;
     const url = `https://export.arxiv.org/api/query?search_query=cat:cs.CL+OR+cat:math.HO&start=${start}&max_results=${pageSize}&sortBy=submittedDate&sortOrder=descending`;
     const resp = await catalogFetch(url, { signal: opts?.signal });
-    return parseArxivAtom(await resp.text(), this.label, this.id);
+    const { entries, totalResults } = parseArxivAtom(await resp.text(), this.label, this.id);
+    const hasMore = entries.length > 0 && (totalResults ? start + entries.length < totalResults : entries.length >= pageSize);
+    return attachPageMeta(entries, { hasMore, rawCount: entries.length, total: totalResults });
   }
 
   async search(query: string, opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
-    if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return [];
-    if (opts?.format && opts.format !== "all" && opts.format !== "pdf") return [];
+    if (opts?.lang && opts.lang !== "all" && opts.lang !== "en") return attachPageMeta([], { hasMore: false, rawCount: 0 });
+    if (opts?.format && opts.format !== "all" && opts.format !== "pdf") return attachPageMeta([], { hasMore: false, rawCount: 0 });
     const q = query.trim();
     if (!q) return this.browseFeatured(opts);
-    if ((!opts?.lang || opts.lang === "all") && isNonLatinScriptQuery(q)) return [];
+    if ((!opts?.lang || opts.lang === "all") && isNonLatinScriptQuery(q)) return attachPageMeta([], { hasMore: false, rawCount: 0 });
     const page = Math.max(1, opts?.page ?? 1);
     const pageSize = Math.max(10, opts?.pageSize ?? BOOKBRIDGE_CONFIG.catalog.federated.page_size ?? 40);
     const start = (page - 1) * pageSize;
-    const prefix = opts?.searchField === "title" ? "ti:" : opts?.searchField === "author" ? "au:" : "all:";
-    const url = `https://export.arxiv.org/api/query?search_query=${prefix}${encodeURIComponent(q)}&start=${start}&max_results=${pageSize}&sortBy=relevance`;
+    const expr = buildArxivSearchQuery(q, opts?.searchField);
+    const url = `https://export.arxiv.org/api/query?search_query=${expr}&start=${start}&max_results=${pageSize}&sortBy=relevance`;
     const resp = await catalogFetch(url, { signal: opts?.signal });
-    return parseArxivAtom(await resp.text(), this.label, this.id);
+    const { entries, totalResults } = parseArxivAtom(await resp.text(), this.label, this.id);
+    const hasMore = entries.length > 0 && (totalResults ? start + entries.length < totalResults : entries.length >= pageSize);
+    return attachPageMeta(entries, { hasMore, rawCount: entries.length, total: totalResults });
   }
 
   async resolveBook(entry: CatalogBookEntry): Promise<CatalogResolvedBook> {
