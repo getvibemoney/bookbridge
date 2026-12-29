@@ -27,16 +27,16 @@ export function writeLocalPosition(id,value,synced){
 }
 export function createPositionWriter({id,initial,delay,protocol,request,onError,onSaved=()=>{}}){
   const writer=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join(''),ordered=protocol===1;
-  let latest=initial,saved=initial,seq=0,applied=0,active=0,timer,closed=false,lastValue,lastPromise;
+  let latest=initial,latestTs=Date.now(),saved=initial,seq=0,applied=0,active=0,timer,closed=false,lastValue,lastPromise;
   const valid=value=>typeof value==='string'&&/^epubcfi\(.+\)$/.test(value)&&!/[\x00-\x1f\x7f]/.test(value);
   if(!/^[a-f0-9]{32}$/.test(id||'')||!valid(initial)||!Number.isInteger(delay)||delay<0)throw Error('Invalid position writer configuration');
-  function flush({final=false}={}){
+  function flush({final=false,replay=false}={}){
     clearTimeout(timer);timer=null;
     if(closed&&!final||latest===saved&&!active&&!final)return Promise.resolve();
     if(active&&lastValue===latest&&!final)return lastPromise;
     if(active&&(!ordered||!final))return Promise.resolve();
-    const value=latest,sent=++seq,location={type:'epub_cfi',value},body={id,location,...(ordered?{writer,seq:sent}:{})};active++;lastValue=value;
-    let operation;try{operation=request(body,final);}catch(error){operation=Promise.reject(error);}
+    const value=latest,ts=latestTs,sent=++seq,location={type:'epub_cfi',value},body={id,location,...(ordered?{writer,seq:sent}:{})};active++;lastValue=value;
+    let operation;try{operation=request(body,final,{ts,replay});}catch(error){operation=Promise.reject(error);}
     lastPromise=Promise.resolve(operation).then(data=>{
       const receipt=ordered?data?.write:null,accepted=ordered?receipt?.location:data?.location;
       if(!accepted||accepted.type!=='epub_cfi'||!valid(accepted.value)||ordered&&(!receipt||typeof receipt.applied!=='boolean'||receipt.writer!==writer||!Number.isSafeInteger(receipt.seq)||receipt.seq<sent||receipt.seq===sent&&accepted.value!==value)||!ordered&&accepted.value!==value)throw Error('Invalid location receipt');
@@ -45,7 +45,7 @@ export function createPositionWriter({id,initial,delay,protocol,request,onError,
     .finally(()=>{active--;if(latest!==value&&latest!==saved&&(!closed||!ordered))flush({final:closed});});
     return lastPromise;
   }
-  return {update(value){if(closed)return;if(!valid(value))throw Error('Invalid location');latest=value;clearTimeout(timer);timer=setTimeout(flush,delay);},flush,close(){closed=true;clearTimeout(timer);},get pending(){return active+Number(latest!==saved);}};
+  return {update(value){if(closed)return;if(!valid(value))throw Error('Invalid location');latest=value;latestTs=Date.now();clearTimeout(timer);timer=setTimeout(flush,delay);},flush,close(){closed=true;clearTimeout(timer);},get pending(){return active+Number(latest!==saved);}};
 }
 
 const installed=new WeakSet();
@@ -60,7 +60,7 @@ export async function install({reader,addon,kind,id,locationProtocol}){
     clearTimeout(retryTimer);
     if(stopped||!queue||retryCount>=RETRY_DELAYS.length)return;
     const wait=RETRY_DELAYS[retryCount++];
-    retryTimer=setTimeout(()=>{retryTimer=0;if(!stopped&&queue&&queue.pending)void queue.flush();},wait);
+    retryTimer=setTimeout(()=>{retryTimer=0;if(!stopped&&queue&&queue.pending)void queue.flush({replay:true});},wait);
   };
   const error=err=>{
     if(stopped)return;
@@ -86,7 +86,12 @@ export async function install({reader,addon,kind,id,locationProtocol}){
   function start(rawValue){
     const value=sanitizeCfi(rawValue);
     lastLocal=value;
-    queue=createPositionWriter({id,initial:value,delay:reader.save_delay_ms,protocol:locationProtocol,onError:error,onSaved:saved,request:(body,leaving)=>window.BookBridge.request('/api/library/location',body,L.error,{keepalive:leaving})});
+    queue=createPositionWriter({id,initial:value,delay:reader.save_delay_ms,protocol:locationProtocol,onError:error,onSaved:saved,request:(body,leaving,meta)=>{
+      const headers={};
+      if(meta?.ts)headers['x-client-timestamp']=String(meta.ts);
+      if(meta?.replay)headers['x-offline-replay']='1';
+      return window.BookBridge.request('/api/library/location',body,L.error,{keepalive:leaving,headers});
+    }});
     if(locationProtocol!==1){ownError=L.upgrade;message.textContent=ownError;}
   }
   const ready=e=>{
@@ -103,7 +108,7 @@ export async function install({reader,addon,kind,id,locationProtocol}){
       if(queue)queue.update(next);else start(next);
     }catch(err){error(err);}
   };
-  const retryNow=()=>{if(!stopped&&queue&&queue.pending){retryCount=0;void queue.flush();}};
+  const retryNow=()=>{if(!stopped&&queue&&queue.pending){retryCount=0;void queue.flush({replay:true});}};
   const onVis=()=>{if(!document.hidden)retryNow();};
   const hide=e=>{
     clearTimeout(retryTimer);clearTimeout(noticeTimer);

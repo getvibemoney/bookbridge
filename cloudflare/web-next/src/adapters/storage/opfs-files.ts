@@ -32,17 +32,23 @@ export class OpfsFileStore {
   async putFile(key: string, blob: Blob): Promise<void> {
     const dir = await getOpfsRoot();
     if (dir) {
+      let created = false;
       try {
         const handle = await dir.getFileHandle(key, { create: true });
+        created = true;
         if (typeof handle.createWritable === "function") {
           const writable = await handle.createWritable();
           await writable.write(blob);
           await writable.close();
           this.resolvedKind = "opfs";
+          await idbDelete(STORES.BLOBS, key).catch(() => {});
           return;
         }
       } catch {
-        // Fallback to IDB ArrayBuffer when OPFS writable stream is unavailable (e.g. WebKit/Safari private mode).
+        // Fallback to IDB ArrayBuffer when OPFS writable stream is unavailable or fails.
+      }
+      if (created) {
+        await dir.removeEntry(key).catch(() => {});
       }
     }
     this.resolvedKind = "idb";
@@ -55,22 +61,28 @@ export class OpfsFileStore {
   }
 
   async getFile(key: string): Promise<Blob | null> {
+    let opfsBlob: Blob | null = null;
     const dir = await getOpfsRoot();
     if (dir) {
       try {
         const handle = await dir.getFileHandle(key, { create: false });
-        return await handle.getFile();
+        opfsBlob = await handle.getFile();
+        if (opfsBlob && opfsBlob.size > 0) return opfsBlob;
       } catch {
         // Try IDB fallback in case a file was written to IndexedDB.
       }
     }
     const stored = await idbGet<Blob | StoredBinaryRecord>(STORES.BLOBS, key);
-    if (!stored) return null;
-    if (stored instanceof Blob) return stored;
-    if (stored.buffer) {
-      return new Blob([stored.buffer], { type: stored.type || "application/octet-stream" });
+    if (stored) {
+      const idbBlob =
+        stored instanceof Blob
+          ? stored
+          : stored.buffer
+            ? new Blob([stored.buffer], { type: stored.type || "application/octet-stream" })
+            : null;
+      if (idbBlob && (idbBlob.size > 0 || !opfsBlob)) return idbBlob;
     }
-    return null;
+    return opfsBlob;
   }
 
   async deleteFile(key: string): Promise<void> {
@@ -78,11 +90,13 @@ export class OpfsFileStore {
     if (dir) {
       try {
         await dir.removeEntry(key);
-      } catch {
-        // Ignore missing entries.
+      } catch (err) {
+        if ((err as { name?: string })?.name !== "NotFoundError") {
+          throw err;
+        }
       }
     }
-    await idbDelete(STORES.BLOBS, key).catch(() => {});
+    await idbDelete(STORES.BLOBS, key);
   }
 
   async estimateUsage(): Promise<{ kind: "opfs" | "idb"; usedBytes: number; quotaBytes: number }> {

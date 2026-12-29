@@ -107,6 +107,7 @@ export async function getMergedAppearance(db: D1Database, userId: string) {
     .all<{ id: string }>();
   const customFonts = new Set((fontRows.results ?? []).map((f) => f.id));
 
+  const r = BOOKBRIDGE_CONFIG.ui.reader;
   const validOverrides: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(stored)) {
     if ((k === "hyphens" || k === "anchors") && typeof v === "boolean") {
@@ -125,6 +126,16 @@ export async function getMergedAppearance(db: D1Database, userId: string) {
       validOverrides[k] = v;
     } else if (k === "align" && typeof v === "string" && addon.aligns.some((x) => x.id === v)) {
       validOverrides[k] = v;
+    } else if (
+      k === "font_size" &&
+      typeof v === "number" &&
+      Number.isInteger(v) &&
+      v >= r.epub.font_min &&
+      v <= r.epub.font_max
+    ) {
+      validOverrides[k] = v;
+    } else if (k === "paper" && typeof v === "string" && r.paper.formats.some((p) => p.id === v)) {
+      validOverrides[k] = v;
     }
   }
   return {
@@ -132,6 +143,20 @@ export async function getMergedAppearance(db: D1Database, userId: string) {
     overrides: validOverrides,
     tokens: APPEARANCE_TOKENS,
   };
+}
+
+async function effectiveReaderDefaults(db: D1Database, userId: string, engine: "pdf" | "epub" | "djvu"): Promise<Record<string, unknown>> {
+  const base: Record<string, unknown> = { ...readerDefaults(engine) };
+  const app = await getMergedAppearance(db, userId);
+  const vals = app.overrides;
+  if (engine === "epub") {
+    if (typeof vals.font_size === "number") base.font_size = vals.font_size;
+    if (typeof vals.paper === "string") base.paper = vals.paper;
+  } else if (typeof vals.paper === "string") {
+    const fixedFormats = BOOKBRIDGE_CONFIG.ui.reader.paper.formats.filter((p) => !("ratio" in p && p.ratio));
+    if (fixedFormats.some((p) => p.id === vals.paper)) base.paper = vals.paper;
+  }
+  return base;
 }
 
 export async function getReaderPreferences(db: D1Database, userId: string) {
@@ -171,6 +196,21 @@ export async function listReaderFonts(db: D1Database, userId: string) {
   return rows.results ?? [];
 }
 
+function resolveEffectiveClientTs(request: Request, serverTs: number): { effectiveTs: number; isOfflineReplay: boolean } {
+  const rawClientTs = Number(request.headers.get("x-client-timestamp") ?? "");
+  const effectiveTs =
+    Number.isFinite(rawClientTs) && rawClientTs > 0 ? Math.min(Math.floor(rawClientTs), serverTs) : serverTs;
+  const isOfflineReplay = request.headers.get("x-offline-replay") === "1";
+  return { effectiveTs, isOfflineReplay };
+}
+
+function stmtChanges(res: unknown): number {
+  const r = res as { meta?: { changes?: number }; changes?: number } | null | undefined;
+  if (typeof r?.meta?.changes === "number") return r.meta.changes;
+  if (typeof r?.changes === "number") return r.changes;
+  return 1;
+}
+
 async function applyOrderedLocation(
   env: AppEnv,
   ctx: ExecutionContext | null,
@@ -181,9 +221,12 @@ async function applyOrderedLocation(
   locationStr: string | null,
   progress: number,
   compareProgress = true,
+  effectiveTs?: number,
+  isOfflineReplay = false,
 ) {
   const db = env.DB;
   const ts = nowMs();
+  const writeTs = typeof effectiveTs === "number" && Number.isFinite(effectiveTs) && effectiveTs > 0 ? Math.min(Math.floor(effectiveTs), ts) : ts;
 
   const receipt = await db
     .prepare(
@@ -211,6 +254,19 @@ async function applyOrderedLocation(
     };
   }
 
+  const readingStateUpsertSql = isOfflineReplay
+    ? `INSERT INTO reading_state (user_id, book_id, location, progress, writer, seq, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, book_id) DO UPDATE SET
+         location = excluded.location, progress = excluded.progress,
+         writer = excluded.writer, seq = excluded.seq, updated_at = excluded.updated_at
+       WHERE excluded.updated_at > reading_state.updated_at`
+    : `INSERT INTO reading_state (user_id, book_id, location, progress, writer, seq, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, book_id) DO UPDATE SET
+         location = excluded.location, progress = excluded.progress,
+         writer = excluded.writer, seq = excluded.seq, updated_at = excluded.updated_at
+       WHERE excluded.updated_at >= reading_state.updated_at`;
   const batchRes = await db.batch([
     db
       .prepare(
@@ -220,23 +276,16 @@ async function applyOrderedLocation(
            seq = excluded.seq, location = excluded.location, progress = excluded.progress, updated_at = excluded.updated_at
          WHERE excluded.seq > location_writers.seq`,
       )
-      .bind(userId, bookId, writer, seq, locationStr, progress, ts),
+      .bind(userId, bookId, writer, seq, locationStr, progress, writeTs),
     db
-      .prepare(
-        `INSERT INTO reading_state (user_id, book_id, location, progress, writer, seq, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(user_id, book_id) DO UPDATE SET
-           location = excluded.location, progress = excluded.progress,
-           writer = excluded.writer, seq = excluded.seq, updated_at = excluded.updated_at
-         WHERE excluded.updated_at >= reading_state.updated_at`,
-      )
-      .bind(userId, bookId, locationStr, progress, writer, seq, ts),
+      .prepare(readingStateUpsertSql)
+      .bind(userId, bookId, locationStr, progress, writer, seq, writeTs),
     db
-      .prepare("UPDATE books SET opened_at = ?, updated_at = ? WHERE user_id = ? AND id = ?")
-      .bind(ts, ts, userId, bookId),
+      .prepare("UPDATE books SET opened_at = MAX(COALESCE(opened_at, 0), ?), updated_at = MAX(updated_at, ?) WHERE user_id = ? AND id = ?")
+      .bind(writeTs, writeTs, userId, bookId),
   ]);
 
-  const stateWritten = (batchRes[1]?.meta?.changes ?? 1) > 0;
+  const stateWritten = stmtChanges(batchRes[1]) > 0;
   if (stateWritten) {
     await recordSyncEvent(env, ctx, userId, "reading_state", bookId, bookId, ts);
   }
@@ -382,8 +431,9 @@ export async function handleReaderRoutes(
       .first();
     if (!book) return fail("Book not found.", 404);
     const location = typeof body?.location === "string" ? body.location.slice(0, 50_000) : null;
+    const { effectiveTs, isOfflineReplay } = resolveEffectiveClientTs(request, ts);
 
-    const res = await applyOrderedLocation(env, ctx, userId, bookId, writer, seq, location, progress);
+    const res = await applyOrderedLocation(env, ctx, userId, bookId, writer, seq, location, progress, true, effectiveTs, isOfflineReplay);
     if (res.conflict) return fail("This seq was already used by this writer with different content.", 409);
     return json({ ok: true, applied: res.applied, seq: res.acceptedSeq });
   }
@@ -410,8 +460,20 @@ export async function handleReaderRoutes(
     }
     const effectiveSeq = ordered ? seq! : 1;
     const currentProgress = typeof book.progress === "number" ? book.progress : 0;
-    const res = await applyOrderedLocation(env, ctx, userId, bookId, writer, effectiveSeq, locStr, currentProgress, false);
+    const { effectiveTs, isOfflineReplay } = resolveEffectiveClientTs(request, ts);
+    const res = await applyOrderedLocation(env, ctx, userId, bookId, writer, effectiveSeq, locStr, currentProgress, false, effectiveTs, isOfflineReplay);
     if (res.conflict) return fail("Этот номер записи позиции уже использован с другим содержимым.", 409);
+    if (
+      res.applied &&
+      (body.location as { type?: unknown; value?: unknown }).type === "pdf_page" &&
+      Number.isInteger((body.location as { value?: unknown }).value) &&
+      ((body.location as { value: number }).value >= 0)
+    ) {
+      await db
+        .prepare("UPDATE books SET position = ? WHERE user_id = ? AND id = ?")
+        .bind((body.location as { value: number }).value, userId, bookId)
+        .run();
+    }
 
     const updated = await db
       .prepare("SELECT b.*, r.location AS location, r.progress AS progress FROM books b LEFT JOIN reading_state r ON r.user_id = b.user_id AND r.book_id = b.id WHERE b.user_id = ? AND b.id = ?")
@@ -458,22 +520,41 @@ export async function handleReaderRoutes(
     const pages = effectivePages && effectivePages > 1 ? effectivePages : 0;
     const progress = pages ? Math.min(1, Math.max(0, page / (pages - 1))) : 0;
 
-    await db.batch([
-      db
-        .prepare(
-          "UPDATE books SET position = ?, pages = COALESCE(?, pages), opened_at = ?, updated_at = ? WHERE user_id = ? AND id = ?",
-        )
-        .bind(page, validReported, ts, ts, userId, bookId),
-      db
-        .prepare(
-          `INSERT INTO reading_state (user_id, book_id, location, progress, writer, seq, updated_at)
+    const { effectiveTs, isOfflineReplay } = resolveEffectiveClientTs(request, ts);
+
+    const existingState = await db
+      .prepare("SELECT updated_at AS updatedAt FROM reading_state WHERE user_id = ? AND book_id = ?")
+      .bind(userId, bookId)
+      .first<{ updatedAt: number }>();
+
+    const canWrite = !existingState || (isOfflineReplay ? effectiveTs > existingState.updatedAt : effectiveTs >= existingState.updatedAt);
+    if (canWrite) {
+      const pdfStateUpsertSql = isOfflineReplay
+        ? `INSERT INTO reading_state (user_id, book_id, location, progress, writer, seq, updated_at)
            VALUES (?, ?, ?, ?, 'pdf', 1, ?)
            ON CONFLICT(user_id, book_id) DO UPDATE SET
-             location = excluded.location, progress = excluded.progress, updated_at = excluded.updated_at`,
-        )
-        .bind(userId, bookId, JSON.stringify({ type: "pdf_page", value: page }), progress, ts),
-    ]);
-    await recordSyncEvent(env, ctx, userId, "reading_state", bookId, bookId, ts);
+             location = excluded.location, progress = excluded.progress, updated_at = excluded.updated_at
+           WHERE excluded.updated_at > reading_state.updated_at`
+        : `INSERT INTO reading_state (user_id, book_id, location, progress, writer, seq, updated_at)
+           VALUES (?, ?, ?, ?, 'pdf', 1, ?)
+           ON CONFLICT(user_id, book_id) DO UPDATE SET
+             location = excluded.location, progress = excluded.progress, updated_at = excluded.updated_at
+           WHERE excluded.updated_at >= reading_state.updated_at`;
+      const batchRes = await db.batch([
+        db
+          .prepare(
+            "UPDATE books SET position = ?, pages = COALESCE(?, pages), opened_at = MAX(COALESCE(opened_at, 0), ?), updated_at = MAX(updated_at, ?) WHERE user_id = ? AND id = ?",
+          )
+          .bind(page, validReported, effectiveTs, effectiveTs, userId, bookId),
+        db
+          .prepare(pdfStateUpsertSql)
+          .bind(userId, bookId, JSON.stringify({ type: "pdf_page", value: page }), progress, effectiveTs),
+      ]);
+      if (stmtChanges(batchRes[1]) > 0) {
+        await recordSyncEvent(env, ctx, userId, "reading_state", bookId, bookId, ts);
+      }
+    }
+
     const updated = await db
       .prepare("SELECT b.*, r.location AS location, r.progress AS progress FROM books b LEFT JOIN reading_state r ON r.user_id = b.user_id AND r.book_id = b.id WHERE b.user_id = ? AND b.id = ?")
       .bind(userId, bookId)
@@ -493,17 +574,117 @@ export async function handleReaderRoutes(
       .bind(userId, bookId)
       .first();
     if (!book) return fail("Книга не найдена.", 404);
-    await db
-      .prepare(
-        `INSERT INTO reading_state (user_id, book_id, location, progress, writer, seq, updated_at)
+    const { effectiveTs, isOfflineReplay } = resolveEffectiveClientTs(request, ts);
+    const progUpsertSql = isOfflineReplay
+      ? `INSERT INTO reading_state (user_id, book_id, location, progress, writer, seq, updated_at)
          VALUES (?, ?, NULL, ?, 'progress', 1, ?)
          ON CONFLICT(user_id, book_id) DO UPDATE SET
-           progress = excluded.progress, updated_at = excluded.updated_at`,
-      )
-      .bind(userId, bookId, progress, ts)
+           progress = excluded.progress, updated_at = MAX(reading_state.updated_at, excluded.updated_at)
+         WHERE excluded.updated_at > reading_state.updated_at`
+      : `INSERT INTO reading_state (user_id, book_id, location, progress, writer, seq, updated_at)
+         VALUES (?, ?, NULL, ?, 'progress', 1, ?)
+         ON CONFLICT(user_id, book_id) DO UPDATE SET
+           progress = excluded.progress, updated_at = MAX(reading_state.updated_at, excluded.updated_at)
+         WHERE excluded.updated_at >= reading_state.updated_at`;
+
+    const runRes = await db
+      .prepare(progUpsertSql)
+      .bind(userId, bookId, progress, effectiveTs)
       .run();
-    await recordSyncEvent(env, ctx, userId, "reading_state", bookId, bookId, ts);
+    if (stmtChanges(runRes) > 0) {
+      await recordSyncEvent(env, ctx, userId, "reading_state", bookId, bookId, ts);
+    }
     return json({ id: bookId, progress });
+  }
+
+  // -- /api/reading-stats (backed by reading_activity + books.finished_at from migration 0005) -
+  if (path === "/api/reading-stats") {
+    if (method === "GET") {
+      try {
+        const rows = await db
+          .prepare(
+            `SELECT day_iso AS dayIso, units_read AS unitsRead, seconds_read AS secondsRead,
+                    books_touched_json AS booksTouchedJson, updated_at AS updatedAt
+             FROM reading_activity WHERE user_id = ? ORDER BY day_iso DESC LIMIT 180`,
+          )
+          .bind(userId)
+          .all<{ dayIso: string; unitsRead: number; secondsRead: number; booksTouchedJson: string; updatedAt: number }>();
+        const items = (rows.results ?? []).map((r) => {
+          let bookIds: string[] = [];
+          try {
+            const parsed = JSON.parse(r.booksTouchedJson);
+            if (Array.isArray(parsed)) bookIds = parsed.filter((x): x is string => typeof x === "string");
+          } catch {
+            bookIds = [];
+          }
+          return {
+            dayIso: r.dayIso,
+            unitsRead: r.unitsRead,
+            secondsRead: r.secondsRead,
+            bookIds,
+            updatedAt: r.updatedAt,
+          };
+        });
+        return json({ items });
+      } catch {
+        // Table may not exist yet before migration 0005 is applied.
+        return json({ items: [] });
+      }
+    }
+    if (method === "POST") {
+      const body = await asObject(request);
+      const dayIso = str(body?.dayIso, 16);
+      const bookId = str(body?.bookId, 200);
+      const unitsDelta = num(body?.pagesDelta) ?? num(body?.unitsDelta) ?? 0;
+      const secondsDelta = num(body?.secondsDelta) ?? 0;
+      const finished = body?.finished === true;
+      if (!dayIso || !/^\d{4}-\d{2}-\d{2}$/.test(dayIso) || !bookId) {
+        return fail("dayIso (YYYY-MM-DD) and bookId are required.");
+      }
+      if (unitsDelta < 0 || unitsDelta > 500 || secondsDelta < 0 || secondsDelta > 86_400) {
+        return fail("Invalid reading activity deltas.");
+      }
+      try {
+        const cur = await db
+          .prepare("SELECT books_touched_json AS booksTouchedJson FROM reading_activity WHERE user_id = ? AND day_iso = ?")
+          .bind(userId, dayIso)
+          .first<{ booksTouchedJson: string }>();
+        let touched: string[] = [];
+        if (cur?.booksTouchedJson) {
+          try {
+            const parsed = JSON.parse(cur.booksTouchedJson);
+            if (Array.isArray(parsed)) touched = parsed.filter((x): x is string => typeof x === "string");
+          } catch {
+            touched = [];
+          }
+        }
+        if (!touched.includes(bookId)) touched.push(bookId);
+        const stmts: D1PreparedStatement[] = [
+          db
+            .prepare(
+              `INSERT INTO reading_activity (user_id, day_iso, units_read, seconds_read, books_touched_json, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(user_id, day_iso) DO UPDATE SET
+                 units_read = reading_activity.units_read + excluded.units_read,
+                 seconds_read = reading_activity.seconds_read + excluded.seconds_read,
+                 books_touched_json = excluded.books_touched_json,
+                 updated_at = MAX(reading_activity.updated_at, excluded.updated_at)`,
+            )
+            .bind(userId, dayIso, Math.floor(unitsDelta), Math.floor(secondsDelta), JSON.stringify(touched), ts),
+        ];
+        if (finished) {
+          stmts.push(
+            db
+              .prepare("UPDATE books SET finished_at = COALESCE(finished_at, ?), updated_at = MAX(updated_at, ?) WHERE user_id = ? AND id = ?")
+              .bind(ts, ts, userId, bookId),
+          );
+        }
+        await db.batch(stmts);
+        return json({ ok: true });
+      } catch {
+        return json({ ok: false, skipped: true });
+      }
+    }
   }
 
   // -- /api/reader/preferences --------------------------------------------
@@ -571,8 +752,9 @@ export async function handleReaderRoutes(
           warning = true;
         }
       }
+      const effDefaults = await effectiveReaderDefaults(db, userId, engine);
       return json({
-        settings: { ...readerDefaults(engine), ...values },
+        settings: { ...effDefaults, ...values },
         overrides: Object.keys(values),
         writer: row?.writer ?? null,
         seq: row?.seq ?? 0,
@@ -623,8 +805,9 @@ export async function handleReaderRoutes(
         } catch {
           cur = {};
         }
+        const effDefaults = await effectiveReaderDefaults(db, userId, engine);
         return json({
-          settings: { ...readerDefaults(engine), ...cur },
+          settings: { ...effDefaults, ...cur },
           overrides: Object.keys(cur),
           writer: row.writer,
           seq: row.seq,
@@ -658,8 +841,9 @@ export async function handleReaderRoutes(
         .run();
       await recordSyncEvent(env, ctx, userId, "reader_state", bookId, bookId, ts);
 
+      const effDefaults = await effectiveReaderDefaults(db, userId, engine);
       return json({
-        settings: { ...readerDefaults(engine), ...nextValidated },
+        settings: { ...effDefaults, ...nextValidated },
         overrides: Object.keys(nextValidated),
         writer,
         seq,
@@ -678,12 +862,41 @@ export async function handleReaderRoutes(
       if (!body || typeof body.overrides !== "object" || body.overrides === null || Array.isArray(body.overrides)) {
         return fail("Неверные поля оформления.");
       }
+      const incoming = body.overrides as Record<string, unknown>;
+      const curRow = await db
+        .prepare("SELECT data_json AS dataJson FROM reader_appearance WHERE user_id = ?")
+        .bind(userId)
+        .first<{ dataJson: string }>();
+      let prev: Record<string, unknown> = {};
+      if (curRow?.dataJson) {
+        try {
+          const parsed = JSON.parse(curRow.dataJson) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) prev = parsed as Record<string, unknown>;
+        } catch {
+          prev = {};
+        }
+      }
+      let nextData: Record<string, unknown>;
+      if (body.merge === true) {
+        nextData = { ...prev };
+        for (const [k, v] of Object.entries(incoming)) {
+          if (v === null) delete nextData[k];
+          else nextData[k] = v;
+        }
+      } else {
+        // Preserve global layout defaults (font_size, paper) when older clients/tabs post appearance-only overrides.
+        nextData = { ...incoming };
+        if (Object.keys(incoming).length > 0 || body.resetAll !== true) {
+          if (!("font_size" in nextData) && typeof prev.font_size === "number") nextData.font_size = prev.font_size;
+          if (!("paper" in nextData) && typeof prev.paper === "string") nextData.paper = prev.paper;
+        }
+      }
       await db
         .prepare(
           `INSERT INTO reader_appearance (user_id, data_json, updated_at) VALUES (?, ?, ?)
            ON CONFLICT(user_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at`,
         )
-        .bind(userId, JSON.stringify(body.overrides), ts)
+        .bind(userId, JSON.stringify(nextData), ts)
         .run();
       await recordSyncEvent(env, ctx, userId, "appearance", "global", null, ts);
       return json(await getMergedAppearance(db, userId));

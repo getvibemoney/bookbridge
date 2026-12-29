@@ -84,6 +84,7 @@ export function toPublicBook(row: BookRow) {
     characters: row.characters ?? null,
     added: Math.floor(row.created_at / 1000),
     opened: Math.floor((row.opened_at ?? row.updated_at ?? row.created_at) / 1000),
+    openedAtMs: row.opened_at ?? row.updated_at ?? row.created_at,
     position,
     progress,
     location: parsedLocation,

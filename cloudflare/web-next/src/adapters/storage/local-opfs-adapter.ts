@@ -49,6 +49,12 @@ interface StoredReaderState {
   overrides: string[];
   writer: string | null;
   seq: number;
+  writerSeqs?: Record<string, number>;
+}
+
+interface StoredLocationReceipt {
+  seq: number;
+  location: BookRecord["location"];
 }
 
 function origBlobKey(bookId: string): string {
@@ -194,15 +200,22 @@ export class LocalOpfsAdapter implements StorageAdapter {
         trashed: false,
         title: resolvedTitle || existing.title,
         author: resolvedAuthor || existing.author,
+        sizeBytes: file.size || existing.sizeBytes,
         hasCover,
         opened: nowSec,
       };
-      await idbPut(STORES.BOOKS, restored);
       const hasOrig = await opfsFiles.getFile(origBlobKey(existing.id));
-      if (!hasOrig) await opfsFiles.putFile(origBlobKey(existing.id), file);
-      if (PREPARED_FORMATS.has(ext) && !(await opfsFiles.getFile(prepBlobKey(existing.id)))) {
-        const epubBlob = await convertToPreparedEpub(file, ext, { title: restored.title, author: restored.author });
-        if (epubBlob) await opfsFiles.putFile(prepBlobKey(existing.id), epubBlob);
+      if (!hasOrig || hasOrig.size === 0 || (file.size > 0 && hasOrig.size !== file.size)) {
+        await opfsFiles.putFile(origBlobKey(existing.id), file);
+        this.cacheOrigBlob(existing.id, file);
+      }
+      await idbPut(STORES.BOOKS, restored);
+      if (PREPARED_FORMATS.has(ext)) {
+        const hasPrep = await opfsFiles.getFile(prepBlobKey(existing.id));
+        if (!hasPrep || hasPrep.size === 0) {
+          const epubBlob = await convertToPreparedEpub(file, ext, { title: restored.title, author: restored.author });
+          if (epubBlob) await opfsFiles.putFile(prepBlobKey(existing.id), epubBlob);
+        }
       }
       return restored;
     }
@@ -253,27 +266,33 @@ export class LocalOpfsAdapter implements StorageAdapter {
   }
 
   async updateDetails(id: string, title: string, author: string): Promise<BookRecord> {
-    const book = await this.getBook(id);
-    if (!book) throw new Error("Книга не найдена.");
-    const next: BookRecord = {
-      ...book,
-      title: title.trim() || book.title,
-      author: author.trim(),
-    };
-    await idbPut(STORES.BOOKS, next);
+    const next = await idbUpdate<BookRecord>(STORES.BOOKS, id, (book) => {
+      if (!book) return undefined;
+      return {
+        ...book,
+        title: title.trim() || book.title,
+        author: author.trim(),
+      };
+    });
+    if (!next) throw new Error("Книга не найдена.");
     return next;
   }
 
   async setTrashed(id: string, trashed: boolean): Promise<BookRecord> {
-    const book = await this.getBook(id);
-    if (!book) throw new Error("Книга не найдена.");
-    const next: BookRecord = { ...book, trashed };
-    await idbPut(STORES.BOOKS, next);
+    const next = await idbUpdate<BookRecord>(STORES.BOOKS, id, (book) => {
+      if (!book) return undefined;
+      return { ...book, trashed };
+    });
+    if (!next) throw new Error("Книга не найдена.");
     return next;
   }
 
   async deletePermanently(id: string): Promise<void> {
     this.origBlobCache.delete(id);
+    const [allAnnotations, allBookmarks] = await Promise.all([
+      idbGetAll<StoredAnnotation>(STORES.ANNOTATIONS),
+      idbGetAll<StoredBookmark>(STORES.BOOKMARKS),
+    ]);
     await Promise.all([
       idbDelete(STORES.BOOKS, id),
       opfsFiles.deleteFile(origBlobKey(id)),
@@ -283,14 +302,17 @@ export class LocalOpfsAdapter implements StorageAdapter {
       idbDelete(STORES.READER_STATE, `source:${id}:pdf`).catch(() => {}),
       idbDelete(STORES.READER_STATE, `source:${id}:djvu`).catch(() => {}),
       idbDelete(STORES.READER_INDEXES, `source:${id}`).catch(() => {}),
+      idbDelete(STORES.KV, `loc_writers:${id}`).catch(() => {}),
+      ...allAnnotations.filter((a) => a.book_id === id).map((a) => idbDelete(STORES.ANNOTATIONS, a.id)),
+      ...allBookmarks.filter((b) => b.book_id === id).map((b) => idbDelete(STORES.BOOKMARKS, b.id)),
     ]);
   }
 
   async getOriginalBlob(id: string): Promise<Blob | null> {
     const cached = this.origBlobCache.get(id);
-    if (cached) return cached;
+    if (cached && cached.size > 0) return cached;
     const blob = await opfsFiles.getFile(origBlobKey(id));
-    if (blob) this.cacheOrigBlob(id, blob);
+    if (blob && blob.size > 0) this.cacheOrigBlob(id, blob);
     return blob;
   }
 
@@ -299,10 +321,13 @@ export class LocalOpfsAdapter implements StorageAdapter {
   }
 
   async saveCover(id: string, blob: Blob): Promise<boolean> {
-    const book = await this.getBook(id);
-    if (!book) return false;
+    if (!(await this.getBook(id))) return false;
     await opfsFiles.putFile(coverBlobKey(id), blob);
-    await idbPut(STORES.BOOKS, { ...book, hasCover: true });
+    const updated = await idbUpdate<BookRecord>(STORES.BOOKS, id, (cur) => (cur ? { ...cur, hasCover: true } : undefined));
+    if (!updated) {
+      await opfsFiles.deleteFile(coverBlobKey(id)).catch(() => {});
+      return false;
+    }
     return true;
   }
 
@@ -368,8 +393,22 @@ export class LocalOpfsAdapter implements StorageAdapter {
     };
   }
 
-  async saveAppearance(overrides: Record<string, unknown>): Promise<AppearanceState> {
-    await idbPut(STORES.KV, overrides, "appearance");
+  async saveAppearance(overrides: Record<string, unknown>, merge = false): Promise<AppearanceState> {
+    await idbUpdate<Record<string, unknown>>(STORES.KV, "appearance", (prevRaw) => {
+      const prev = prevRaw ?? {};
+      if (merge) {
+        const next: Record<string, unknown> = { ...prev };
+        for (const [k, v] of Object.entries(overrides)) {
+          if (v === null) delete next[k];
+          else next[k] = v;
+        }
+        return next;
+      }
+      const next: Record<string, unknown> = { ...overrides };
+      if (!("font_size" in next) && typeof prev.font_size === "number") next.font_size = prev.font_size;
+      if (!("paper" in next) && typeof prev.paper === "string") next.paper = prev.paper;
+      return next;
+    });
     return this.getAppearance();
   }
 
@@ -568,22 +607,49 @@ export class LocalOpfsAdapter implements StorageAdapter {
 
       if (pathname === "/api/library/location" && method === "POST") {
         const id = typeof body?.id === "string" ? body.id : "";
-        const loc = body?.location as BookRecord["location"];
+        const loc = (body?.location ?? null) as BookRecord["location"];
+        const current = await this.getBook(id);
+        if (!current) return jsonResp({ error: "Книга не найдена." }, 404);
+
+        const writer = typeof body?.writer === "string" ? body.writer : null;
+        const seq = typeof body?.seq === "number" && Number.isInteger(body.seq) ? body.seq : null;
+        if (writer && seq !== null) {
+          const receiptsKey = `loc_writers:${id}`;
+          const receipts = (await idbGet<Record<string, StoredLocationReceipt>>(STORES.KV, receiptsKey)) ?? {};
+          const prev = receipts[writer];
+          if (prev && seq === prev.seq && JSON.stringify(prev.location) !== JSON.stringify(loc)) {
+            return jsonResp({ error: "Конфликт номера записи позиции." }, 409);
+          }
+          if (prev && seq <= prev.seq) {
+            return jsonResp({
+              ...current,
+              write: {
+                writer,
+                seq: prev.seq,
+                location: prev.location,
+                applied: false,
+              },
+            });
+          }
+          receipts[writer] = { seq, location: loc };
+          await idbPut(STORES.KV, receipts, receiptsKey);
+        }
+
         const updated = await idbUpdate<BookRecord>(STORES.BOOKS, id, (book) => {
           if (!book) return undefined;
           return {
             ...book,
-            location: loc ?? null,
+            location: loc,
             opened: Math.floor(Date.now() / 1000),
           };
         });
         if (!updated) return jsonResp({ error: "Книга не найдена." }, 404);
-        if (typeof body?.writer === "string" && typeof body?.seq === "number") {
+        if (writer && seq !== null) {
           return jsonResp({
             ...updated,
             write: {
-              writer: body.writer,
-              seq: body.seq,
+              writer,
+              seq,
               location: loc,
               applied: true,
             },
@@ -626,9 +692,27 @@ export class LocalOpfsAdapter implements StorageAdapter {
         const rawEngine = (method === "GET" ? url.searchParams.get("engine") : String(body?.engine || "epub")) || "epub";
         const engine = (rawEngine === "foliate" ? "epub" : rawEngine) as "pdf" | "epub" | "djvu";
         const key = `${kind}:${bookId}:${engine}`;
-        const defaults = readerDefaults(engine);
-        const existing = await idbGet<StoredReaderState>(STORES.READER_STATE, key);
+        const defaults = { ...readerDefaults(engine) };
+        const savedApp = (await idbGet<Record<string, unknown>>(STORES.KV, "appearance")) ?? {};
+        const r = BOOKBRIDGE_CONFIG.ui.reader;
+        if (engine === "epub") {
+          if (
+            typeof savedApp.font_size === "number" &&
+            Number.isInteger(savedApp.font_size) &&
+            savedApp.font_size >= r.epub.font_min &&
+            savedApp.font_size <= r.epub.font_max
+          ) {
+            defaults.font_size = savedApp.font_size;
+          }
+          if (typeof savedApp.paper === "string" && r.paper.formats.some((p) => p.id === savedApp.paper)) {
+            defaults.paper = savedApp.paper;
+          }
+        } else if (typeof savedApp.paper === "string") {
+          const fixedFormats = r.paper.formats.filter((p) => !("ratio" in p && p.ratio));
+          if (fixedFormats.some((p) => p.id === savedApp.paper)) defaults.paper = savedApp.paper;
+        }
         if (method === "GET") {
+          const existing = await idbGet<StoredReaderState>(STORES.READER_STATE, key);
           return jsonResp({
             settings: { ...defaults, ...(existing?.settings || {}) },
             overrides: existing?.overrides || [],
@@ -639,25 +723,41 @@ export class LocalOpfsAdapter implements StorageAdapter {
         }
         if (method === "POST") {
           const changes = (body?.changes && typeof body.changes === "object" ? body.changes : {}) as Record<string, unknown>;
-          const nextOverrides: Record<string, unknown> = { ...(existing?.settings || {}) };
-          for (const [k, v] of Object.entries(changes)) {
-            if (v === null) delete nextOverrides[k];
-            else nextOverrides[k] = v;
-          }
           const writer = typeof body?.writer === "string" ? body.writer : null;
-          const seq = typeof body?.seq === "number" ? body.seq : (existing?.seq || 0) + 1;
-          const nextState: StoredReaderState = {
-            settings: nextOverrides,
-            overrides: Object.keys(nextOverrides),
-            writer,
-            seq,
-          };
-          await idbPut(STORES.READER_STATE, nextState, key);
+          const incomingSeq = typeof body?.seq === "number" && Number.isInteger(body.seq) ? body.seq : null;
+          let finalState: StoredReaderState | undefined;
+          await idbUpdate<StoredReaderState>(STORES.READER_STATE, key, (existing) => {
+            const seq = incomingSeq !== null ? incomingSeq : (existing?.seq || 0) + 1;
+            if (writer && existing) {
+              const prevSeq = existing.writerSeqs?.[writer] ?? (existing.writer === writer ? existing.seq : 0);
+              if (seq <= prevSeq) {
+                finalState = existing;
+                return undefined;
+              }
+            }
+            const nextOverrides: Record<string, unknown> = { ...(existing?.settings || {}) };
+            for (const [k, v] of Object.entries(changes)) {
+              if (v === null) delete nextOverrides[k];
+              else nextOverrides[k] = v;
+            }
+            const nextWriterSeqs: Record<string, number> = { ...(existing?.writerSeqs || {}) };
+            if (writer) nextWriterSeqs[writer] = seq;
+            const nextState: StoredReaderState = {
+              settings: nextOverrides,
+              overrides: Object.keys(nextOverrides),
+              writer,
+              seq,
+              writerSeqs: nextWriterSeqs,
+            };
+            finalState = nextState;
+            return nextState;
+          });
+          const state = finalState ?? { settings: {}, overrides: [], writer, seq: incomingSeq ?? 0 };
           return jsonResp({
-            settings: { ...defaults, ...nextOverrides },
-            overrides: nextState.overrides,
-            writer,
-            seq,
+            settings: { ...defaults, ...(state.settings || {}) },
+            overrides: state.overrides || [],
+            writer: state.writer ?? null,
+            seq: state.seq ?? 0,
             warning: false,
           });
         }
@@ -667,7 +767,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
         if (method === "GET") return jsonResp(await this.getAppearance());
         if (method === "POST") {
           const overrides = (body?.overrides && typeof body.overrides === "object" ? body.overrides : {}) as Record<string, unknown>;
-          return jsonResp(await this.saveAppearance(overrides));
+          return jsonResp(await this.saveAppearance(overrides, body?.merge === true));
         }
       }
 

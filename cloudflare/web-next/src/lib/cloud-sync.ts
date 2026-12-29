@@ -19,6 +19,19 @@ interface OfflineOp {
   path: string;
   body: unknown;
   ts: number;
+  userId?: string;
+}
+
+function readCurrentUserId(): string | undefined {
+  if (typeof localStorage === "undefined") return undefined;
+  try {
+    const raw = localStorage.getItem("bookbridge.lastUser");
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { id?: unknown };
+    return typeof parsed?.id === "string" && parsed.id ? parsed.id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function openOfflineDb(): Promise<IDBDatabase> {
@@ -35,56 +48,109 @@ function openOfflineDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function enqueueOfflineOp(path: string, body: unknown): Promise<void> {
+export async function enqueueOfflineOp(path: string, body: unknown, userId?: string, clientTs?: number): Promise<void> {
+  const db = await openOfflineDb();
+  const ownerId = userId || readCurrentUserId();
+  const ts = typeof clientTs === "number" && Number.isFinite(clientTs) && clientTs > 0 ? Math.floor(clientTs) : Date.now();
   try {
-    const db = await openOfflineDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_QUEUE, "readwrite");
-      tx.objectStore(STORE_QUEUE).add({ path, body, ts: Date.now() });
+      const entry: Omit<OfflineOp, "id"> = ownerId ? { path, body, ts, userId: ownerId } : { path, body, ts };
+      tx.objectStore(STORE_QUEUE).add(entry);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onerror = () => reject(tx.error || new Error("Failed to persist offline operation."));
+      tx.onabort = () => reject(tx.error || new Error("Offline queue transaction aborted."));
     });
-  } catch {
-    // Private browsing or blocked IDB.
+  } finally {
+    db.close();
   }
 }
 
-export async function flushOfflineQueue(): Promise<number> {
-  if (!navigator.onLine) return 0;
+function offlineOpScopeKey(item: OfflineOp): string {
+  const b = item.body;
+  if (b && typeof b === "object") {
+    const rec = b as Record<string, unknown>;
+    if (typeof rec.id === "string" && rec.id) return `book:${rec.id}`;
+    if (typeof rec.bookId === "string" && rec.bookId) return `book:${rec.bookId}`;
+  }
+  return `path:${item.path}`;
+}
+
+export async function flushOfflineQueue(userId?: string): Promise<number> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return 0;
+  const activeUserId = userId || readCurrentUserId();
   let db: IDBDatabase;
   try {
     db = await openOfflineDb();
   } catch {
     return 0;
   }
-  const items = await new Promise<OfflineOp[]>((resolve) => {
-    const tx = db.transaction(STORE_QUEUE, "readonly");
-    const req = tx.objectStore(STORE_QUEUE).getAll();
-    req.onsuccess = () => resolve((req.result as OfflineOp[]) || []);
-    req.onerror = () => resolve([]);
-  });
-  let flushed = 0;
-  for (const item of items) {
-    try {
-      const resp = await fetch(item.path, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(item.body),
-      });
-      if (!resp.ok && resp.status >= 500) break;
-      await new Promise<void>((resolve) => {
+  try {
+    const items = await new Promise<OfflineOp[]>((resolve) => {
+      const tx = db.transaction(STORE_QUEUE, "readonly");
+      const req = tx.objectStore(STORE_QUEUE).getAll();
+      req.onsuccess = () => resolve((req.result as OfflineOp[]) || []);
+      req.onerror = () => resolve([]);
+    });
+    const deleteOp = (id: number) =>
+      new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_QUEUE, "readwrite");
-        tx.objectStore(STORE_QUEUE).delete(item.id);
+        tx.objectStore(STORE_QUEUE).delete(id);
         tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
+        tx.onerror = () => reject(tx.error);
       });
-      flushed++;
-    } catch {
-      break;
+    let flushed = 0;
+    const blockedScopes = new Set<string>();
+    for (const item of items) {
+      if (activeUserId && item.userId && item.userId !== activeUserId) {
+        continue;
+      }
+      if (activeUserId && !item.userId) {
+        // Legacy unscoped item: do not deliver across accounts when scoped identity is required.
+        continue;
+      }
+      const scopeKey = offlineOpScopeKey(item);
+      if (blockedScopes.has(scopeKey)) {
+        continue;
+      }
+      try {
+        const headers: Record<string, string> = {
+          "content-type": "application/json",
+          "x-offline-replay": "1",
+        };
+        if (typeof item.ts === "number" && Number.isFinite(item.ts) && item.ts > 0) {
+          headers["x-client-timestamp"] = String(Math.floor(item.ts));
+        }
+        const resp = await fetch(item.path, {
+          method: "POST",
+          credentials: "same-origin",
+          headers,
+          body: JSON.stringify(item.body),
+        });
+        if (!resp.ok) {
+          if (resp.status === 404 || resp.status === 410) {
+            // Target resource permanently deleted on server: discard dead item so other books keep syncing.
+            await deleteOp(item.id);
+            continue;
+          }
+          if (resp.status === 401 || resp.status === 403 || resp.status === 429 || resp.status >= 500) {
+            // Auth, rate-limit, or server outage affects all writes: stop this flush and keep queue intact.
+            break;
+          }
+          // Per-book client/conflict error (e.g. 409/400/422): preserve unresolved op without blocking other books.
+          blockedScopes.add(scopeKey);
+          continue;
+        }
+        await deleteOp(item.id);
+        flushed++;
+      } catch {
+        break;
+      }
     }
+    return flushed;
+  } finally {
+    db.close();
   }
-  return flushed;
 }
 
 export interface CloudSyncHandle {
@@ -185,7 +251,7 @@ export function createCloudSync({
       pingTimer = window.setInterval(() => {
         if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "ping" }));
       }, 25000);
-      await flushOfflineQueue();
+      await flushOfflineQueue(userId);
       await pullDelta();
     };
     ws.onmessage = (ev) => {
@@ -212,7 +278,7 @@ export function createCloudSync({
   }
 
   const onOnline = async () => {
-    await flushOfflineQueue();
+    await flushOfflineQueue(userId);
     connect();
   };
   const onOffline = () => setStatus("offline", "Офлайн");

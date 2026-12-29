@@ -28,7 +28,7 @@
     node.classList.add('icon-button');if(label!==undefined){node.setAttribute('aria-label',label);node.title=label;}return node;
   }
   async function request(path,body,error,options={}){
-    const headers={'Content-Type':'application/json'};if(options.revision)headers['If-Match']=options.revision;
+    const headers={'Content-Type':'application/json'};if(options.revision)headers['If-Match']=options.revision;if(options.headers)Object.assign(headers,options.headers);
     const init=body===undefined?{}:{method:'POST',headers,body:JSON.stringify(body),...(options.keepalive?{keepalive:true}:{})};
     if(options.signal)init.signal=options.signal;
     const response=await fetch(path,init);

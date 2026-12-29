@@ -118,7 +118,10 @@ export async function idbUpdate<T>(
     req.onsuccess = () => {
       try {
         result = updater(req.result as T | undefined);
-        if (result !== undefined) store.put(result);
+        if (result !== undefined) {
+          if (store.keyPath === null) store.put(result, key);
+          else store.put(result);
+        }
       } catch (err) {
         tx.abort();
         reject(err);
