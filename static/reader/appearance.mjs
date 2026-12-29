@@ -32,14 +32,29 @@ export async function install({addon,reader}){
   const applyBrightness=v=>{brightness=clampBright(v);root.style.setProperty('--reader-brightness',String(brightness));try{localStorage.setItem(BRIGHTNESS_KEY,String(brightness));}catch{}};
   applyBrightness(brightness);
   const scheme=window.matchMedia?.('(prefers-color-scheme: dark)');
-  let overrides={},values={...defaults},tokens={},failed=false;
+  const BOOK_APP_KEYS=new Set(['font','spacing','margin','align','hyphens']);
+  const bookId=(()=>{try{const p=new URLSearchParams(location.search);return p.get('book')||p.get('id')||'';}catch{return '';}})();
+  const bookAppKey=bookId?'bookbridge.bookAppearance:'+bookId:'';
+  const readBookOverrides=()=>{
+    if(!bookAppKey)return {};
+    try{const raw=localStorage.getItem(bookAppKey);const p=raw?JSON.parse(raw):null;return p&&typeof p==='object'&&!Array.isArray(p)?p:{};}catch{return {};}
+  };
+  const writeBookOverrides=obj=>{
+    if(!bookAppKey)return;
+    try{if(Object.keys(obj).length)localStorage.setItem(bookAppKey,JSON.stringify(obj));else localStorage.removeItem(bookAppKey);}catch{}
+  };
+  let overrides={},bookOverrides=readBookOverrides(),values={...defaults},tokens={},failed=false;
   const control=new AbortController(),deadline=setTimeout(()=>control.abort(),reader.navigation.state_timeout_ms);
   try{
     let preloaded=null;
     try{if(window.parent&&window.parent!==window)preloaded=window.parent.__BOOKBRIDGE_APPEARANCE__||null;}catch{preloaded=null;}
     const data=preloaded?.values&&preloaded?.tokens?preloaded:await bridge.request('/api/reader/appearance',undefined,L.error,{signal:control.signal});
     if(!data?.values||!data.overrides||!data.tokens)throw Error(L.error);
-    ({overrides,values,tokens}=data);values={...defaults,...values};
+    ({overrides,values,tokens}=data);
+    // Keep font_size & paper owned by the reader engine so saving theme never reverts font size.
+    overrides={...overrides};delete overrides.font_size;delete overrides.paper;
+    values={...defaults,...values,...bookOverrides};
+    if(Object.keys(bookOverrides).length>0)root.dataset.readerBookOverride='true';
   }catch(error){console.warn('Reader appearance load failed:',error.name);failed=true;}
   finally{clearTimeout(deadline);}
   try{await pick('font',values.font)?.prepare?.();}catch(error){console.warn('Reader font load failed:',error.name);failed=true;}
@@ -56,6 +71,14 @@ export async function install({addon,reader}){
     for(const [name,value] of Object.entries(tokens[row.id]||{}))root.style.setProperty('--'+name,value);
     root.style.setProperty('--reader-page-filter',row.page_filter);root.style.setProperty('--reader-desk',row.desk);root.style.colorScheme=row.dark?'dark':'light';
     root.dataset.readerTheme=row.id;root.dataset.readerDark=String(row.dark);
+    try{
+      sessionStorage.setItem('bookbridge.readerBootTheme',JSON.stringify({theme:row.id,surface:row.surface,desk:row.desk,ink:row.ink,dark:Boolean(row.dark)}));
+    }catch{}
+    const themeMeta=document.querySelector('meta[name="theme-color"]');
+    if(themeMeta)themeMeta.setAttribute('content',row.surface);
+    if(window.parent&&window.parent!==window){
+      try{window.parent.postMessage({type:bridge.events.theme,color:row.surface,dark:Boolean(row.dark),theme:row.id},location.origin);}catch{}
+    }
     if(reflowable){
       const mRow=pick('margin',values.margin);
       root.dataset.readerMeasure=String(mRow.measure_em);
@@ -86,7 +109,16 @@ export async function install({addon,reader}){
   }
   function change(key,value){
     if(values[key]===value)return;
+    if(reflowable&&root.dataset.readerBookOverride==='true'&&BOOK_APP_KEYS.has(key)&&bookAppKey){
+      bookOverrides={...bookOverrides,[key]:value};
+      writeBookOverrides(bookOverrides);
+      values={...values,[key]:value};paint();sync();announce(true);
+      return;
+    }
     if(value===defaults[key])delete overrides[key];else overrides[key]=value;
+    if(BOOK_APP_KEYS.has(key)&&Object.prototype.hasOwnProperty.call(bookOverrides,key)){
+      delete bookOverrides[key];writeBookOverrides(bookOverrides);
+    }
     values={...values,[key]:value};paint();sync();announce(key!=='theme');save();
   }
   const sliderSyncs=[];
@@ -94,6 +126,7 @@ export async function install({addon,reader}){
     for(const {key,node}of groups)for(const b of node.children)b.setAttribute('aria-pressed',String(b.dataset.value===values[key]));
     hyphens.checked=values.hyphens;anchorBox.checked=values.anchors===true;
     if(tapLockBox){let locked=false;try{locked=localStorage.getItem(TAP_LOCK_KEY)==='1';}catch{}tapLockBox.checked=locked;}
+    if(bookOverrideBox){bookOverrideBox.checked=root.dataset.readerBookOverride==='true';}
     for(const fn of sliderSyncs)fn();
   }
   function section(label,control){const row=make('div',null,'reader-setting');row.setAttribute('role','group');row.setAttribute('aria-label',label);row.append(make('span',label,'reader-setting-label'),control);return row;}
@@ -189,6 +222,16 @@ export async function install({addon,reader}){
     root.dataset.tapZonesLocked=tapLockBox.checked?'true':'false';
   };
   const tapLockRow=make('label',null,'reader-check');tapLockRow.append(tapLockBox,make('span',L.tap_zones_lock||'Отключить поля и кнопки навигации'));
+  const bookOverrideBox=make('input');bookOverrideBox.id='bookOverrideToggle';bookOverrideBox.type='checkbox';
+  bookOverrideBox.onchange=()=>{root.dataset.readerBookOverride=bookOverrideBox.checked?'true':'false';};
+  const bookOverrideRow=make('label',null,'reader-check');bookOverrideRow.append(bookOverrideBox,make('span','Только для этой книги'));
+  const resetToGlobalBtn=make('button','Сбросить к общим настройкам','secondary');resetToGlobalBtn.id='resetToGlobalBookBtn';resetToGlobalBtn.type='button';
+  resetToGlobalBtn.onclick=()=>{
+    bookOverrideBox.checked=false;root.dataset.readerBookOverride='false';
+    bookOverrides={};writeBookOverrides(bookOverrides);
+    values={...defaults,...overrides};paint();sync();announce(true);
+    window.dispatchEvent(new CustomEvent(bridge.events.appearance,{detail:{resetBookOverrides:true}}));
+  };
   const hyphens=make('input');hyphens.type='checkbox';hyphens.onchange=()=>change('hyphens',hyphens.checked);
   const hyphenRow=make('label',null,'reader-check');hyphenRow.append(hyphens,make('span',L.hyphens));
   const anchorBox=make('input');anchorBox.type='checkbox';anchorBox.onchange=()=>change('anchors',anchorBox.checked);
@@ -226,6 +269,7 @@ export async function install({addon,reader}){
   const moreBody=make('div',null,'reader-more-body');
   moreBody.append(section(L.size,size),tapLockRow);
   if(reflowable){
+    moreBody.append(bookOverrideRow,resetToGlobalBtn);
     if(custom)moreBody.append(custom.panel({select:id=>change('font',id??defaults.font),current:()=>values.font,refresh(){groups.find(g=>g.key==='font').fill();sync();}}));
     moreBody.append(choices('spacing',L.spacing),choices('margin',L.margin),choices('align',L.align),hyphenRow);
     if(anchors)moreBody.append(anchorRow,make('p',anchors.labels.hint,'reader-setting-hint'));

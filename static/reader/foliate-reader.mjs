@@ -294,7 +294,9 @@ try {
     savedCfi = requestedCfi;
   }
   if (preloadedBook) {
-    if (typeof preloadedBook.opened === 'number' && Number.isFinite(preloadedBook.opened)) {
+    if (typeof preloadedBook.openedAtMs === 'number' && Number.isFinite(preloadedBook.openedAtMs)) {
+      serverOpenedMs = preloadedBook.openedAtMs;
+    } else if (typeof preloadedBook.opened === 'number' && Number.isFinite(preloadedBook.opened)) {
       serverOpenedMs = preloadedBook.opened > 1e12 ? preloadedBook.opened : preloadedBook.opened * 1000;
     }
     if (!savedCfi && preloadedBook.location?.type === 'epub_cfi' && typeof preloadedBook.location.value === 'string' && preloadedBook.location.value) {
@@ -303,7 +305,9 @@ try {
   } else if (lr) {
     if (lr.ok) {
       const d = await lr.json();
-      if (typeof d?.opened === 'number' && Number.isFinite(d.opened)) {
+      if (typeof d?.openedAtMs === 'number' && Number.isFinite(d.openedAtMs)) {
+        serverOpenedMs = d.openedAtMs;
+      } else if (typeof d?.opened === 'number' && Number.isFinite(d.opened)) {
         serverOpenedMs = d.opened > 1e12 ? d.opened : d.opened * 1000;
       }
       if (!savedCfi && d?.location?.type === 'epub_cfi' && typeof d.location.value === 'string' && d.location.value) {
@@ -384,6 +388,9 @@ try {
     if (!view.renderer) return;
     const c = themeColors();
     const px = font * (paper?.scale || 1);
+    const compactView = innerWidth < 600;
+    const h1Cap = compactView ? Math.min(34, Math.round(px * 1.38)) : Math.min(44, Math.round(px * 1.48));
+    const h2Cap = compactView ? Math.min(28, Math.round(px * 1.22)) : Math.min(36, Math.round(px * 1.3));
     const rules = [
       `html, body { background: ${c.surface} !important; color: ${c.ink} !important; overflow-wrap: break-word; -webkit-touch-callout: none; --bb-noteref-ink: ${c.accent}; }`,
       ...(fixedLayout
@@ -393,7 +400,9 @@ try {
             `body { font-size: 1rem !important; height: auto !important; min-height: 0 !important; overflow: visible !important; }`,
             `body, body section, body article, body main, body div { max-height: none !important; }`,
             `body, body * { max-width: 100% !important; box-sizing: border-box !important; }`,
-            `h1, h2, h3, h4, h5, h6 { line-height: 1.25; break-after: avoid; page-break-after: avoid; hyphens: none; -webkit-hyphens: none; margin-top: 1.25em; margin-bottom: 0.55em; }`,
+            `h1, h2, h3, h4, h5, h6 { line-height: 1.25; break-after: avoid; page-break-after: avoid; hyphens: auto; -webkit-hyphens: auto; -webkit-hyphenate-limit-before: 3; -webkit-hyphenate-limit-after: 3; margin-top: 1.25em; margin-bottom: 0.55em; }`,
+            `h1 { font-size: min(1.4em, ${h1Cap}px) !important; }`,
+            `h2 { font-size: min(1.25em, ${h2Cap}px) !important; }`,
             `img, video, canvas { max-width: 100% !important; max-height: calc(var(--bb-col-h, 96vh) - 18px) !important; height: auto !important; object-fit: contain !important; break-inside: avoid !important; page-break-inside: avoid !important; }`,
             `svg { max-width: 100% !important; max-height: calc(var(--bb-col-h, 96vh) - 18px) !important; height: auto !important; break-inside: avoid !important; page-break-inside: avoid !important; }`,
             `figure, picture, .cover, .illustration, .plate, p:has(> img:only-child), p:has(> a:only-child > img:only-child) { break-inside: avoid !important; page-break-inside: avoid !important; margin-inline: 0 !important; text-align: center; }`,
@@ -430,7 +439,8 @@ try {
     if (!view.renderer) return;
     paper?.refresh();
     vc.dataset.readingMode = curMode;
-    const twoCols = paper?.active ? paper.columns === 2 : curSpread !== 'single' && wide;
+    // Default 'auto' uses one centered book column (0px asymmetry across all font sizes & short chapters); 'double' enables 2-page spread.
+    const twoCols = paper?.active ? paper.columns === 2 : curSpread === 'double' && wide;
     vc.dataset.columns = twoCols && curMode !== 'vertical' ? '2' : '1';
 
     if (fixedLayout) {
@@ -443,8 +453,8 @@ try {
 
     const measureEm = Number(document.documentElement.dataset.readerMeasure) || 32;
     const rawInline = Math.round(measureEm * font * (paper?.scale || 1));
-    const compact = innerWidth < cfg.spread_min_width;
-    const maxInline = compact ? innerWidth : Math.max(360, rawInline);
+    const compact = innerWidth < 600;
+    const maxInline = compact ? innerWidth : Math.min(innerWidth, Math.max(520, rawInline));
     const rawGapPct = Number(document.documentElement.dataset.readerMarginGap) || (compact ? 8 : 5);
     const gapPct = compact ? Math.max(8, rawGapPct) : rawGapPct;
     const rawPadPx = Number(document.documentElement.dataset.readerMarginPad) || (compact ? 18 : 24);
@@ -472,6 +482,43 @@ try {
     }
   }
 
+  const previewSectionCache = new Map();
+  const findTocLabelForSection = (secIdx) => {
+    const sec = book?.sections?.[secIdx];
+    const secId = typeof sec?.id === 'string' ? sec.id.split('#')[0] : '';
+    const stack = Array.isArray(book?.toc) ? [...book.toc] : [];
+    while (stack.length) {
+      const it = stack.shift();
+      if (!it) continue;
+      const hrefBase = typeof it.href === 'string' ? it.href.split('#')[0] : '';
+      if (hrefBase && secId && (secId === hrefBase || secId.endsWith('/' + hrefBase) || hrefBase.endsWith('/' + secId))) {
+        return (it.label || it.title || '').trim();
+      }
+      if (Array.isArray(it.subitems)) stack.unshift(...it.subitems);
+    }
+    return '';
+  };
+
+  const locateSectionByFraction = (frac) => {
+    const sections = Array.isArray(book?.sections) ? book.sections : [];
+    const secCount = Math.max(1, sections.length || spineCount);
+    const weights = sections.length
+      ? sections.map((s) => (s?.linear === 'no' ? 0 : Math.max(1, Number(s?.size) || 1)))
+      : Array.from({ length: secCount }, () => 1);
+    const totalWeight = weights.reduce((a, b) => a + b, 0) || secCount;
+    const target = Math.max(0, Math.min(totalWeight, frac * totalWeight));
+    let acc = 0;
+    for (let i = 0; i < weights.length; i++) {
+      const w = weights[i];
+      if (w <= 0) continue;
+      if (target <= acc + w || i === weights.length - 1) {
+        return { secIdx: i, withinFrac: Math.max(0, Math.min(0.99, (target - acc) / w)), secCount };
+      }
+      acc += w;
+    }
+    return { secIdx: Math.max(0, secCount - 1), withinFrac: 0.99, secCount };
+  };
+
   const progress = createReaderProgress({
     reader: cfg,
     onError: showErr,
@@ -480,11 +527,39 @@ try {
       const frac = Math.max(0, Math.min(1, value / Math.max(1, cfg.navigation.progress_steps)));
       await view.goToFraction(frac);
     },
-    preview: async (value) => {
-      const pct = Math.round((value / Math.max(1, cfg.navigation.progress_steps)) * 100);
+    preview: async (value, signal) => {
+      const stepsTotal = Math.max(1, cfg.navigation.progress_steps);
+      const frac = Math.max(0, Math.min(1, value / stepsTotal));
+      const pct = Math.round(frac * 100);
+      const { secIdx, withinFrac, secCount } = locateSectionByFraction(frac);
+      let cached = previewSectionCache.get(secIdx);
+      if (!cached) {
+        const sec = book?.sections?.[secIdx];
+        let heading = findTocLabelForSection(secIdx);
+        let text = '';
+        if (sec && typeof sec.createDocument === 'function') {
+          const d = await sec.createDocument();
+          if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+          if (!heading) {
+            heading = (d?.querySelector?.('h1,h2,h3,title')?.textContent || '').replace(/\s+/g, ' ').trim();
+          }
+          text = (d?.body?.textContent || '').replace(/\s+/g, ' ').trim();
+        }
+        cached = { heading: heading || window.BookBridge.text(L, 'position', { unit: L.section, current: secIdx + 1, total: secCount }), text };
+        previewSectionCache.set(secIdx, cached);
+        while (previewSectionCache.size > 12) {
+          previewSectionCache.delete(previewSectionCache.keys().next().value);
+        }
+      }
+      const maxChars = Math.min(220, Math.max(120, cfg.navigation.preview_chars || 180));
+      const startOffset = cached.text.length > maxChars ? Math.floor(withinFrac * (cached.text.length - maxChars)) : 0;
+      const snapped = startOffset > 0 ? cached.text.indexOf(' ', startOffset) : 0;
+      const sliceAt = snapped > 0 && snapped < startOffset + 24 ? snapped + 1 : startOffset;
+      const excerpt = (sliceAt > 0 ? '…' : '') + cached.text.slice(sliceAt, sliceAt + maxChars).trim();
       return {
-        live: true,
-        caption: window.BookBridge.text(L, 'progress_percent', { percent: pct }),
+        heading: cached.heading,
+        excerpt: excerpt || L.preview_scan,
+        caption: `${window.BookBridge.text(L, 'progress_percent', { percent: pct })} · ${secIdx + 1}/${secCount}`,
       };
     },
   });
@@ -573,7 +648,8 @@ try {
               pinchRaf = 0;
               if (!pinchPreviewActive) return;
               viewer.style.willChange = 'transform';
-              viewer.style.transformOrigin = `${ox}px ${oy}px`;
+              // Lock horizontal origin to 50% so reflowable text scales centrally without drifting left/right during pinch.
+              viewer.style.transformOrigin = `50% ${oy}px`;
               viewer.style.transform = `translate3d(0,0,0) scale(${ratio})`;
             });
           }
@@ -617,12 +693,31 @@ try {
   });
   zoom.bind($('readingSurface'));
 
+  const isPerBookOverride = () => document.documentElement.dataset.readerBookOverride === 'true';
+  const persistGlobalReaderSetting = (patch) => {
+    window.BookBridge.request('/api/reader/appearance', { merge: true, overrides: patch }, L.save_error).catch(() => {});
+  };
+
   const resetView = () => {
-    setFont(EP.font_default);
+    document.documentElement.dataset.readerBookOverride = 'false';
     session.set('font_size', null);
     session.set('zoom', null);
     paper?.reset();
-    syncTouch();
+    window.BookBridge.request('/api/reader/appearance', undefined, L.state_error)
+      .then((app) => {
+        const gSize = Number(app?.values?.font_size);
+        const targetSize = Number.isInteger(gSize) && gSize >= EP.font_min && gSize <= EP.font_max ? gSize : EP.font_default;
+        font = targetSize;
+        applyLayoutAttributes();
+        syncFontControls();
+        syncTouch();
+      })
+      .catch(() => {
+        font = EP.font_default;
+        applyLayoutAttributes();
+        syncFontControls();
+        syncTouch();
+      });
   };
 
   const syncZoom = configureReaderZoom({
@@ -652,12 +747,28 @@ try {
     const next = clampFont(value);
     if (next !== font) {
       font = next;
-      session.set('font_size', font);
+      if (isPerBookOverride()) {
+        session.set('font_size', font);
+      } else {
+        if (session.has('font_size')) session.set('font_size', null);
+        persistGlobalReaderSetting({ font_size: font });
+      }
       applyLayoutAttributes();
       if (paper?.active) paper.refresh(true);
     }
     syncFontControls();
   }
+
+  // Sync per-book override indicator on boot and mirror global paper changes when not isolated to this book.
+  document.documentElement.dataset.readerBookOverride = String(session.has('font_size') || session.has('paper'));
+  $('paperFormat')?.addEventListener('change', () => {
+    const val = $('paperFormat')?.value;
+    if (!val) return;
+    if (!isPerBookOverride()) {
+      if (session.has('paper')) session.set('paper', null);
+      persistGlobalReaderSetting({ paper: val });
+    }
+  });
 
   syncFontControls();
 
@@ -671,6 +782,10 @@ try {
 
   window.addEventListener(window.BookBridge.events.appearance, (e) => {
     try {
+      if (e.detail?.resetBookOverrides) {
+        resetView();
+        return;
+      }
       if (e.detail?.reflow) applyLayoutAttributes();
       else applyRendererStyles();
     } catch (err) {
@@ -1036,6 +1151,8 @@ try {
     applyRendererStyles();
   });
 
+  let positionFallback = false;
+
   view.addEventListener('relocate', (e) => {
     const detail = e.detail;
     if (!detail) return;
@@ -1055,9 +1172,13 @@ try {
     noticeOnce('');
     if (!fixedLayout && typeof view.renderer?.columns === 'number') {
       vc.dataset.columns = curMode !== 'vertical' && view.renderer.columns === 2 ? '2' : '1';
+      vc.dataset.singlePage = String((view.renderer?.pages ?? 0) <= 3);
     }
     syncProgress();
-    if (restored) announceLocation();
+    if (restored) {
+      if (positionFallback && moved) positionFallback = false;
+      if (!positionFallback) announceLocation();
+    }
   });
 
   // Initial layout & position restore
@@ -1081,6 +1202,7 @@ try {
     try {
       await view.init({ lastLocation: savedCfi });
     } catch {
+      positionFallback = true;
       notice(L.position_reset);
       await view.init({ showTextStart: false });
     }
@@ -1088,7 +1210,10 @@ try {
     await view.init({ showTextStart: false });
   }
   restored = true;
-  announceLocation();
+  applyRendererStyles();
+  delete document.documentElement.dataset.readerBooting;
+  delete document.documentElement.dataset.readerLoading;
+  if (!positionFallback) announceLocation();
   noticeOnce('');
 
   async function savePrefs() {

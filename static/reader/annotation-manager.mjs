@@ -4,18 +4,28 @@ export function createAnnotationManager({document,request,labels:L,options,bookI
   const {dialog,heading:title,content:body}=document.defaultView.BookBridge.dialog({title:L.notes,className:'annotation-dialog reader-dialog'});
   const status=el('p',null,'state'),search=el('input'),filter=el('select'),list=el('div');
   status.setAttribute('role','status');search.type='search';search.placeholder=L.search_notes;search.setAttribute('aria-label',L.search_notes);filter.setAttribute('aria-label',L.book_filter);
-  body.append(status,search,filter,list);document.body.append(dialog);
+  const VIEW_KEY='bookbridge.quotes-view';
+  let quoteView='cards';
+  try{const saved=localStorage.getItem(VIEW_KEY);if(saved==='cards'||saved==='list'||saved==='compact')quoteView=saved;}catch{}
+  const viewSwitch=el('div',null,'segmented');viewSwitch.setAttribute('role','group');viewSwitch.setAttribute('aria-label','Вид цитат');
+  const viewBtns=[];
+  for(const [id,label] of [['cards','Карточки'],['list','Список'],['compact','Компакт']]){
+    const vb=el('button',label);vb.type='button';vb.dataset.quoteView=id;vb.setAttribute('aria-pressed',String(quoteView===id));
+    vb.onclick=()=>{quoteView=id;try{localStorage.setItem(VIEW_KEY,id);}catch{}for(const x of viewBtns)x.setAttribute('aria-pressed',String(x.dataset.quoteView===id));filtered(false);};
+    viewBtns.push(vb);viewSwitch.append(vb);
+  }
+  body.append(status,viewSwitch,search,filter,list);document.body.append(dialog);
   let marks=[],generation=0,busy=false,removed=null;
   function button(label,action,icon){const b=el('button',icon?null:label);b.type='button';b.disabled=busy;b.onclick=action;if(icon)document.defaultView.BookBridge.icon(b,icon,label);return b;}
   const tools=el('div',null,'annotation-actions'),undo=button(L.undo,()=>mutate('/api/reader/annotations/restore',removed,()=>{removed=null;syncTools();}),'undo'),download=el('a',null,'quiet');
-  document.defaultView.BookBridge.icon(download,'download',L.export);download.download='';download.title=L.export_help;download.onclick=e=>{if(busy)e.preventDefault();};tools.append(undo,download);body.insertBefore(tools,search);
+  document.defaultView.BookBridge.icon(download,'download',L.export);download.download='';download.title=L.export_help;download.onclick=e=>{if(busy)e.preventDefault();};tools.append(undo,download);body.insertBefore(tools,viewSwitch);
   function syncTools(){undo.hidden=!removed;undo.disabled=busy;download.setAttribute('aria-disabled',String(busy));download.href='/api/reader/annotations/export'+(bookId||filter.value?'?id='+encodeURIComponent(bookId||filter.value):'');}
   syncTools();
   const PAGE_SIZE=100;
   let visibleLimit=PAGE_SIZE;
   function filtered(resetPage=true){
     if(resetPage)visibleLimit=PAGE_SIZE;
-    syncTools();list.replaceChildren();const term=search.value.toLocaleLowerCase();
+    syncTools();list.replaceChildren();list.dataset.quoteView=quoteView;const term=search.value.toLocaleLowerCase();
     const matched=[];
     for(const m of marks){
       if(filter.value&&m.book_id!==filter.value)continue;
@@ -28,10 +38,17 @@ export function createAnnotationManager({document,request,labels:L,options,bookI
       status.textContent='';
     }
     const slice=matched.slice(0,visibleLimit);
+    list.style.display=quoteView==='compact'?'grid':'';
+    list.style.gridTemplateColumns=quoteView==='compact'?'repeat(auto-fill, minmax(11rem, 1fr))':'';
+    list.style.gap=quoteView==='compact'?'8px':quoteView==='list'?'4px':'';
     for(const m of slice){
       const row=el('article',null,'annotation-card'),q=el('blockquote',m.anchor.quote),note=el('p',m.note),name=el('small',m.book_title||'');
       const c=options.colors.find(c=>c.id===m.color);row.style.borderInlineStartColor=c?.value||'';
-      row.append(name,q,note,button(L.edit,()=>edit(m)));
+      if(quoteView==='compact'){row.style.padding='8px 10px';q.style.fontSize='0.82rem';q.style.display='-webkit-box';q.style.webkitLineClamp='3';q.style.webkitBoxOrient='vertical';q.style.overflow='hidden';}
+      else if(quoteView==='list'){row.style.padding='8px 12px';row.style.margin='0';}
+      row.append(name,q);
+      if(quoteView!=='compact'||m.note)row.append(note);
+      row.append(button(L.edit,()=>edit(m)));
       if(openBook&&m.book_id&&!String(m.book_id).startsWith('ext:'))row.append(button(L.open_book,async()=>{try{await openBook({id:m.book_id});dialog.close();}catch(e){status.textContent=e.message;}}));
       list.append(row);
     }

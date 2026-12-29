@@ -3,12 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#fbfaf6">
 <title>{{app.name}}</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/reader/pdfjs/legacy/web/pdf_viewer.css">
 <link id="themeStylesheet" rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/components.css">
 <link rel="stylesheet" href="/reader/reader.css">
+<script src="/reader/boot-theme.js"></script>
 <script src="/ui-data.js" defer></script><script src="/app.js" defer></script><script type="module" src="/sheets-loader.mjs"></script></head>
 <body>
 <div id="readerBar" class="reader-bar">
@@ -31,6 +33,7 @@
 </nav>
 </div>
 <p id="message" role="status"></p>
+<div id="readerLoadingBar" aria-hidden="true"></div>
 <main id="readingSurface"><div id="viewerContainer">
   <div id="viewer" class="pdfViewer"></div>
 </div></main>

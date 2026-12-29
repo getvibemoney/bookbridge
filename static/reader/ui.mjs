@@ -55,7 +55,8 @@ export function setupReaderUI({labels:L,modes,spreads,mode,spread,pageLabel=L.pa
   for(const key of ['previous','next','smaller','larger'])$(key).setAttribute('aria-label',L[key]);
   for(const key of ['previous','next'])window.BookBridge.icon($(key),key,L[key]);
   $('page').setAttribute('aria-label',pageLabel);$('search').placeholder=L.search;$('search').setAttribute('aria-label',L.search);
-  $('find').textContent=L.find;$('download').textContent=L.download;$('message').textContent=L.opening;
+  $('find').textContent=L.find;$('download').textContent=L.download;
+  if(document.documentElement.dataset.readerBooting!=='true'){$('message').textContent='';}
   const mSel=$('readingMode'),sSel=$('spreadMode'),tocPanel=$('tocPanel'),tocItems=$('tocItems'),vc=$('viewerContainer');
   for(const [select,rows,value,label] of [[mSel,modes,mode,L.mode],[sSel,spreads,spread,L.spread]]){
     select.setAttribute('aria-label',label);select.replaceChildren();
@@ -222,13 +223,32 @@ export function createReaderProgress({reader,navigate,preview,onError}){
       try{
         let data=cache.get(value);if(!data){data=await preview(value,signal);if(signal.aborted||sequence!==generation)return;if(!data.live){cache.set(value,data);while(cache.size>N.preview_cache)cache.delete(cache.keys().next().value);}}
         if(signal.aborted||sequence!==generation)return;
-        if(data.image){const img=document.createElement('img');img.src=data.image;img.alt=data.caption||'';content.style.width=content.style.height='';content.replaceChildren(img);}else if(!data.live){content.style.width=content.style.height='';content.textContent=data.text||'';}
+        if(data.image){const img=document.createElement('img');img.src=data.image;img.alt=data.caption||'';content.style.width=content.style.height='';content.replaceChildren(img);}
+        else if(data.heading||data.excerpt){
+          content.style.width=content.style.height='';
+          const card=document.createElement('div');card.className='reader-preview-page';
+          if(data.heading){const h=document.createElement('strong');h.textContent=data.heading;card.append(h);}
+          if(data.excerpt){const p=document.createElement('p');p.textContent=data.excerpt;card.append(p);}
+          content.replaceChildren(card);
+        }
+        else if(!data.live){content.style.width=content.style.height='';content.textContent=data.text||'';}
         if(data.caption)caption.textContent=data.caption;place(value);
       }catch(e){if(!signal.aborted&&sequence===generation){content.textContent=L.preview_error;console.warn('Reader preview failed:',e.name);}}
     },N.preview_delay_ms);
   }
   range.oninput=()=>{scrubbing=true;const value=Number(range.value);paint(value);show(value);};
   range.onchange=async()=>{const value=Number(range.value);hide();try{await navigate(value);}catch(e){range.value=current;paint();onError(e);}};
+  range.addEventListener('pointerdown',e=>{
+    if(range.disabled)return;
+    scrubbing=true;
+    const box=range.getBoundingClientRect();
+    const min=Number(range.min),max=Number(range.max);
+    const val=box.width>0&&Number.isFinite(e.clientX)
+      ? Math.round(min+Math.max(0,Math.min(1,(e.clientX-box.left)/box.width))*(max-min))
+      : Number(range.value);
+    show(val);
+  });
+  range.addEventListener('pointerup',()=>{if(scrubbing)hide();});
   range.addEventListener('pointermove',e=>{
     if(e.pointerType!=='mouse'||e.buttons||range.disabled)return;
     const box=range.getBoundingClientRect(),min=Number(range.min),max=Number(range.max);show(Math.round(min+Math.max(0,Math.min(1,(e.clientX-box.left)/box.width))*(max-min)));

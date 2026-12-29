@@ -25,8 +25,17 @@ export async function install({ reader, addon, kind, id }) {
   syncQuick();document.querySelector('nav')?.append(quick);
 
   const msgEl = document.getElementById('message');
-  const showError = (text) => { lastError = text; if (msgEl) msgEl.textContent = text; };
+  let errTimer = 0;
+  const showError = (text) => {
+    lastError = text;
+    if (msgEl) msgEl.textContent = text;
+    clearTimeout(errTimer);
+    errTimer = setTimeout(() => {
+      if (msgEl && msgEl.textContent === text) msgEl.textContent = '';
+    }, 4000);
+  };
   const clearOwnError = () => {
+    clearTimeout(errTimer);
     if (msgEl && msgEl.textContent === lastError) msgEl.textContent = '';
     lastError = '';
   };

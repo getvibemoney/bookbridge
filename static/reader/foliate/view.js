@@ -246,8 +246,10 @@ export class View extends HTMLElement {
             await this.#tocProgress.init({
                 toc: book.toc ?? [], ids, splitHref, getFragment })
             this.#pageProgress = new TOCProgress()
-            await this.#pageProgress.init({
-                toc: book.pageList ?? [], ids, splitHref, getFragment })
+            if (Array.isArray(book.pageList) && book.pageList.length > 0) {
+                await this.#pageProgress.init({
+                    toc: book.pageList, ids, splitHref, getFragment })
+            }
         }
 
         this.isFixedLayout = this.book.rendition?.layout === 'pre-paginated'

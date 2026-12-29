@@ -4,17 +4,20 @@ import type { BookRecord } from "../adapters/storage/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { openAllAnnotationsModal } from "../lib/annotations-bridge";
 import { selectEngineId } from "../lib/formats";
+import { beginReadingSession, endReadingSession, recordReadingTick } from "../lib/reading-stats";
 import { SelectionPopover, type SelectionPayload } from "./SelectionPopover";
 import {
   activeTabSignal,
   adapterSignal,
   hasRecentLocalWrite,
+  modeSignal,
   patchLocalBookProgress,
   readingBookSignal,
   readingTargetSignal,
   recordLocalReadingWrite,
   refreshBooks,
   showToast,
+  userSignal,
 } from "../state/store";
 
 const FALLBACK_EVENTS: Record<string, string> = {
@@ -25,6 +28,7 @@ const FALLBACK_EVENTS: Record<string, string> = {
   navigate: "bookbridge:navigate",
   annotations: "bookbridge:annotations-changed",
   appearance: "bookbridge:appearance",
+  theme: "bookbridge:theme",
 };
 
 declare global {
@@ -75,6 +79,8 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
   useEffect(() => {
     setSelectionPayload(null);
     lastProgressRef.current = null;
+    const statsUserId = modeSignal.value === "cloud" ? userSignal.value?.id : "local";
+    beginReadingSession(book, statsUserId);
     const adapter = adapterSignal.value;
     const localFetchFn = adapter.handleApiRequest
       ? (url: string, init?: RequestInit) => adapter.handleApiRequest!(url, init)
@@ -87,6 +93,25 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
 
     const engineId = selectEngineId(book.format);
     if (!engineId) return;
+
+    // Seed reader boot theme synchronously before iframe load so even cold-open has zero light flash in dark/sepia themes.
+    try {
+      const rootCs = getComputedStyle(document.documentElement);
+      const surf = rootCs.getPropertyValue("--color-surface").trim();
+      const bg = rootCs.getPropertyValue("--color-background").trim();
+      const ink = rootCs.getPropertyValue("--color-ink").trim();
+      const isDark = document.documentElement.dataset.dark === "true" || rootCs.colorScheme === "dark";
+      const readViewEl = document.getElementById("readView");
+      if (readViewEl && surf) readViewEl.style.background = surf;
+      if (surf) {
+        sessionStorage.setItem(
+          "bookbridge.readerBootTheme",
+          JSON.stringify({ theme: isDark ? "night" : "paper", surface: surf, desk: bg || surf, ink, dark: isDark }),
+        );
+      }
+    } catch {
+      // Ignore storage errors.
+    }
 
     frame.dataset.readerConfig = JSON.stringify(BOOKBRIDGE_CONFIG.ui.reader);
     frame.dataset.readerHost = "true";
@@ -107,7 +132,32 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
 
     let posTimer = 0;
     let progTimer = 0;
+    let pendingPos: { page: number; totalPages?: number } | null = null;
+    let pendingProg: number | null = null;
     const delay = BOOKBRIDGE_CONFIG.ui.library.position_delay_ms ?? 350;
+
+    const flushPendingWrites = () => {
+      if (posTimer) {
+        window.clearTimeout(posTimer);
+        posTimer = 0;
+      }
+      if (progTimer) {
+        window.clearTimeout(progTimer);
+        progTimer = 0;
+      }
+      if (pendingPos) {
+        const toSend = pendingPos;
+        pendingPos = null;
+        recordLocalReadingWrite(book.id);
+        adapter.savePosition(book.id, toSend.page, toSend.totalPages).catch((err) => console.warn(err));
+      }
+      if (pendingProg !== null) {
+        const toSend = pendingProg;
+        pendingProg = null;
+        recordLocalReadingWrite(book.id);
+        adapter.saveProgress(book.id, toSend).catch((err) => console.warn(err));
+      }
+    };
 
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== location.origin) return;
@@ -122,6 +172,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         value?: number;
         action?: string;
         clear?: boolean;
+        color?: string;
         text?: string;
         context?: string;
         anchor?: SelectionPayload["anchor"];
@@ -132,6 +183,14 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
       const ev = (window as unknown as { BookBridge?: { events?: Record<string, string> } }).BookBridge?.events ?? FALLBACK_EVENTS;
       if (!d) return;
 
+      if (d.type === (ev.theme || "bookbridge:theme") && typeof d.color === "string" && d.color.trim()) {
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", d.color.trim());
+        const readView = document.getElementById("readView");
+        if (readView) readView.style.background = d.color.trim();
+        return;
+      }
+
       if (d.type === ev.position) {
         if (d.id !== book.id || !Number.isInteger(d.page) || (d.page ?? -1) < 0) return;
         setSelectionPayload(null);
@@ -139,10 +198,21 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         const nextPage = d.page!;
         const totalPages = Number.isInteger(d.total) && (d.total ?? 0) > 0 ? d.total : undefined;
         patchLocalBookProgress(book.id, { position: nextPage, ...(totalPages ? { pages: totalPages } : {}) });
+        recordReadingTick(book, {
+          page: nextPage,
+          totalPages,
+          userId: statsUserId,
+          syncCloud: modeSignal.value === "cloud",
+        });
+        pendingPos = { page: nextPage, totalPages };
         window.clearTimeout(posTimer);
         posTimer = window.setTimeout(() => {
+          posTimer = 0;
+          const toSend = pendingPos;
+          pendingPos = null;
+          if (!toSend) return;
           recordLocalReadingWrite(book.id);
-          adapter.savePosition(book.id, nextPage, totalPages).catch((err) => console.warn(err));
+          adapter.savePosition(book.id, toSend.page, toSend.totalPages).catch((err) => console.warn(err));
         }, delay);
         return;
       }
@@ -156,10 +226,20 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
         lastProgressRef.current = val;
         recordLocalReadingWrite(book.id);
         patchLocalBookProgress(book.id, { progress: val });
+        recordReadingTick(book, {
+          progress: val,
+          userId: statsUserId,
+          syncCloud: modeSignal.value === "cloud",
+        });
+        pendingProg = val;
         window.clearTimeout(progTimer);
         progTimer = window.setTimeout(() => {
+          progTimer = 0;
+          const toSend = pendingProg;
+          pendingProg = null;
+          if (toSend === null) return;
           recordLocalReadingWrite(book.id);
-          adapter.saveProgress(book.id, val).catch((err) => console.warn(err));
+          adapter.saveProgress(book.id, toSend).catch((err) => console.warn(err));
         }, delay);
         return;
       }
@@ -200,10 +280,15 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
     };
 
     window.addEventListener("message", onMessage);
+    window.addEventListener("pagehide", flushPendingWrites);
     return () => {
-      window.clearTimeout(posTimer);
-      window.clearTimeout(progTimer);
+      flushPendingWrites();
+      endReadingSession();
       window.removeEventListener("message", onMessage);
+      window.removeEventListener("pagehide", flushPendingWrites);
+      const appSurface = getComputedStyle(document.documentElement).getPropertyValue("--color-background").trim();
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta && appSurface) meta.setAttribute("content", appSurface);
       if (window.__BOOKBRIDGE_ACTIVE_BOOK__?.id === book.id) {
         window.__BOOKBRIDGE_ACTIVE_BOOK__ = null;
       }
