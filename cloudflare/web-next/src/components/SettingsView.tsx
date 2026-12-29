@@ -156,22 +156,43 @@ export function SettingsView(): JSX.Element {
 
   const pct = usage.quotaBytes > 0 ? Math.min(100, Math.round((usage.usedBytes / usage.quotaBytes) * 100)) : 0;
 
-  const saveAppearance = async () => {
+  const applyThemeImmediate = async (nextThemeId: string) => {
+    setThemeId(nextThemeId);
+    const effectiveTheme =
+      nextThemeId === "auto"
+        ? window.matchMedia?.("(prefers-color-scheme: dark)").matches
+          ? "night"
+          : "paper"
+        : nextThemeId;
+    applyAppearanceTokens(resolveThemeTokens(effectiveTheme));
     try {
+      const baseOverrides = { ...(appearance?.overrides || {}) } as Record<string, unknown>;
+      delete baseOverrides.font_size;
+      delete baseOverrides.paper;
       const next = await adapterSignal.value.saveAppearance({
-        ...(appearance?.overrides || {}),
-        theme: themeId,
+        ...baseOverrides,
+        theme: nextThemeId,
         font: fontId,
       });
       appearanceSignal.value = next;
-      const effectiveTheme =
-        themeId === "auto"
-          ? window.matchMedia?.("(prefers-color-scheme: dark)").matches
-            ? "night"
-            : "paper"
-          : themeId;
-      applyAppearanceTokens(resolveThemeTokens(effectiveTheme));
-      showToast("Оформление сохранено.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const applyFontImmediate = async (nextFontId: string) => {
+    setFontId(nextFontId);
+    try {
+      const baseOverrides = { ...(appearance?.overrides || {}) } as Record<string, unknown>;
+      delete baseOverrides.font_size;
+      delete baseOverrides.paper;
+      const next = await adapterSignal.value.saveAppearance({
+        ...baseOverrides,
+        theme: themeId,
+        font: nextFontId,
+      });
+      appearanceSignal.value = next;
+      showToast("Шрифт книги сохранён.");
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
@@ -372,13 +393,39 @@ export function SettingsView(): JSX.Element {
       </header>
 
       <div class="max-w-3xl mx-auto px-4 lg:px-8 pt-4 space-y-5">
-        {/* Account & Storage */}
+        {/* Profile, Account & Storage (single Profile location — no duplicates in header) */}
         <section
+          id="settingsProfileCard"
           class="p-4 sm:p-5 rounded-[var(--radius-lg)] border space-y-3"
           style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
         >
           <div class="flex items-center justify-between gap-2">
-            <h2 class="m-0 text-base font-bold">Хранилище и аккаунт</h2>
+            <div class="flex items-center gap-3 min-w-0">
+              <div
+                class="w-11 h-11 rounded-full flex items-center justify-center text-sm font-bold shrink-0"
+                style={{ background: "var(--color-primary)", color: "var(--color-on-primary)" }}
+                aria-hidden="true"
+              >
+                {user?.name
+                  ? user.name
+                      .trim()
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((w) => w[0]?.toUpperCase() || "")
+                      .join("")
+                  : "Г"}
+              </div>
+              <div class="min-w-0">
+                <h2 class="m-0 text-base font-bold truncate">
+                  {mode === "cloud" && user ? user.name : "Профиль и хранилище"}
+                </h2>
+                {mode === "cloud" && user && (
+                  <div class="text-xs truncate" style={{ color: "var(--color-muted)" }}>
+                    {user.email}
+                  </div>
+                )}
+              </div>
+            </div>
             <span
               class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0"
               style={{
@@ -392,9 +439,6 @@ export function SettingsView(): JSX.Element {
 
           {mode === "cloud" && user ? (
             <>
-              <p class="m-0 text-sm" style={{ color: "var(--color-muted)" }}>
-                {user.name} ({user.email})
-              </p>
               <div class="space-y-1">
                 <div
                   class="h-2 rounded-full overflow-hidden border"
@@ -463,51 +507,44 @@ export function SettingsView(): JSX.Element {
           )}
         </section>
 
-        {/* Appearance */}
+        {/* Appearance — single 1-tap theme switcher outside the reader */}
         <section
+          id="settingsAppearanceCard"
           class="p-4 sm:p-5 rounded-[var(--radius-lg)] border space-y-3"
           style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
         >
           <h2 class="m-0 text-base font-bold">Оформление чтения и темы</h2>
-          <div class="grid sm:grid-cols-2 gap-3">
-            <label class="block space-y-1">
-              <span class="text-xs font-semibold" style={{ color: "var(--color-muted)" }}>
-                Тема
-              </span>
-              <select
-                id="prefTheme"
-                class="bb-field-select"
-                value={themeId}
-                onChange={(e) => setThemeId((e.target as HTMLSelectElement).value)}
+          <div id="settingsThemePicker" class="flex flex-wrap gap-1.5" role="group" aria-label="Выбор темы">
+            {themes.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                class="bb-chip"
+                data-settings-theme={t.id}
+                aria-pressed={themeId === t.id}
+                onClick={() => void applyThemeImmediate(t.id)}
               >
-                {themes.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label class="block space-y-1">
-              <span class="text-xs font-semibold" style={{ color: "var(--color-muted)" }}>
-                Шрифт книги
-              </span>
-              <select
-                id="prefFont"
-                class="bb-field-select"
-                value={fontId}
-                onChange={(e) => setFontId((e.target as HTMLSelectElement).value)}
-              >
-                {fonts.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                {t.label}
+              </button>
+            ))}
           </div>
-          <button type="button" id="saveAppearanceBtn" class="bb-pill-btn" onClick={() => void saveAppearance()}>
-            Применить тему
-          </button>
+          <label class="block space-y-1 max-w-sm">
+            <span class="text-xs font-semibold" style={{ color: "var(--color-muted)" }}>
+              Шрифт книги
+            </span>
+            <select
+              id="prefFont"
+              class="bb-field-select"
+              value={fontId}
+              onChange={(e) => void applyFontImmediate((e.target as HTMLSelectElement).value)}
+            >
+              {fonts.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
           <label
             class="flex items-center justify-between gap-3 pt-3 mt-1 border-t cursor-pointer"
             style={{ borderColor: "var(--color-border)" }}

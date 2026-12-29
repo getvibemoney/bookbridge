@@ -126,19 +126,21 @@ export function AppShell(): JSX.Element {
             <div style={{ color: "var(--color-muted)" }}>
               {user ? user.email : usage.label}
             </div>
-            <a
-              href="/cabinet"
-              class="inline-block font-semibold no-underline pt-0.5"
-              style={{ color: "var(--color-primary-text)" }}
+            <button
+              type="button"
+              class="bb-link-btn px-0 pt-0.5 text-xs"
+              onClick={() => {
+                activeTabSignal.value = "settings";
+              }}
             >
-              {user ? "Кабинет →" : "Подключить облако →"}
-            </a>
+              {user ? "Профиль и настройки →" : "Подключить облако →"}
+            </button>
           </div>
         </div>
       </aside>
 
       {/* Main Active Screen */}
-      <main class="flex-1 min-w-0">
+      <main class="flex-1 min-w-0 pb-24 lg:pb-6">
         {activeTab === "library" && <LibraryView />}
         {activeTab === "trainer" && <TrainerView />}
         {activeTab === "settings" && <SettingsView />}
@@ -157,6 +159,7 @@ export function AppShell(): JSX.Element {
             <button
               key={id}
               type="button"
+              data-tab={id}
               class="bb-tab-btn"
               aria-current={current ? "page" : undefined}
               onClick={() => {

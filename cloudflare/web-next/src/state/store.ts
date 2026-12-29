@@ -16,6 +16,7 @@ import type {
 } from "../adapters/storage/types";
 import { APPEARANCE_TOKENS, BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { invalidateLocalCoverCache } from "../components/BookCover";
+import { buildAutoTopicShelves, classifyBookTopic } from "../lib/auto-topics";
 import { createCloudSync, type CloudSyncHandle } from "../lib/cloud-sync";
 import { backfillBookCoverOnOpen, scheduleMissingCoversBackfill, setCoverBackfillPauseCheck } from "../lib/cover-backfill";
 import {
@@ -150,6 +151,7 @@ effect(() => {
 
 effect(() => {
   const cache = catalogResultsCacheSignal.value;
+  const tooLarge = (cache?.entries?.length || 0) > 120;
   const payload = {
     queryInput: catalogQueryInputSignal.value,
     activeQuery: catalogActiveQuerySignal.value,
@@ -158,11 +160,11 @@ effect(() => {
     formatFilter: catalogFormatFilterSignal.value,
     searchField: catalogSearchFieldSignal.value,
     selectedFeedId: catalogSelectedFeedIdSignal.value,
-    cacheKey: cache?.key || "",
-    entries: cache?.entries?.slice(0, 120) || [],
-    statuses: cache?.statuses || [],
-    page: cache?.page || 1,
-    hasMore: cache?.hasMore || false,
+    cacheKey: tooLarge ? "" : cache?.key || "",
+    entries: tooLarge ? [] : cache?.entries || [],
+    statuses: tooLarge ? [] : cache?.statuses || [],
+    page: tooLarge ? 1 : cache?.page || 1,
+    hasMore: tooLarge ? false : cache?.hasMore || false,
   };
   try {
     if (typeof sessionStorage !== "undefined") {
@@ -184,6 +186,8 @@ export const filterChipSignal = signal<FilterChip>("all");
 export const formatFilterSignal = signal<string>("all");
 export const shelvesSignal = signal<ShelfRecord[]>([]);
 export const activeShelfIdSignal = signal<string>("");
+export const activeTopicIdSignal = signal<string>("");
+export const autoTopicsSignal = computed(() => buildAutoTopicShelves(booksSignal.value));
 export const showTrashSignal = signal<boolean>(false);
 const savedView = typeof localStorage !== "undefined" ? localStorage.getItem("bookbridge.view") : "";
 export const viewModeSignal = signal<ViewMode>(
@@ -244,6 +248,11 @@ export const filteredBooksSignal = computed(() => {
       const idSet = new Set(shelf.bookIds);
       list = list.filter((b) => idSet.has(b.id));
     }
+  }
+
+  const topicId = activeTopicIdSignal.value;
+  if (topicId && !trash) {
+    list = list.filter((b) => classifyBookTopic(b) === topicId);
   }
 
   return [...list].sort((a, b) => {
@@ -445,6 +454,11 @@ export function applyAppearanceTokens(tokens: Record<string, string> | undefined
   const root = document.documentElement.style;
   for (const [k, v] of Object.entries(tokens)) {
     if (typeof v === "string") root.setProperty(`--${k}`, v);
+  }
+  const bg = tokens["color-background"] || tokens["color-surface"];
+  if (bg && typeof document !== "undefined") {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", bg);
   }
 }
 
@@ -896,6 +910,7 @@ export async function bootstrapApp() {
   // Offline or transient server error while previously signed into cloud: stay read-cached in cloud mode instead of kicking user out.
   if (bootStatus === "error" && hydratedCloud && lastUser?.id) {
     cloudAdapter = new CloudR2SyncAdapter({
+      userId: lastUser.id,
       onAuthExpired: () => {
         location.assign("/cabinet");
       },
@@ -951,6 +966,7 @@ export async function bootstrapApp() {
   }
 
   cloudAdapter = new CloudR2SyncAdapter({
+    userId: sessionUser.id,
     usedBytes: boot?.storage?.usedBytes,
     quotaBytes: boot?.storage?.quotaBytes,
     onAuthExpired: () => {

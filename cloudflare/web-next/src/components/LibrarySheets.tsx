@@ -193,14 +193,15 @@ export function LibrarySheets({ onPickFile }: { onPickFile: () => void }): JSX.E
             Вид полки
           </div>
           <div
-            class="grid grid-cols-2 gap-1 p-1 rounded-[var(--radius-md)]"
+            class="grid grid-cols-3 gap-1 p-1 rounded-[var(--radius-md)]"
             style={{ background: "color-mix(in srgb, var(--color-muted) 12%, transparent)" }}
           >
-            {(["list", "tiles"] as const).map((v) => (
+            {(["list", "tiles", "compact"] as const).map((v) => (
               <button
                 key={v}
                 type="button"
                 class="bb-seg-btn"
+                data-library-view={v}
                 style={{
                   background: view === v ? "var(--color-surface)" : "transparent",
                   color: view === v ? "var(--color-ink)" : "var(--color-muted)",
@@ -208,7 +209,7 @@ export function LibrarySheets({ onPickFile }: { onPickFile: () => void }): JSX.E
                 }}
                 onClick={() => setViewMode(v)}
               >
-                {v === "tiles" ? "Плитка" : "Список"}
+                {v === "tiles" ? "Плитка" : v === "compact" ? "Компакт" : "Список"}
               </button>
             ))}
           </div>

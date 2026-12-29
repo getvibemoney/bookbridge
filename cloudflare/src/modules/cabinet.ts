@@ -284,8 +284,12 @@ footer{max-width:760px;margin:0 auto;color:var(--color-muted);font-size:13px;pad
 export const CABINET_CSP =
   "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; frame-src https://challenges.cloudflare.com; connect-src 'self' https://cloudflareinsights.com; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
-export function cabinetPage(): string {
-  return CABINET_HTML;
+export function cabinetPage(signedIn = false): string {
+  if (!signedIn) return CABINET_HTML;
+  return CABINET_HTML
+    .replace("<body>", '<body class="is-signed-in">')
+    .replace('<section id="signedOut" class="auth-stage">', '<section id="signedOut" class="auth-stage hidden">')
+    .replace('<section id="signedIn" class="account-stage hidden">', '<section id="signedIn" class="account-stage">');
 }
 
 export interface CabinetConfig {

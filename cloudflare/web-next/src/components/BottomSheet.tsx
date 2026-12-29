@@ -41,7 +41,7 @@ export function BottomSheet({ open, title, tall = false, onClose, children }: Bo
           class="flex flex-col items-center pt-2 px-4 pb-3 border-b"
           style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
         >
-          <div class="bb-show-compact w-9 h-1 rounded-full opacity-25 mb-2" style={{ background: "var(--color-muted)" }} />
+          <div class="block sm:hidden w-9 h-1 rounded-full opacity-25 mb-2" style={{ background: "var(--color-muted)" }} />
           <div class="w-full flex items-center justify-between gap-2">
             <h2 class="m-0 text-base font-bold tracking-tight truncate">{title}</h2>
             <button

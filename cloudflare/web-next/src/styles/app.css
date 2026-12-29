@@ -252,9 +252,41 @@ body[data-view="read"][data-reader-frame="true"] {
   background: var(--color-ink);
   color: var(--color-surface);
 }
-@media (pointer: coarse) {
+#app select.bb-chip {
+  -webkit-appearance: none;
+  appearance: none;
+  font-size: max(16px, var(--font-size-small));
+}
+@media (pointer: coarse), (max-width: 39.999rem) {
   #app .bb-chip {
     min-height: 44px;
+  }
+}
+
+#app .bb-fab {
+  position: fixed;
+  right: 16px;
+  bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--color-primary) 38%, rgba(0, 0, 0, 0.22));
+  cursor: pointer;
+}
+#app .bb-fab:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+@media (min-width: 64rem) {
+  #app .bb-fab {
+    right: 28px;
+    bottom: 28px;
   }
 }
 
@@ -274,12 +306,11 @@ body[data-view="read"][data-reader-frame="true"] {
   border-color: var(--color-primary);
 }
 
-#app .bb-book-card button.bb-cover-btn {
+#app button.bb-cover-btn {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  width: 100%;
   height: auto;
   min-height: 0;
   gap: 0;
@@ -291,6 +322,9 @@ body[data-view="read"][data-reader-frame="true"] {
   text-align: start;
   font-weight: 400;
   cursor: pointer;
+}
+#app .bb-book-card button.bb-cover-btn {
+  width: 100%;
 }
 #app button.bb-cover-btn:hover:not(:disabled) {
   background: transparent;

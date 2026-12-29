@@ -48,7 +48,16 @@ async function handle(request: Request, env: AppEnv, ctx: ExecutionContext | nul
   }
 
   if ((path === "/cabinet" || path === "/reset-password") && (method === "GET" || method === "HEAD")) {
-    return new Response(method === "HEAD" ? null : cabinetPage(), {
+    let signedIn = false;
+    if (path === "/cabinet" && method === "GET") {
+      try {
+        const authCtx = await resolveAuthUser(env, ctx, request);
+        signedIn = Boolean(authCtx && !authCtx.banned);
+      } catch {
+        signedIn = false;
+      }
+    }
+    return new Response(method === "HEAD" ? null : cabinetPage(signedIn), {
       headers: {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "private, no-store",
