@@ -55,15 +55,16 @@
           root.dataset.readerLoading = 'true';
         }
       }, 280);
+      // The deferred loader binds the shared event once app.js has initialized.
       var finishBoot = function () {
         clearTimeout(loadTimer);
+        clearTimeout(failsafe);
         delete root.dataset.readerBooting;
         delete root.dataset.readerLoading;
+        delete window.__bbFinishBoot;
       };
-      // Hard failsafe ensures content is never stuck hidden even if a corrupt file stalls init.
-      setTimeout(finishBoot, 1200);
-      window.addEventListener('bookbridge:document-ready', finishBoot, { once: true });
-      window.addEventListener('bookbridge:reader-revealed', finishBoot, { once: true });
+      window.__bbFinishBoot = finishBoot;
+      var failsafe = setTimeout(finishBoot, 1200);
     }
   } catch (_) {}
 })();

@@ -1042,8 +1042,7 @@ try {
   }
   restored = true;
   applyRendererStyles();
-  delete document.documentElement.dataset.readerBooting;
-  delete document.documentElement.dataset.readerLoading;
+  window.__bbFinishBoot?.();
   if (!positionFallback) announceLocation();
   noticeOnce('');
 

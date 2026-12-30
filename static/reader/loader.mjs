@@ -1,5 +1,8 @@
 const message = document.querySelector('#message');
 window.BookBridge.bind(document,window.BookBridgeUI);
+if (window.__bbFinishBoot) {
+  window.addEventListener(window.BookBridge.events.documentReady, () => window.__bbFinishBoot?.(), { once: true });
+}
 const fallbackError = window.BookBridge.message('error_config');
 
 // Warm the book cache/fetch in parallel with preferences & addon setup to eliminate startup waterfalls.
@@ -139,6 +142,7 @@ try {
   const detail = error instanceof Error && /^\d+$/.test(error.message)
     ? error.message
     : '';
+  window.__bbFinishBoot?.();
   showError(cfg, detail);
 }
 
