@@ -45,7 +45,25 @@ def validate_reader(r,input_formats=None):
     if not isinstance(r,dict):raise ValueError('Настройки чтения должны быть объектом.')
     opts=r.get('gestures',{})
     if not isinstance(opts,dict) or type(opts.get('edge_fraction')) not in (int,float) or not .1<=opts['edge_fraction']<=.35:raise ValueError('Проверьте зоны перелистывания.')
-    for key,low,high in [('max_move_px',1,30),('max_tap_ms',50,500),('double_click_ms',200,600),('swipe_min_px',20,200),('swipe_max_ms',50,2000),('wheel_turn_ms',50,1000),('touch_turn_ms',0,200),('long_press_ms',150,1500),('selection_debounce_ms',0,1000),('context_chars',80,2000),('resize_jitter_px',0,300),('pinch_stale_ms',200,10000),('page_turn_animation_ms',0,1000),('page_turn_lock_ms',0,500)]:
+    for key,low,high in [
+        ('max_move_px',1,30),
+        ('max_tap_ms',50,500),
+        ('double_click_ms',200,600),
+        ('swipe_min_px',20,200),
+        ('swipe_max_ms',50,2000),
+        ('wheel_turn_ms',50,1000),
+        ('touch_turn_ms',0,200),
+        ('long_press_ms',150,1500),
+        ('selection_debounce_ms',0,1000),
+        ('context_chars',80,2000),
+        ('resize_jitter_px',0,300),
+        ('pinch_stale_ms',200,10000),
+        ('page_turn_animation_ms',0,1000),
+        ('page_turn_lock_ms',0,500),
+        ('selection_press_guard_ms',1,5000),
+        ('selection_repeat_ms',0,5000),
+        ('footnote_radius_px',0,100),
+    ]:
         if type(opts.get(key)) is not int or not low<=opts[key]<=high:raise ValueError('Проверьте параметры тапов.')
     if type(opts.get('swipe_axis_ratio')) not in (int,float) or not 1<=opts['swipe_axis_ratio']<=3:raise ValueError('Проверьте направление свайпа.')
     labels=r.get('labels')
@@ -135,6 +153,11 @@ def validate_reader(r,input_formats=None):
         for a in addons:
             aid=a.get('id')
             if not isinstance(aid,str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}',aid) or aid in seen_addon_ids:raise ValueError('Проверьте идентификаторы дополнений.')
+            if aid=='selection':
+                quick=a.get('quick_translate',{})
+                if (not isinstance(quick,dict) or type(quick.get('default')) is not bool
+                        or any(not isinstance(quick.get(k),str) or not quick[k].strip() for k in ('storage_key','label','hint','save_error'))):
+                    raise ValueError('Проверьте параметры перевода по касанию.')
             seen_addon_ids.add(aid)
             if not isinstance(a.get('label'),str) or not a['label'].strip():raise ValueError('Проверьте названия дополнений.')
             if type(a.get('enabled')) is not bool:raise ValueError('Проверьте признак включения дополнений.')

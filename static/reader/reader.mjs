@@ -142,7 +142,7 @@ try{
   step:dir=>{clearSelection();if(dir<0)viewer.previousPage();else viewer.nextPage();},first:()=>{clearSelection();viewer.currentPageNumber=1;},last:()=>{clearSelection();viewer.currentPageNumber=doc.numPages;},zoomIn:()=>{viewer.increaseScale();rememberScale();},zoomOut:()=>{viewer.decreaseScale();rememberScale();},zoomReset:()=>{session.set('scale',null);applyMode();}});
  bindInput(document,['keydown']);bindInput($('readingSurface'),['pointerdown','pointercancel','pointerup','wheel']);
  $('readingSurface').addEventListener('dblclick',e=>{
-  if(!isZoomGesturesEnabled()||curMode!=='pages'||e.target?.closest?.('a,button,input,select,dialog,.selection-menu'))return;
+  if(!isZoomGesturesEnabled()||curMode!=='pages'||e.target?.closest?.('a,button,input,select,dialog,.selection-menu,.textLayer span')||String(getSelection()||'').trim())return;
   const isFit=viewer.currentScaleValue==='page-fit'||viewer.currentScale<=fitted*N.pdf_swipe_scale_tolerance;
   if(isFit){viewer.currentScaleValue='page-width';if(viewer.currentScale<=fitted*N.pdf_dblclick_fit_tolerance)viewer.currentScale=Math.min(N.pdf_zoom_max,fitted*N.pdf_dblclick_zoom_factor);}
   else viewer.currentScaleValue='page-fit';

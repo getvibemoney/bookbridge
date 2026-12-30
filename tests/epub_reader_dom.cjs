@@ -65,7 +65,11 @@ function makeDom({
   const posts = [];
   win.parent = win;
   win.postMessage = (data, origin) => posts.push([data, origin]);
-  win.eval('(function(){'+fs.readFileSync(path.join(rootDir,'static/reader/anchors.mjs'),'utf8').replace(/^export /gm,'')+selectionSource+'})()');
+  const dependencies = ['anchors.mjs', 'word-selection.mjs'].map(file =>
+    fs.readFileSync(path.join(rootDir, 'static/reader', file), 'utf8').replace(/^import .*;$/gm, '').replace(/^export /gm, '')
+  ).join('\n');
+  const nav = fs.readFileSync(path.join(rootDir,'static/reader/navigation.mjs'),'utf8').replace(/^export /gm, '');
+  win.eval('(function(){const tapDirection=(()=>{'+nav+';return tapDirection})();'+dependencies+selectionSource+'})()');
   win.installSelection({reader:cfg,addon:selectionAddon,kind:'source',id:ID,documentId:ID,selectionLimit:5000});
 
   const renditionHandlers = { relocated: [], selected: [], layout: [] }, renderOptions = [];

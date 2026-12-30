@@ -50,6 +50,23 @@ export function SettingsView(): JSX.Element {
 
   const [themeId, setThemeId] = useState(String(appearance?.values?.theme || "auto"));
   const [fontId, setFontId] = useState(String(appearance?.values?.font || "book"));
+  const quick = BOOKBRIDGE_CONFIG.ui.reader.addons.find(a => a.id === "selection")!.quick_translate;
+  const [quickTranslate, setQuickTranslate] = useState(() => {
+    try {
+      const saved = localStorage.getItem(quick.storage_key);
+      return saved === null ? quick.default : saved === "true";
+    } catch {
+      return quick.default;
+    }
+  });
+  const toggleQuickTranslate = (enabled: boolean) => {
+    try {
+      localStorage.setItem(quick.storage_key, String(enabled));
+      setQuickTranslate(enabled);
+    } catch {
+      showToast(quick.save_error);
+    }
+  };
   const footnotesAddon = BOOKBRIDGE_CONFIG.ui.reader.addons.find((a) => a.id === "footnotes");
   const defaultFootnoteDrawer = footnotesAddon && "drawer_default" in footnotesAddon ? Boolean(footnotesAddon.drawer_default) : true;
   const [footnoteDrawer, setFootnoteDrawer] = useState<boolean>(() => {
@@ -545,27 +562,10 @@ export function SettingsView(): JSX.Element {
               ))}
             </select>
           </label>
-          <label
-            class="flex items-center justify-between gap-3 pt-3 mt-1 border-t cursor-pointer"
-            style={{ borderColor: "var(--color-border)" }}
-          >
-            <div class="min-w-0">
-              <div class="text-sm font-semibold">
-                {footnotesAddon?.labels?.toggle || "Открывать сноски всплывающей панелью"}
-              </div>
-              <div class="text-xs" style={{ color: "var(--color-muted)" }}>
-                {("drawer_hint" in (footnotesAddon?.labels || {})
-                  ? (footnotesAddon?.labels as { drawer_hint?: string }).drawer_hint
-                  : "") || "Быстрый просмотр снизу с возвратом на место чтения"}
-              </div>
-            </div>
-            <input
-              id="prefFootnoteDrawer"
-              type="checkbox"
-              checked={footnoteDrawer}
-              onChange={(e) => toggleFootnoteDrawer((e.target as HTMLInputElement).checked)}
-            />
-          </label>
+          <ReaderToggle id="prefQuickTranslate" title={quick.label} hint={quick.hint}
+            checked={quickTranslate} onChange={toggleQuickTranslate} />
+          <ReaderToggle id="prefFootnoteDrawer" title={footnotesAddon!.labels.toggle}
+            hint={footnotesAddon!.labels.drawer_hint} checked={footnoteDrawer} onChange={toggleFootnoteDrawer} />
         </section>
 
         {/* Translation */}
@@ -953,5 +953,24 @@ export function SettingsView(): JSX.Element {
       </div>
       <CustomPluginsModal open={customPluginsOpen} onClose={() => setCustomPluginsOpen(false)} />
     </div>
+  );
+}
+
+function ReaderToggle(props: {
+  id: string;
+  title: string;
+  hint: string;
+  checked: boolean;
+  onChange: (enabled: boolean) => void;
+}) {
+  return (
+    <label class="flex items-center justify-between gap-3 pt-3 mt-1 border-t cursor-pointer" style={{ borderColor: "var(--color-border)" }}>
+      <div class="min-w-0">
+        <div class="text-sm font-semibold">{props.title}</div>
+        <div class="text-xs" style={{ color: "var(--color-muted)" }}>{props.hint}</div>
+      </div>
+      <input id={props.id} type="checkbox" checked={props.checked}
+        onChange={e => props.onChange(e.currentTarget.checked)} />
+    </label>
   );
 }

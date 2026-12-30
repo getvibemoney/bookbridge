@@ -14,6 +14,7 @@ export interface ProviderStreamStatus {
   state: "pending" | "done" | "error";
   count: number;
   hasMore?: boolean;
+  nextPage?: number;
   error?: string;
 }
 
@@ -134,8 +135,7 @@ export function deduplicateCatalogEntries(entries: CatalogBookEntry[]): CatalogB
           cur.format === v.format &&
           cur.adapterId === v.adapterId &&
           (cur.entry.id === v.entry.id ||
-            (cur.entry.downloadUrl && v.entry.downloadUrl && cur.entry.downloadUrl === v.entry.downloadUrl) ||
-            (!cur.entry.downloadUrl && !v.entry.downloadUrl)),
+            (cur.entry.downloadUrl && v.entry.downloadUrl && cur.entry.downloadUrl === v.entry.downloadUrl)),
       );
       if (!isSame) variants.push(v);
     }
@@ -186,6 +186,7 @@ export async function streamFederatedSearch(
   query: string,
   opts: CatalogSearchOptions & {
     timeoutMs?: number;
+    previousStatuses?: readonly ProviderStreamStatus[];
     existingEntries?: CatalogBookEntry[];
     exhaustedAdapterIds?: readonly string[];
   },
@@ -232,20 +233,24 @@ export async function streamFederatedSearch(
   await Promise.all(
     activeAdapters.map(async (adapter) => {
       const idx = adapters.findIndex((a) => a.id === adapter.id);
+      const cursor = opts.previousStatuses?.find(s => s.id === adapter.id)?.nextPage ?? page;
       const { signal, cleanup } = withTimeoutSignal(opts.signal, timeoutMs);
       try {
         const rows = query.trim()
-          ? await adapter.search(query, { ...opts, page, pageSize, signal })
-          : await adapter.browseFeatured({ ...opts, page, pageSize, signal });
+          ? await adapter.search(query, { ...opts, page: cursor, pageSize, signal })
+          : await adapter.browseFeatured({ ...opts, page: cursor, pageSize, signal });
         if (opts.signal?.aborted) return;
         rawCollected.push(...rows);
-        const providerMore = adapterPageHasMore(rows);
+        const partialError = readPageMeta(rows)?.partialError;
+        const providerMore = Boolean(partialError) || adapterPageHasMore(rows);
         if (providerMore) anyHasMore = true;
         else exhaustedSet.add(adapter.id);
         statuses[idx] = {
           id: adapter.id,
           label: adapter.label,
-          state: "done",
+          state: partialError ? "error" : "done",
+          error: partialError,
+          nextPage: partialError ? cursor : cursor + 1,
           count: rows.length,
           hasMore: providerMore,
         };
@@ -255,6 +260,7 @@ export async function streamFederatedSearch(
           id: adapter.id,
           label: adapter.label,
           state: "error",
+          nextPage: cursor,
           count: 0,
           hasMore: false,
           error: err instanceof Error ? err.message : String(err),
@@ -270,7 +276,7 @@ export async function streamFederatedSearch(
             statuses: [...statuses],
             done,
             page,
-            hasMore: anyHasMore,
+            hasMore: anyHasMore || statuses.some(s => s.state === "error"),
             exhaustedAdapterIds: [...exhaustedSet],
           });
         }

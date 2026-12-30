@@ -7,6 +7,7 @@ const OPFS_DIR = "bookbridge-files";
 interface StoredBinaryRecord {
   buffer: ArrayBuffer;
   type: string;
+  current?: true;
 }
 
 async function getOpfsRoot(): Promise<FileSystemDirectoryHandle | null> {
@@ -32,57 +33,57 @@ export class OpfsFileStore {
   async putFile(key: string, blob: Blob): Promise<void> {
     const dir = await getOpfsRoot();
     if (dir) {
-      let created = false;
+      let writable: FileSystemWritableFileStream | undefined;
       try {
         const handle = await dir.getFileHandle(key, { create: true });
-        created = true;
         if (typeof handle.createWritable === "function") {
-          const writable = await handle.createWritable();
+          writable = await handle.createWritable();
           await writable.write(blob);
           await writable.close();
           this.resolvedKind = "opfs";
-          await idbDelete(STORES.BLOBS, key).catch(() => {});
-          return;
         }
       } catch {
-        // Fallback to IDB ArrayBuffer when OPFS writable stream is unavailable or fails.
+        // OPFS commits on close. Leave the previous bytes untouched on any failure.
+        await writable?.abort?.().catch(() => {});
+        writable = undefined;
       }
-      if (created) {
-        await dir.removeEntry(key).catch(() => {});
+      if (writable) {
+        await idbDelete(STORES.BLOBS, key);
+        return;
       }
     }
-    this.resolvedKind = "idb";
-    const buffer = await blob.arrayBuffer();
     const record: StoredBinaryRecord = {
-      buffer,
+      buffer: await blob.arrayBuffer(),
       type: blob.type || "application/octet-stream",
+      current: true,
     };
+    // Commit before retiring the old file. An interrupted cleanup must not shadow this replacement.
     await idbPut(STORES.BLOBS, record, key);
+    this.resolvedKind = "idb";
+    await dir?.removeEntry(key).catch(() => {});
   }
 
   async getFile(key: string): Promise<Blob | null> {
-    let opfsBlob: Blob | null = null;
     const dir = await getOpfsRoot();
+    let opfsBlob: Blob | null = null;
     if (dir) {
       try {
         const handle = await dir.getFileHandle(key, { create: false });
         opfsBlob = await handle.getFile();
-        if (opfsBlob && opfsBlob.size > 0) return opfsBlob;
       } catch {
-        // Try IDB fallback in case a file was written to IndexedDB.
+        // OPFS is missing or temporarily unavailable.
       }
     }
-    const stored = await idbGet<Blob | StoredBinaryRecord>(STORES.BLOBS, key);
-    if (stored) {
-      const idbBlob =
-        stored instanceof Blob
-          ? stored
-          : stored.buffer
-            ? new Blob([stored.buffer], { type: stored.type || "application/octet-stream" })
-            : null;
-      if (idbBlob && (idbBlob.size > 0 || !opfsBlob)) return idbBlob;
+    const stored = await idbGet<Blob | StoredBinaryRecord>(STORES.BLOBS, key).catch(error => {
+      if (opfsBlob?.size) return undefined;
+      throw error;
+    });
+    // Legacy records had no owner flag and gave priority to nonempty OPFS files.
+    if (stored && !(stored instanceof Blob) && stored.current && stored.buffer.byteLength) {
+      return new Blob([stored.buffer], { type: stored.type });
     }
-    return opfsBlob;
+    if (opfsBlob?.size || !stored) return opfsBlob;
+    return stored instanceof Blob ? stored : new Blob([stored.buffer], { type: stored.type });
   }
 
   async deleteFile(key: string): Promise<void> {

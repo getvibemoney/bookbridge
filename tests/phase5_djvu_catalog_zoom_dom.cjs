@@ -930,6 +930,35 @@ test('floating selection-menu shows on selection, Translate posts to host, locat
   });
 
   const p = d.querySelector('.textLayer p');
+  const sheet = d.getElementById('viewerContainer');
+  sheet.dataset.measure = 'screen';
+  sheet.getBoundingClientRect = () => ({left: 0, width: 400});
+  d.caretPositionFromPoint = () => ({offsetNode: p.firstChild, offset: 2});
+  w.Range.prototype.getClientRects = () => [{left: 0, right: 240, top: 0, bottom: 30}];
+  const tap = (x, end = x) => {
+    for (const [name, clientX] of [['pointerdown', x], ['pointermove', end], ['pointerup', end]]) {
+      const event = new w.MouseEvent(name, {bubbles: true, cancelable: true, clientX, clientY: 10});
+      Object.defineProperty(event, 'pointerType', {value: 'touch'});
+      p.dispatchEvent(event);
+    }
+    w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.selectionLocal, {detail: {text: ''}}));
+  };
+  const key = selAddon.quick_translate.storage_key;
+  w.localStorage.setItem(key, 'false');
+  tap(200);
+  assert.equal(posted.length, 0, 'off means no automatic translation');
+  w.localStorage.setItem(key, 'true');
+  tap(200, 240);
+  tap(10);
+  assert.equal(posted.length, 0, 'drag and navigation edges must not translate');
+  tap(200);
+  assert.equal(posted.at(-1).text, 'Hello', 'empty touchend must not dismiss the translation');
+  assert.equal(posted.at(-1).anchor.quote, 'Hello');
+  d.documentElement.dataset.tapZonesLocked = 'true';
+  tap(10);
+  assert.equal(posted.length, 2, 'disabling page turns makes edge words available');
+  posted.length = 0;
+  w.localStorage.setItem(key, 'false');
   const range = d.createRange();
   range.selectNodeContents(p.firstChild);
   w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.selectionLocal, {
@@ -959,7 +988,6 @@ test('floating selection-menu shows on selection, Translate posts to host, locat
   const foliateSrc = fs.readFileSync(path.join(ROOT, 'static/reader/foliate-reader.mjs'), 'utf8');
   assert.match(foliateSrc, /Overlayer\.highlight/, 'foliate-reader search must use Overlayer.highlight instead of red outline');
   assert.match(foliateSrc, /clearSearchHighlights/, 'foliate-reader must clear search highlights on relocate/escape/clear');
-  assert.match(foliateSrc, /isTapZonesLocked/, 'edge double-click word lookup unlocks when tap zones are disabled');
   assert.match(foliateSrc, /removeAttribute\('no-touch-drag'\)/, 'foliate-reader must enable native paginator live drag carousel');
 
   const hostSrc = fs.readFileSync(path.join(ROOT, 'cloudflare/web-next/src/components/ReaderHost.tsx'), 'utf8');

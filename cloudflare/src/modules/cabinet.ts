@@ -43,8 +43,8 @@ button,.quiet,a.primary{min-height:44px}
 .divider::before,.divider::after{content:"";height:1px;background:var(--color-border);flex:1}
 .google{width:100%;display:flex;align-items:center;justify-content:center;gap:10px}
 .google svg{width:18px;height:18px;flex:none}
-.link-inline,.link-back{border:0;background:none;padding:0;min-height:44px;display:inline-flex;align-items:center;font:inherit;font-size:14px;font-weight:600;color:var(--color-primary-text);cursor:pointer}
-.label-row .link-inline{min-height:28px;font-size:13px;font-weight:500}
+.link-inline,.link-back{border:0;background:none;padding:0;min-height:var(--control-height);display:inline-flex;align-items:center;font:inherit;font-size:14px;font-weight:600;color:var(--color-primary-text);cursor:pointer}
+.label-row .link-inline{font-size:var(--font-size-small);font-weight:500}
 .link-back{color:var(--color-muted);margin-bottom:8px;gap:6px}
 .link-back:hover,.link-inline:hover{color:var(--color-ink)}
 .auth-switch{text-align:center;color:var(--color-muted);font-size:14px;margin:4px 0 0}

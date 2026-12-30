@@ -57,7 +57,7 @@ export async function install({addon,reader}){
     on('pointerdown',e=>{keyboard=false;if(e.isPrimary!==false&&e.button===0&&e.pointerType!=='mouse'){const pt=project(e);down={x:pt.x,y:pt.y,time:Date.now(),id:e.pointerId};}else down=null;});
     on('pointercancel',()=>{down=null;});
     on('pointerup',e=>{
-      const start=down;down=null;if(!start||start.id!==e.pointerId||!active())return;
+      const start=down;down=null;if(e.defaultPrevented||!start||start.id!==e.pointerId||!active())return;
       const pt=project(e);
       if(Date.now()-start.time>reader.gestures.max_tap_ms||Math.hypot(pt.x-start.x,pt.y-start.y)>reader.gestures.max_move_px||doc.getSelection()?.toString())return;
       if(e.target.closest?.('a,button,input,select,textarea,[contenteditable],dialog,.selection-menu'))return;

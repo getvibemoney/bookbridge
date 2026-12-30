@@ -1,6 +1,6 @@
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { adapterPageHasMore, deduplicateCatalogEntries, streamFederatedSearch, type ProviderStreamStatus } from "../adapters/catalog/federated-search";
+import { streamFederatedSearch, type ProviderStreamStatus } from "../adapters/catalog/federated-search";
 import { listOpdsFeeds, removeOpdsFeed, saveOpdsFeed } from "../adapters/catalog/opds-universal";
 import { CATALOG_LANGUAGES } from "../adapters/catalog/languages";
 import { loadCatalogBookRamPreview, type RamPreviewResult } from "../adapters/catalog/ram-preview";
@@ -374,7 +374,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
   const [streaming, setStreaming] = useState<boolean>(false);
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
-  const exhaustedRef = useRef<string[]>([]);
+  const failed = streamStatuses.some(s => s.state === "error");
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [selectedBook, setSelectedBook] = useState<CatalogBookEntry | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState<boolean>(false);
@@ -411,7 +411,6 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
     setStreaming(true);
     if (append) setLoadingMore(true);
     else {
-      exhaustedRef.current = [];
       setLoading(true);
     }
 
@@ -426,108 +425,69 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
     };
 
     try {
-      if (sourceId === "all") {
+      if (sourceId === "all" && !activeQuery.trim()) {
         const starters = getStarterCatalogBooks().filter(
           (b) =>
             enabledIds.has(b.adapterId) &&
             (langFilter === "all" || b.lang === langFilter) &&
             (formatFilter === "all" || matchesFormatFilter(b.format, formatFilter)),
         );
-        if (!activeQuery.trim()) {
-          setStreamStatuses([]);
-          setEntries(starters);
-          setPage(1);
-          setHasMore(false);
-          setStreaming(false);
-          setLoading(false);
-          setLoadingMore(false);
-          commitCache(starters, [], false);
-          return;
-        }
-        const searchTargets = allAdapters.filter(
-          (a) => enabledIds.has(a.id) && (a.id !== "opds" || opdsFeeds.length > 0),
-        );
-        await streamFederatedSearch(
-          searchTargets,
-          activeQuery,
-          {
-            lang: langFilter,
-            format: formatFilter,
-            searchField,
-            // In "all" mode, query every subscribed OPDS feed; keep single-feed filtering strictly for OPDS mode.
-            feedId: undefined,
-            page: targetPage,
-            pageSize,
-            existingEntries: append ? baseEntries : [],
-            exhaustedAdapterIds: append ? exhaustedRef.current : [],
-            signal: controller.signal,
-            timeoutMs: BOOKBRIDGE_CONFIG.catalog.federated.adapter_timeout_ms,
-          },
-          (update) => {
-            if (controller.signal.aborted) return;
-            setStreamStatuses(update.statuses);
-            setEntries(update.entries);
-            setPage(update.page);
-            setHasMore(update.hasMore);
-            exhaustedRef.current = update.exhaustedAdapterIds;
-            if (update.entries.length > 0) setLoading(false);
-            if (update.done) {
-              setStreaming(false);
-              setLoading(false);
-              setLoadingMore(false);
-              commitCache(update.entries, update.statuses, update.hasMore);
-              if (update.entries.length === 0) {
-                const firstErr = update.statuses.find((s) => s.state === "error")?.error;
-                if (firstErr) setErrorMsg(firstErr);
-              }
-            }
-          },
-        );
-        return;
-      }
-
-      const adapter = getCatalogAdapter(sourceId);
-      if (!adapter) return;
-      if (adapter.id === "opds" && opdsFeeds.length === 0) {
         setStreamStatuses([]);
-        setEntries([]);
+        setEntries(starters);
         setPage(1);
         setHasMore(false);
         setStreaming(false);
         setLoading(false);
         setLoadingMore(false);
+        commitCache(starters, [], false);
         return;
       }
-
-      setStreamStatuses([{ id: adapter.id, label: adapter.label, state: "pending", count: 0 }]);
-      const opts = {
-        lang: langFilter,
-        format: formatFilter,
-        searchField,
-        feedId: adapter.id === "opds" ? selectedFeedId || undefined : undefined,
-        page: targetPage,
-        pageSize,
-        signal: controller.signal,
-      };
-      const items = activeQuery.trim()
-        ? await adapter.search(activeQuery, opts)
-        : await adapter.browseFeatured(opts);
-      if (controller.signal.aborted) return;
-      const merged = append ? deduplicateCatalogEntries([...baseEntries, ...items]) : items;
-      const nextHasMore = adapterPageHasMore(items);
-      const nextStatuses: ProviderStreamStatus[] = [
-        { id: adapter.id, label: adapter.label, state: "done", count: items.length, hasMore: nextHasMore },
-      ];
-      setEntries(merged);
-      setPage(targetPage);
-      setHasMore(nextHasMore);
-      setStreamStatuses(nextStatuses);
-      commitCache(merged, nextStatuses, nextHasMore);
+      const single = sourceId === "all" ? undefined : getCatalogAdapter(sourceId);
+      const searchTargets = sourceId === "all"
+        ? allAdapters.filter(a => enabledIds.has(a.id) && (a.id !== "opds" || opdsFeeds.length > 0))
+        : single && (single.id !== "opds" || opdsFeeds.length > 0) ? [single] : [];
+      await streamFederatedSearch(
+        searchTargets,
+        activeQuery,
+        {
+          lang: langFilter,
+          format: formatFilter,
+          searchField,
+          feedId: sourceId === "opds" ? selectedFeedId || undefined : undefined,
+          page: targetPage,
+          pageSize,
+          existingEntries: append ? baseEntries : [],
+          previousStatuses: append ? streamStatuses : undefined,
+          exhaustedAdapterIds: append ? streamStatuses.filter(s => s.state === "done" && !s.hasMore).map(s => s.id) : [],
+          signal: controller.signal,
+          timeoutMs: BOOKBRIDGE_CONFIG.catalog.federated.adapter_timeout_ms,
+        },
+        (update) => {
+          if (controller.signal.aborted) return;
+          setStreamStatuses(update.statuses);
+          setEntries(update.entries);
+          setPage(update.page);
+          setHasMore(update.hasMore);
+          if (update.entries.length > 0) setLoading(false);
+          if (update.done) {
+            setStreaming(false);
+            setLoading(false);
+            setLoadingMore(false);
+            commitCache(update.entries, update.statuses, update.hasMore);
+            if (update.entries.length === 0) {
+              const firstErr = update.statuses.find((s) => s.state === "error")?.error;
+              if (firstErr) setErrorMsg(firstErr);
+            }
+          }
+        },
+      );
     } catch (err) {
       if (controller.signal.aborted) return;
       if (!append) setEntries([]);
       const msg = err instanceof Error ? err.message : String(err);
       setErrorMsg(msg);
+      setHasMore(true);
+      if (!append) setPage(0);
       setStreamStatuses((prev) =>
         prev.length
           ? prev.map((s) => (s.id === sourceId ? { ...s, state: "error", error: msg } : s))
@@ -571,7 +531,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
 
   // Automatic infinite pagination while scrolling (or when user sorts results).
   useEffect(() => {
-    if (!hasMore || loading || loadingMore || streaming) return;
+    if (failed || !hasMore || loading || loadingMore || streaming) return;
     const node = sentinelRef.current;
     if (!node || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
@@ -582,13 +542,13 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasMore, loading, loadingMore, streaming, page, entries.length]);
+  }, [failed, hasMore, loading, loadingMore, streaming, page, entries.length]);
 
   useEffect(() => {
-    if (sortBy !== "relevance" && hasMore && !loading && !loadingMore && !streaming && entries.length < pageSize * 2) {
+    if (!failed && sortBy !== "relevance" && hasMore && !loading && !loadingMore && !streaming && entries.length < pageSize * 2) {
       handleLoadMore();
     }
-  }, [sortBy, hasMore, loading, loadingMore, streaming, entries.length]);
+  }, [failed, sortBy, hasMore, loading, loadingMore, streaming, entries.length]);
 
   const onSubmitSearch = (e: Event) => {
     e.preventDefault();
@@ -709,7 +669,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
                 id="catalogSearch"
                 type="search"
                 class="bb-search-input"
-                placeholder="Поиск по открытым библиотекам…"
+                placeholder={BOOKBRIDGE_CONFIG.catalog.search_placeholder}
                 aria-label="Поиск по каталогу"
                 value={queryInput}
                 onInput={(e) => {
@@ -724,7 +684,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
             </button>
           </div>
           {embedded && (
-            <div class="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+            <div class="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
               <button
                 id="catalogSourcesBtn"
                 type="button"
@@ -745,7 +705,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
               <select
                 id="catalogSort"
                 aria-label="Сортировка каталога"
-                class="bb-chip !text-base sm:!text-sm !min-h-[44px] sm:!min-h-[36px] flex-1 sm:flex-initial min-w-0"
+                class="bb-chip !text-base sm:!text-sm !min-h-[44px] sm:!min-h-[36px] flex-auto sm:flex-initial min-w-max"
                 value={sortBy}
                 onChange={(e) => setSortBy((e.target as HTMLSelectElement).value)}
               >
@@ -1103,7 +1063,7 @@ export function CatalogView({ embedded = false }: { embedded?: boolean } = {}): 
               class="bb-pill-btn bb-pill-btn-soft"
               onClick={handleLoadMore}
             >
-              {loadingMore || streaming ? "Загружаю ещё…" : "Загрузить ещё"}
+              {loadingMore || streaming ? "Загружаю ещё…" : failed ? "Повторить загрузку" : "Загрузить ещё"}
             </button>
           </div>
         )}

@@ -85,7 +85,10 @@ export class StandardEbooksAdapter implements CatalogAdapter {
     if ((!opts?.lang || opts.lang === "all") && isNonLatinScriptQuery(q)) return attachPageMeta([], { hasMore: false, rawCount: 0 });
     const page = Math.max(1, opts?.page ?? 1);
     const pageParam = page > 1 ? `&page=${page}` : "";
-    const resp = await catalogFetch(`${BASE}/ebooks?query=${encodeURIComponent(q)}${pageParam}`, { signal: opts?.signal });
+    const resp = await fetch(`${BASE}/ebooks?query=${encodeURIComponent(q)}${pageParam}`, {
+      signal: opts?.signal, credentials: "omit", referrerPolicy: "no-referrer", redirect: "error",
+    });
+    if (!resp.ok) throw new Error(this.label + " HTTP " + resp.status);
     const htmlText = await resp.text();
     const doc = new DOMParser().parseFromString(htmlText, "text/html");
     const items = Array.from(doc.querySelectorAll("ol.ebooks-list > li[about]"));

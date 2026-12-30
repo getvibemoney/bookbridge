@@ -14,7 +14,6 @@ import {
 } from './ui.mjs';
 import './foliate/view.js';
 import { Overlayer } from './foliate/overlayer.js';
-import { isTapZonesLocked } from './navigation.mjs';
 
 const $ = (id) => document.getElementById(id);
 
@@ -27,105 +26,7 @@ const MIME_BY_FORMAT = {
 };
 
 const NATIVE_FORMATS = new Set(Object.keys(MIME_BY_FORMAT));
-const BLOCK_SELECTOR = 'p,li,blockquote,dd,dt,td,th,h1,h2,h3,h4,h5,h6,div';
 const STRIP_TAGS = 'script,iframe,object,embed,form,base,applet';
-
-function adjacentTextNode(block, current, dir) {
-  const isInlineBreak = (el) =>
-    el.nodeType === 1 &&
-    (el.matches?.('br,hr,.bb-bi-translation') ||
-      getComputedStyle(el).display !== 'inline');
-  let cur = current;
-  while (cur && cur !== block) {
-    let sib = dir < 0 ? cur.previousSibling : cur.nextSibling;
-    while (sib) {
-      if (sib.nodeType === 3) {
-        if (sib.data) return sib;
-        sib = dir < 0 ? sib.previousSibling : sib.nextSibling;
-        continue;
-      }
-      if (sib.nodeType === 1) {
-        if (isInlineBreak(sib)) return null;
-        const walker = (sib.ownerDocument || document).createTreeWalker(sib, NodeFilter.SHOW_TEXT);
-        let match = null;
-        if (dir > 0) {
-          match = walker.nextNode();
-          while (match && !match.data) match = walker.nextNode();
-        } else {
-          let n;
-          while ((n = walker.nextNode())) {
-            if (n.data) match = n;
-          }
-        }
-        if (match) return match;
-      }
-      sib = dir < 0 ? sib.previousSibling : sib.nextSibling;
-    }
-    cur = cur.parentNode;
-  }
-  return null;
-}
-
-function wordAtPoint(doc, x, y) {
-  let range = null;
-  if (typeof doc.caretRangeFromPoint === 'function') {
-    range = doc.caretRangeFromPoint(x, y);
-  } else if (typeof doc.caretPositionFromPoint === 'function') {
-    const pos = doc.caretPositionFromPoint(x, y);
-    if (pos?.offsetNode) {
-      range = doc.createRange();
-      range.setStart(pos.offsetNode, pos.offset);
-      range.collapse(true);
-    }
-  }
-  if (!range) return null;
-  const node = range.startContainer;
-  if (!node || node.nodeType !== 3 || !node.data) return null;
-  const text = node.data;
-  let idx = Math.min(Math.max(0, range.startOffset), Math.max(0, text.length - 1));
-  const wordChar = /[\p{L}\p{N}'’-]/u;
-  if (!wordChar.test(text[idx] || '')) {
-    if (idx > 0 && wordChar.test(text[idx - 1])) idx -= 1;
-    else return null;
-  }
-  if (!/\p{L}/u.test(text[idx] || '')) return null;
-  const block = node.parentElement?.closest(BLOCK_SELECTOR) || doc.body;
-  let startNode = node;
-  let startOff = idx;
-  let endNode = node;
-  let endOff = idx + 1;
-  while (true) {
-    while (startOff > 0 && wordChar.test(startNode.data[startOff - 1])) startOff -= 1;
-    if (startOff > 0) break;
-    const prev = adjacentTextNode(block, startNode, -1);
-    if (!prev || !wordChar.test(prev.data[prev.data.length - 1] || '')) break;
-    startNode = prev;
-    startOff = prev.data.length;
-  }
-  while (true) {
-    while (endOff < endNode.data.length && wordChar.test(endNode.data[endOff])) endOff += 1;
-    if (endOff < endNode.data.length) break;
-    const next = adjacentTextNode(block, endNode, 1);
-    if (!next || !wordChar.test(next.data[0] || '')) break;
-    endNode = next;
-    endOff = 0;
-  }
-  const wordRange = doc.createRange();
-  wordRange.setStart(startNode, startOff);
-  wordRange.setEnd(endNode, endOff);
-  const fullWord = wordRange.toString();
-  const trimLead = fullWord.length - fullWord.replace(/^['’-]+/, '').length;
-  const trimTrail = fullWord.length - fullWord.replace(/['’-]+$/, '').length;
-  if (trimLead && trimLead <= startNode.data.length - startOff) {
-    wordRange.setStart(startNode, startOff + trimLead);
-  }
-  if (trimTrail && trimTrail <= endOff) {
-    wordRange.setEnd(endNode, endOff - trimTrail);
-  }
-  const raw = wordRange.toString().replace(/^['’-]+|['’-]+$/g, '');
-  if (!raw || !/\p{L}/u.test(raw)) return null;
-  return { word: raw, range: wordRange };
-}
 
 function sanitizeChapterDoc(doc) {
   for (const bad of doc.querySelectorAll(STRIP_TAGS)) {
@@ -392,7 +293,7 @@ try {
     const h1Cap = compactView ? Math.min(34, Math.round(px * 1.38)) : Math.min(44, Math.round(px * 1.48));
     const h2Cap = compactView ? Math.min(28, Math.round(px * 1.22)) : Math.min(36, Math.round(px * 1.3));
     const rules = [
-      `html, body { background: ${c.surface} !important; color: ${c.ink} !important; overflow-wrap: break-word; -webkit-touch-callout: none; --bb-noteref-ink: ${c.accent}; }`,
+      `html, body { background: ${c.surface} !important; color: ${c.ink} !important; overflow-wrap: break-word; -webkit-user-select: text; user-select: text; --bb-noteref-ink: ${c.accent}; }`,
       ...(fixedLayout
         ? []
         : [
@@ -965,41 +866,7 @@ try {
       }, G.selection_debounce_ms);
     };
 
-    const emitWordLookup = (clientX, clientY) => {
-      if (!doc.body) return false;
-      const hit = wordAtPoint(doc, clientX, clientY);
-      if (!hit) return false;
-      try {
-        const s = win?.getSelection?.();
-        if (s) {
-          s.removeAllRanges();
-          s.addRange(hit.range);
-        }
-      } catch {}
-      selText = hit.word;
-      window.dispatchEvent(
-        new CustomEvent(window.BookBridge.events.selectionLocal, {
-          detail: {
-            text: hit.word,
-            range: hit.range,
-            root: doc.body,
-            scope: `epub:${index}`,
-            frame,
-            lang: doc.documentElement?.lang || view.language?.canonical || '',
-            mode: 'tap',
-          },
-        }),
-      );
-      return true;
-    };
-
     let tapStart = null;
-    let longPressTimer = 0;
-    let lastPointerType = 'mouse';
-    const clearLongPress = () => {
-      clearTimeout(longPressTimer);
-      longPressTimer = 0;
-    };
     const finishDrag = () => {
       if (!docDragging) return;
       docDragging = false;
@@ -1013,8 +880,6 @@ try {
     };
 
     const onPointerDown = (ev) => {
-      clearLongPress();
-      lastPointerType = ev.pointerType || 'mouse';
       if (hasSearchHighlights && !ev.target?.closest?.('a,button,input,select,textarea,[contenteditable]')) {
         clearSearchHighlights();
       }
@@ -1036,32 +901,17 @@ try {
         id: ev.pointerId,
         hadSel: Boolean(String(win?.getSelection?.() || '').trim()),
       };
-      if (ev.pointerType !== 'mouse' && !tapStart.hadSel) {
-        longPressTimer = setTimeout(() => {
-          if (!tapStart || tapStart.id !== ev.pointerId) return;
-          if (String(win?.getSelection?.() || '').trim()) return;
-          if (window.__bbLastTurnAt && Date.now() - window.__bbLastTurnAt < 350) return;
-          emitWordLookup(ev.clientX, ev.clientY);
-        }, G.long_press_ms);
-      }
-    };
-
-    const onPointerMove = (ev) => {
-      if (!tapStart || tapStart.id !== ev.pointerId) return;
-      if (Math.hypot(ev.clientX - tapStart.x, ev.clientY - tapStart.y) > G.max_move_px) {
-        clearLongPress();
-      }
     };
 
     const onPointerUp = (ev) => {
       const start = tapStart;
-      clearLongPress();
       tapStart = null;
       finishDrag();
       // Mobile proximity tap for compact superscript footnotes (same pointer, zero prior/current selection, not on a link/control).
       if (
         ev &&
         start &&
+        !ev.defaultPrevented &&
         ev.pointerType === 'touch' &&
         ev.pointerId === start.id &&
         !start.hadSel &&
@@ -1072,7 +922,7 @@ try {
         Math.hypot(ev.clientX - start.x, ev.clientY - start.y) <= G.max_move_px
       ) {
         let best = null;
-        let bestDist = 22;
+        let bestDist = G.footnote_radius_px;
         for (const ref of doc.querySelectorAll('a.bb-noteref')) {
           const r = ref.getBoundingClientRect();
           if (!r.width && !r.height) continue;
@@ -1092,25 +942,11 @@ try {
       }
     };
     const onPointerCancel = () => {
-      clearLongPress();
+      tapStart = null;
       finishDrag();
     };
 
-    const onDblClick = (ev) => {
-      if (lastPointerType !== 'mouse') return;
-      if (ev.target?.closest?.('a,button,input,select,textarea,[contenteditable]')) return;
-      if (!isTapZonesLocked()) {
-        const box = $('readingSurface')?.getBoundingClientRect();
-        if (box && box.width > 0) {
-          const gx = ev.clientX + (frame?.getBoundingClientRect().left || 0) - box.left;
-          if (gx <= box.width * G.edge_fraction || gx >= box.width * (1 - G.edge_fraction)) return;
-        }
-      }
-      emitWordLookup(ev.clientX, ev.clientY);
-    };
-
     const onRelocateCancel = () => {
-      clearLongPress();
       tapStart = null;
     };
     view.addEventListener('relocate', onRelocateCancel);
@@ -1121,13 +957,10 @@ try {
     window.addEventListener('pointerup', finishDrag, true);
     window.addEventListener('pointercancel', onPointerCancel, true);
     doc.addEventListener('pointerdown', onPointerDown, true);
-    doc.addEventListener('pointermove', onPointerMove, true);
     doc.addEventListener('pointercancel', onPointerCancel, true);
     doc.addEventListener('pointerup', onPointerUp, true);
-    doc.addEventListener('dblclick', onDblClick);
 
     const disposeDoc = () => {
-      clearLongPress();
       clearTimeout(selEmitTimer);
       docDragging = false;
       pendingSelect = false;
@@ -1140,10 +973,8 @@ try {
       window.removeEventListener('pointerup', finishDrag, true);
       window.removeEventListener('pointercancel', onPointerCancel, true);
       doc.removeEventListener('pointerdown', onPointerDown, true);
-      doc.removeEventListener('pointermove', onPointerMove, true);
       doc.removeEventListener('pointercancel', onPointerCancel, true);
       doc.removeEventListener('pointerup', onPointerUp, true);
-      doc.removeEventListener('dblclick', onDblClick);
     };
     loadedDocs.set(doc, disposeDoc);
 

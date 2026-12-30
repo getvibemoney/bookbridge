@@ -1,8 +1,10 @@
 import type { JSX } from "preact";
-import { useEffect, useRef } from "preact/hooks";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import {
+  activeSheetSignal,
   activeTabSignal,
+  librarySubTabSignal,
+  showTrashSignal,
   modeSignal,
   readingBookSignal,
   storageUsageSignal,
@@ -12,7 +14,7 @@ import {
   userSignal,
   type AppTab,
 } from "../state/store";
-import { IconLibrary, IconSettings, IconTrainer } from "./Icons";
+import { IconLibrary, IconPlus, IconSettings, IconTrainer } from "./Icons";
 import { LibraryView } from "./LibraryView";
 import { ReaderHost } from "./ReaderHost";
 import { SettingsView } from "./SettingsView";
@@ -34,19 +36,7 @@ export function AppShell(): JSX.Element {
   const toast = toastSignal.value;
   const toastAction = toastActionSignal.value;
 
-  const savedScrollRef = useRef(0);
-  const wasReadingRef = useRef(false);
-
-  useEffect(() => {
-    const isReading = Boolean(readingBook);
-    if (isReading && !wasReadingRef.current) {
-      savedScrollRef.current = window.scrollY;
-    } else if (!isReading && wasReadingRef.current) {
-      const y = savedScrollRef.current;
-      requestAnimationFrame(() => window.scrollTo(0, y));
-    }
-    wasReadingRef.current = isReading;
-  }, [readingBook]);
+  const canAdd = activeTab === "library" && librarySubTabSignal.value === "books" && !showTrashSignal.value;
 
   const toastBanner = toast && (
     <div
@@ -82,7 +72,7 @@ export function AppShell(): JSX.Element {
 
   return (
     <>
-      <div class={readingBook ? "hidden" : "min-h-[100dvh] flex flex-col lg:flex-row"} aria-hidden={Boolean(readingBook)}>
+      <div class={readingBook ? "hidden" : "h-dvh flex flex-col lg:flex-row"} aria-hidden={Boolean(readingBook)}>
       {/* Desktop macOS Sidebar (>= 64rem / lg) */}
       <aside
         class="bb-sidebar lg:w-60 lg:shrink-0 lg:flex-col lg:sticky lg:top-0 lg:h-[100dvh] border-r p-3 gap-2"
@@ -140,38 +130,53 @@ export function AppShell(): JSX.Element {
       </aside>
 
       {/* Main Active Screen */}
-      <main class="flex-1 min-w-0 pb-24 lg:pb-6">
+      <main key={activeTab} class={`flex-1 min-w-0 min-h-0 overflow-y-auto ${canAdd ? "bb-with-fab" : ""}`}>
         {activeTab === "library" && <LibraryView />}
         {activeTab === "trainer" && <TrainerView />}
         {activeTab === "settings" && <SettingsView />}
       </main>
 
-      {/* Mobile & Tablet Floating Glass Capsule Dock (<= 3 icons) */}
-      <nav
-        id="bottomTabBar"
-        class="bb-bottom-bar glass-bar fixed bottom-2.5 inset-x-4 z-30 border rounded-full grid-cols-3 gap-1 p-1 shadow-lg mb-[env(safe-area-inset-bottom,0px)]"
-        style={{ borderColor: "var(--color-border)" }}
-        aria-label="Главная навигация"
-      >
-        {NAV_ITEMS.map(({ id, label, Icon }) => {
-          const current = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              data-tab={id}
-              class="bb-tab-btn"
-              aria-current={current ? "page" : undefined}
-              onClick={() => {
-                activeTabSignal.value = id;
-              }}
-            >
-              <Icon class="w-5 h-5" />
-              <span class="truncate max-w-full">{label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      <div class="bb-library-dock">
+        <nav
+          id="bottomTabBar"
+          class="bb-bottom-bar glass-bar flex-1 min-w-0 border rounded-full grid-cols-3 gap-1 p-1 shadow-lg"
+          style={{ borderColor: "var(--color-border)" }}
+          aria-label="Главная навигация"
+        >
+          {NAV_ITEMS.map(({ id, label, Icon }) => {
+            const current = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                data-tab={id}
+                class="bb-tab-btn"
+                aria-current={current ? "page" : undefined}
+                onClick={() => {
+                  activeTabSignal.value = id;
+                }}
+              >
+                <Icon class="w-5 h-5" />
+                <span class="truncate max-w-full">{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+        {canAdd && (
+          <button
+            id="libraryAdd"
+            type="button"
+            class="bb-fab"
+            title="Добавить книгу"
+            aria-label="Добавить книгу"
+            onClick={() => {
+              activeSheetSignal.value = { type: "add" };
+            }}
+          >
+            <IconPlus class="w-6 h-6" />
+          </button>
+        )}
+      </div>
     </div>
     {readingBook && <ReaderHost book={readingBook} />}
     {/* Toast */}

@@ -106,11 +106,13 @@ export function BookCover({
   book,
   compact = false,
   mini = false,
+  showProgress = true,
   imageUrl,
 }: {
   book: Pick<BookRecord, "id" | "sha256" | "title" | "author" | "name" | "format" | "progress" | "hasCover">;
   compact?: boolean;
   mini?: boolean;
+  showProgress?: boolean;
   imageUrl?: string;
 }): JSX.Element {
   const mode = modeSignal.value;
@@ -257,7 +259,7 @@ export function BookCover({
         />
       )}
 
-      {pct > 0 && (
+      {showProgress && pct > 0 && (
         <div
           class="absolute inset-x-0 bottom-0 h-[3px] z-10"
           style={{ background: "rgba(255,255,255,0.28)" }}

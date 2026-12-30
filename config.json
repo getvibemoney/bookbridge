@@ -1341,6 +1341,13 @@
           "label": "Перевод выделения",
           "enabled": true,
           "module": "selection.mjs",
+          "quick_translate": {
+            "storage_key": "bookbridge.quickTranslate",
+            "default": false,
+            "label": "Перевод по касанию",
+            "save_error": "Не удалось сохранить настройку перевода",
+            "hint": "Коснитесь слова в центре страницы. По краям остаётся перелистывание. Текст передаётся выбранному переводчику."
+          },
           "labels": {
             "action": "Перевести",
             "error": "Не удалось передать выделенный текст",
@@ -1872,6 +1879,9 @@
         "wheel_turn_ms": 120,
         "touch_turn_ms": 0,
         "long_press_ms": 420,
+        "selection_press_guard_ms": 1200,
+        "selection_repeat_ms": 600,
+        "footnote_radius_px": 22,
         "selection_debounce_ms": 180,
         "context_chars": 400,
         "resize_jitter_px": 100,
@@ -2615,6 +2625,7 @@
           "static/reader/loader.mjs",
           "static/reader/selection-panel.mjs",
           "static/reader/selection.mjs",
+          "static/reader/word-selection.mjs",
           "static/reader/vendor-manifest.json",
           "static/reader/epub-reader.mjs",
           "static/reader/foliate-reader.mjs",
@@ -3509,6 +3520,7 @@
     "settle_ms": 5000
   },
   "catalog": {
+    "search_placeholder": "Поиск книг",
     "proxy": {
       "max_bytes": 0,
       "timeout_ms": 30000,
@@ -3516,6 +3528,7 @@
       "rate_limit_per_min": 60
     },
     "federated": {
+      "metadata_concurrency": 6,
       "adapter_timeout_ms": 12000,
       "gutendex_fallback_timeout_ms": 4500,
       "page_size": 40,

@@ -1,0 +1,11 @@
+{
+  "name": "bookbridge-independent-tests",
+  "private": true,
+  "scripts": {
+    "test": "node run.cjs",
+    "live": "node live.cjs"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "6.2.4"
+  }
+}

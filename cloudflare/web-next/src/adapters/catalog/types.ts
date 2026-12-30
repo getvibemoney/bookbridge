@@ -70,6 +70,7 @@ export interface CatalogAdapter {
 
 export interface CatalogPageMeta {
   hasMore: boolean;
+  partialError?: string;
   rawCount?: number;
   total?: number;
 }

@@ -106,10 +106,11 @@ export class OpenLibraryAdapter implements CatalogAdapter {
     entries: CatalogBookEntry[],
     wantedFormat: string,
     signal?: AbortSignal,
-  ): Promise<CatalogBookEntry[]> {
+  ): Promise<{ rows: CatalogBookEntry[]; partialError?: string }> {
     const want = wantedFormat.toLowerCase();
     const out: CatalogBookEntry[] = [];
-    const concurrency = Math.min(6, entries.length);
+    const concurrency = Math.min(BOOKBRIDGE_CONFIG.catalog.federated.metadata_concurrency, entries.length);
+    let failure: unknown;
     let cursor = 0;
     const resolvedList: Array<CatalogBookEntry | null> = new Array(entries.length).fill(null);
 
@@ -143,8 +144,9 @@ export class OpenLibraryAdapter implements CatalogAdapter {
               },
             }));
             resolvedList[idx] = { ...primary, variants };
-          } catch {
-            // Skip unreachable metadata item without breaking entire search.
+          } catch (error) {
+            if (signal?.aborted) throw error;
+            failure = error;
           }
         }
       }),
@@ -153,7 +155,8 @@ export class OpenLibraryAdapter implements CatalogAdapter {
     for (const item of resolvedList) {
       if (item) out.push(item);
     }
-    return out;
+    if (!out.length && failure) throw failure;
+    return { rows: out, partialError: failure ? String(failure) : undefined };
   }
 
   async browseFeatured(opts?: CatalogSearchOptions): Promise<CatalogBookEntry[]> {
@@ -192,7 +195,8 @@ export class OpenLibraryAdapter implements CatalogAdapter {
     results = filtered.length ? filtered : results;
 
     if (opts?.format && opts.format !== "all") {
-      results = await this.enrichFormatsForFilter(results, opts.format, sig);
+      const { rows, partialError } = await this.enrichFormatsForFilter(results, opts.format, sig);
+      return attachPageMeta(rows, { hasMore, rawCount: rawDocs.length, total: numFound, partialError });
     }
 
     return attachPageMeta(results, { hasMore, rawCount: rawDocs.length, total: numFound });

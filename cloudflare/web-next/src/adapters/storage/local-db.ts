@@ -91,6 +91,7 @@ export async function idbPut<T>(storeName: string, value: T, key?: IDBValidKey):
     else store.put(value);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
   });
 }
 
@@ -101,6 +102,7 @@ export async function idbDelete(storeName: string, key: IDBValidKey): Promise<vo
     tx.objectStore(storeName).delete(key);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("IndexedDB transaction aborted"));
   });
 }
 

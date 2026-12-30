@@ -21,6 +21,7 @@ const MIGRATED_HASHES_PREFIX = "bookbridge.migratedHashes:";
 const MIGRATION_PENDING_PREFIX = "bookbridge.migrationPending:";
 
 interface PendingMigrationState {
+  startedAt?: number;
   preparedEpub?: boolean;
   location?: boolean;
   position?: boolean;
@@ -51,17 +52,10 @@ function readPendingMigrations(userId?: string): Record<string, PendingMigration
 }
 
 function writePendingMigrations(userId: string | undefined, map: Record<string, PendingMigrationState>) {
-  if (!userId || typeof localStorage === "undefined") return;
-  try {
-    const keys = Object.keys(map);
-    if (!keys.length) {
-      localStorage.removeItem(`${MIGRATION_PENDING_PREFIX}${userId}`);
-      return;
-    }
-    localStorage.setItem(`${MIGRATION_PENDING_PREFIX}${userId}`, JSON.stringify(map));
-  } catch {
-    // Ignore storage quota errors.
-  }
+  if (!userId || typeof localStorage === "undefined") throw new Error("Недоступен журнал переноса книг.");
+  const key = `${MIGRATION_PENDING_PREFIX}${userId}`;
+  if (Object.keys(map).length) localStorage.setItem(key, JSON.stringify(map));
+  else localStorage.removeItem(key);
 }
 
 function readLastUserId(): string | undefined {
@@ -139,7 +133,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
     this.quotaBytes = quotaBytes;
   }
 
-  async apiJson<T = unknown>(path: string, body?: unknown, opts: ApiRequestOptions = {}): Promise<T> {
+  async apiJson<T = unknown>(path: string, body?: unknown, opts: ApiRequestOptions & { migrationTs?: number } = {}): Promise<T> {
     const method = opts.method || (body === undefined ? "GET" : "POST");
     const init: RequestInit = {
       method,
@@ -154,8 +148,9 @@ export class CloudR2SyncAdapter implements StorageAdapter {
       init.body = body;
     }
 
-    const clientTs = Date.now();
-    if (path === "/api/library/location" || path === "/api/library/position" || path === "/api/library/progress") {
+    const clientTs = opts.migrationTs ?? Date.now();
+    const readingState = path === "/api/library/location" || path === "/api/library/position" || path === "/api/library/progress";
+    if (readingState) {
       if (method === "POST") {
         (init.headers as Record<string, string>)["x-client-timestamp"] = String(clientTs);
       }
@@ -173,10 +168,8 @@ export class CloudR2SyncAdapter implements StorageAdapter {
     try {
       resp = await fetch(path, init);
     } catch (err) {
-      if (
-        method === "POST" &&
-        (path === "/api/library/position" || path === "/api/library/progress" || path === "/api/library/location")
-      ) {
+      // Migration already journals unfinished steps. Never add its writes to the replay queue.
+      if (method === "POST" && readingState && opts.migrationTs === undefined) {
         await enqueueOfflineOp(path, body, this.userId || readLastUserId(), clientTs);
         return { ok: true, queued: true } as T;
       }
@@ -497,13 +490,14 @@ export class CloudR2SyncAdapter implements StorageAdapter {
       onProgress?.(completed, pending.length, label);
       const stepState: PendingMigrationState = {
         ...(pendingMap[book.sha256] || {}),
+        startedAt: pendingMap[book.sha256]?.startedAt ?? Date.now(),
         annotations: [...(pendingMap[book.sha256]?.annotations || [])],
         bookmarks: [...(pendingMap[book.sha256]?.bookmarks || [])],
       };
       try {
         const [blob, prep, cover, annRes, bmRes] = await Promise.all([
           local.getOriginalBlob(book.id),
-          local.getPreparedEpubBlob(book.id).catch(() => null),
+          local.getPreparedEpubBlob(book.id),
           local.getCoverBlob(book.id).catch(() => null),
           typeof local.apiJson === "function"
             ? local.apiJson<{ marks?: Array<{ id: string; anchor: unknown; color: string; note: string; deleted?: boolean }> }>(
@@ -538,13 +532,10 @@ export class CloudR2SyncAdapter implements StorageAdapter {
           result.skippedDeleted++;
           return;
         }
-        if (!created.uploaded) {
-          await this.uploadBookBlob(created.id, blob);
-        }
-
-        // Persist in-progress state once original is registered remotely so retries resume even when hash is on server.
+        // Journal before upload: the server may commit the bytes even if its response is lost.
         pendingMap[book.sha256] = stepState;
         writePendingMigrations(uid, pendingMap);
+        if (!created.uploaded) await this.uploadBookBlob(created.id, blob);
 
         const criticalTasks: Array<{ name: string; run: () => Promise<void> }> = [];
         const optionalTasks: Array<Promise<unknown>> = [];
@@ -568,37 +559,26 @@ export class CloudR2SyncAdapter implements StorageAdapter {
             }),
           );
         }
-        if (book.location && !stepState.location) {
+        // Location and progress share a row. Keep their order and the original timestamp across retries.
+        let readingWrites = Promise.resolve();
+        const transfer = (name: "location" | "position" | "progress", values: Record<string, unknown>) => {
+          if (stepState[name]) return;
           criticalTasks.push({
-            name: "location",
-            run: async () => {
-              await this.apiJson("/api/library/location", { id: created.id, location: book.location });
-              stepState.location = true;
+            name,
+            run: () => {
+              readingWrites = readingWrites.then(async () => {
+                await this.apiJson(`/api/library/${name}`, { id: created.id, ...values }, { migrationTs: stepState.startedAt });
+                stepState[name] = true;
+              });
+              return readingWrites;
             },
           });
-        } else if (!book.location && book.position > 0 && !stepState.position) {
-          criticalTasks.push({
-            name: "position",
-            run: async () => {
-              await this.apiJson(
-                "/api/library/position",
-                book.pages && book.pages > 0
-                  ? { id: created.id, page: book.position, pages: book.pages }
-                  : { id: created.id, page: book.position },
-              );
-              stepState.position = true;
-            },
-          });
+        };
+        if (book.location) transfer("location", { location: book.location });
+        else if (book.position > 0) {
+          transfer("position", { page: book.position, ...(book.pages && book.pages > 0 ? { pages: book.pages } : {}) });
         }
-        if (book.progress > 0 && !stepState.progress) {
-          criticalTasks.push({
-            name: "progress",
-            run: async () => {
-              await this.apiJson("/api/library/progress", { id: created.id, progress: book.progress });
-              stepState.progress = true;
-            },
-          });
-        }
+        if (book.progress > 0) transfer("progress", { progress: book.progress });
         const doneAnns = new Set(stepState.annotations || []);
         for (const ann of annRes.marks || []) {
           if (ann.deleted || doneAnns.has(ann.id)) continue;

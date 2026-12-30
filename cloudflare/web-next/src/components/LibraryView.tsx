@@ -49,7 +49,6 @@ import {
   IconFilterSort,
   IconMore,
   IconNotes,
-  IconPlus,
   IconSearch,
 } from "./Icons";
 import { LibrarySheets } from "./LibrarySheets";
@@ -145,7 +144,7 @@ export function LibraryView(): JSX.Element {
   }, []);
 
   return (
-    <div class="pb-[calc(9.5rem+env(safe-area-inset-bottom,0px))] lg:pb-24">
+    <div>
       <input
         ref={fileInputRef}
         id="libraryFiles"
@@ -194,16 +193,16 @@ export function LibraryView(): JSX.Element {
         </div>
       </header>
 
-      <div class="max-w-6xl mx-auto px-4 lg:px-8 pt-3 pb-24 lg:pb-16 space-y-3">
-        {/* Reading Progress & Gamification Strip (Сегодня / Неделя / Месяц) */}
+      <div class="max-w-6xl mx-auto px-4 lg:px-8 pt-3 pb-4 space-y-3">
+        {/* Reading progress */}
         {subTab === "books" && allBooks.some((b) => !b.trashed) && !searchQuerySignal.value.trim() && !trashMode && (
           <section
             id="readingStatsBar"
             aria-label="Прогресс чтения"
-            class="rounded-[var(--radius-lg)] border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
+            class="rounded-[var(--radius-lg)] border px-3 py-1 flex flex-wrap items-center justify-between gap-2"
             style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
           >
-            <div class="flex items-center gap-4 min-w-0 flex-wrap">
+            <div class="flex items-center gap-2 sm:gap-4 min-w-0 flex-wrap">
               <div class="min-w-0">
                 <div class="text-base sm:text-lg font-bold leading-none tabular-nums" style={{ color: "var(--color-ink)" }}>
                   {readingStats.pagesRead}
@@ -235,36 +234,16 @@ export function LibraryView(): JSX.Element {
                 </>
               )}
             </div>
-            <div
-              class="inline-flex items-center p-0.5 rounded-full gap-0.5 shrink-0"
-              role="group"
+            <select
+              class="bb-stats-period"
               aria-label="Период статистики"
-              style={{ background: "color-mix(in srgb, var(--color-muted) 11%, transparent)" }}
+              value={statsPeriod}
+              onChange={(event) => setStatsPeriod(event.currentTarget.value as StatsPeriod)}
             >
-              {(
-                [
-                  ["today", "День"],
-                  ["week", "Неделя"],
-                  ["month", "Месяц"],
-                ] as const
-              ).map(([pid, plabel]) => (
-                <button
-                  key={pid}
-                  type="button"
-                  data-stats-period={pid}
-                  aria-pressed={statsPeriod === pid}
-                  class="px-2.5 min-h-[32px] rounded-full border-0 text-xs font-semibold cursor-pointer"
-                  style={{
-                    background: statsPeriod === pid ? "var(--color-surface)" : "transparent",
-                    color: statsPeriod === pid ? "var(--color-ink)" : "var(--color-muted)",
-                    boxShadow: statsPeriod === pid ? "var(--shadow-paper)" : "none",
-                  }}
-                  onClick={() => setStatsPeriod(pid)}
-                >
-                  {plabel}
-                </button>
-              ))}
-            </div>
+              <option value="today">День</option>
+              <option value="week">Неделя</option>
+              <option value="month">Месяц</option>
+            </select>
           </section>
         )}
 
@@ -300,7 +279,7 @@ export function LibraryView(): JSX.Element {
                       aria-label={`Продолжить: ${heroBook.title}`}
                       onClick={() => void openBookInReader(heroBook)}
                     >
-                      <BookCover book={heroBook} />
+                      <BookCover book={heroBook} showProgress={false} />
                     </button>
                     <div class="min-w-0 flex-1 space-y-2">
                       <div class="text-base sm:text-lg font-bold leading-snug line-clamp-2 break-words" style={{ color: "var(--color-ink)" }}>
@@ -324,7 +303,7 @@ export function LibraryView(): JSX.Element {
                       </div>
                       <button
                         type="button"
-                        class="bb-pill-btn bb-pill-btn-primary !min-h-[38px] text-xs px-4 mt-1"
+                        class="bb-pill-btn bb-pill-btn-primary text-xs px-4 mt-1"
                         onClick={() => void openBookInReader(heroBook)}
                       >
                         <span>Продолжить</span>
@@ -817,7 +796,7 @@ export function LibraryView(): JSX.Element {
                           onClick={() => void openBookInReader(book)}
                         >
                           <div class="w-12 shrink-0">
-                            <BookCover book={book} mini />
+                            <BookCover book={book} mini showProgress={false} />
                           </div>
                           <div class="min-w-0 flex-1 space-y-1">
                             <div class="text-sm font-semibold leading-snug line-clamp-2 break-words">
@@ -905,22 +884,6 @@ export function LibraryView(): JSX.Element {
             </div>
           </div>
         </div>
-      )}
-
-      {/* Messenger-style Floating Action Button (+) bottom-right — single Add trigger, zero duplicates */}
-      {subTab === "books" && !trashMode && (
-        <button
-          id="libraryAdd"
-          type="button"
-          class="bb-fab"
-          title="Добавить книгу"
-          aria-label="Добавить книгу"
-          onClick={() => {
-            activeSheetSignal.value = { type: "add" };
-          }}
-        >
-          <IconPlus class="w-6 h-6" />
-        </button>
       )}
 
       <LibrarySheets onPickFile={triggerFilePicker} />

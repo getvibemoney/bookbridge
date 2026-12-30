@@ -8,6 +8,12 @@ export function setTapZonesLocked(locked){
   try{localStorage.setItem(TAP_LOCK_KEY,locked?'1':'0');}catch{}
   document.documentElement.dataset.tapZonesLocked=locked?'true':'false';
 }
+export function tapDirection(clientX,edge){
+  const sheet=document.getElementById('viewerContainer');
+  const surface=sheet?.dataset.measure?sheet:document.getElementById('readingSurface');
+  const r=surface.getBoundingClientRect(),x=clientX-r.left;
+  return x<r.width*edge?-1:x>r.width*(1-edge)?1:0;
+}
 export async function install({addon,reader}){
   if(installed||!addon.enabled)return;installed=true;
   document.documentElement.dataset.tapZonesLocked=isTapZonesLocked()?'true':'false';
@@ -48,7 +54,7 @@ export async function install({addon,reader}){
     const release=e=>{
       const start=down;down=null;
       const pt=project(e),now=Date.now();
-      if(!start||start.id!==e.pointerId||e.button!==0||now-start.t>maxTime||Math.hypot(pt.x-start.x,pt.y-start.y)>maxMove)return;
+      if(e.defaultPrevented||!start||start.id!==e.pointerId||e.button!==0||now-start.t>maxTime||Math.hypot(pt.x-start.x,pt.y-start.y)>maxMove)return;
       if(window.__bbPinchEndAt&&now-window.__bbPinchEndAt<250)return;
       if(isTapZonesLocked())return;
       if(e.target.closest?.('a,button,input,textarea,select,[contenteditable],dialog,.selection-menu,.reader-bar,#readerProgress'))return;
@@ -56,8 +62,7 @@ export async function install({addon,reader}){
       let hasPopover=false;try{hasPopover=Boolean(window.frameElement?.ownerDocument?.getElementById('selectionPopover'));}catch{}
       if(hasPopover){clearPending();try{window.parent.postMessage({type:window.BookBridge.events.selection,clear:true},location.origin);}catch{}return;}
       if(!frame&&!viewport.contains(e.target))return;
-      const sheet=document.getElementById('viewerContainer'),r=(sheet?.dataset.measure?sheet:viewport).getBoundingClientRect(),x=pt.x-r.left;
-      const direction=x<r.width*edge?-1:x>r.width*(1-edge)?1:0;
+      const direction=tapDirection(pt.x,edge);
       if(!direction)return;
       const fire=()=>{
         if(hasAnySelection()||document.querySelector('dialog[open]')||isTapZonesLocked())return;
