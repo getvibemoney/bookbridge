@@ -43,6 +43,12 @@
     "provider": "offline",
     "source": "en",
     "target": "ru",
+    "cloud": {
+      "translator": "@cf/meta/m2m100-1.2b",
+      "fallback": "@cf/meta/llama-3.1-8b-instruct-fast",
+      "fallback_tokens": 1024,
+      "compatible_model": "gpt-4o-mini"
+    },
     "batch_chars": 6500,
     "workers": 3,
     "retries": 3,
@@ -1162,7 +1168,7 @@
         "font_size": "Размер текста",
         "fit_page": "Страница целиком",
         "fit_width": "По ширине",
-        "pixels": "пкс",
+        "pixels": "px",
         "indexing": "Готовлю переход по тексту…",
         "navigation_unavailable": "В книге нет текста для быстрого перехода",
         "state_error": "Не удалось загрузить настройки этой книги",
@@ -1352,6 +1358,9 @@
             "action": "Перевести",
             "error": "Не удалось передать выделенный текст",
             "too_long": "Выделите фрагмент до {count} знаков.",
+            "lookup": "Словарь",
+            "lookup_hint": "Запросить определение на dictionaryapi.dev",
+            "lookup_empty": "Определение недоступно",
             "panel_title": "Перевод фрагмента",
             "panel_source": "Оригинал",
             "panel_result": "Перевод",
@@ -1606,13 +1615,13 @@
             {
               "id": "book",
               "label": "Как в книге",
-              "stack": "Georgia, \"Times New Roman\", serif",
+              "stack": "Cambria, Georgia, \"Times New Roman\", serif",
               "force": false
             },
             {
               "id": "serif",
               "label": "С засечками",
-              "stack": "Charter, Georgia, Cambria, \"Times New Roman\", serif",
+              "stack": "Charter, Cambria, Georgia, \"Times New Roman\", serif",
               "force": true
             },
             {

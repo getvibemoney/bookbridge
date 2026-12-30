@@ -140,3 +140,24 @@ test('page preview: when the host content was replaced (error text, an image) th
  const rig=previewRig(),p=await rig.make();await p.show('a');rig.host.textContent='Preview unavailable';assert.equal(rig.host.querySelector('.reader-preview-sheet'),null);
  const sheet=await p.show('b');assert.equal(rig.host.contains(sheet),true,'a sheet outside the box cannot be seen');assert.equal(rig.host.querySelectorAll('.reader-preview-sheet').length,1);assert.deepEqual(rig.views[0].displays,['a','b']);assert.equal(rig.views.length,1,'the rendition itself is kept');
 }));
+
+test('zoom: a pause with both fingers down does not commit or lose the anchor',()=>fixture(async({w,d})=>{
+ const {createReaderZoom}=await load('zoom.mjs'),e=engine(),target=d.getElementById('target');
+ const commits=[];
+ const zoom=createReaderZoom({...e.options,onPinchEnd:(...args)=>commits.push(args)});
+ zoom.bind(target);
+ const touch=(name,points)=>{
+  const event=new w.Event(name,{cancelable:true,bubbles:true});
+  Object.defineProperty(event,'touches',{value:points.map(([clientX,screenX])=>({clientX,screenX,clientY:40,screenY:60}))});
+  target.dispatchEvent(event);
+ };
+ touch('touchstart',[[50,50],[150,150]]);
+ touch('touchmove',[[20,20],[180,180]]);
+ await tick(e.cfg.zoom.settle_ms+60);
+ assert.equal(e.log.settle,0);
+ assert.equal(commits.length,0);
+ touch('touchmove',[[60,40],[140,160]]);
+ touch('touchend',[]);
+ assert.deepEqual(commits,[[1.2,100,40]]);
+ assert.equal(zoom.pinching,false);
+}));

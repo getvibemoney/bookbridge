@@ -615,7 +615,7 @@ export function SettingsView(): JSX.Element {
                     id="aiModel"
                     type="text"
                     class="bb-field-input"
-                    placeholder="gpt-4o-mini"
+                    placeholder={BOOKBRIDGE_CONFIG.translation.cloud.compatible_model}
                     value={model}
                     onInput={(e) => setModel((e.target as HTMLInputElement).value)}
                   />

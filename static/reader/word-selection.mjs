@@ -55,7 +55,9 @@ export function wordAtPoint(doc, x, y) {
     text += n.data;
   }
   if (offset === undefined) return null;
-  const lang = node.parentElement.closest('[lang]')?.lang || doc.documentElement.lang;
+  const tagged = node.parentElement.closest('[lang]');
+  const layer = node.parentElement.closest(layers);
+  const lang = layer && !layer.contains(tagged) ? undefined : tagged?.lang;
   const span = segmentAt(text, offset, lang);
   if (!span) return null;
   const range = doc.createRange();

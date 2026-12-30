@@ -104,7 +104,7 @@ export async function openSelectionPanelModal(text: string, frame: HTMLIFrameEle
                 limit: BOOKBRIDGE_CONFIG.ui.quick_translation.max_chars || 800,
                 documentId: readingBookSignal.value?.id,
                 provider: ai?.provider || "workers_ai",
-                model: ai?.model || "@cf/meta/m2m100-1.2b",
+                model: ai?.model || BOOKBRIDGE_CONFIG.translation.cloud.translator,
                 providerLabel:
                   adapterSignal.value.mode === "local"
                     ? ai?.provider === "openai_compatible"

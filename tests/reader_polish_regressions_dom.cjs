@@ -172,6 +172,18 @@ test('pinch-to-zoom: never self-kills on mid-pinch location event, fires onPinch
       reset: () => { val = 18; },
     });
     const surface = d.getElementById('surface');
+    let queued;
+    const savedFrame = global.requestAnimationFrame;
+    try {
+      global.requestAnimationFrame = callback => { queued = callback; return 1; };
+      zoom.previewScale(surface, 1.1, 12, 23);
+      zoom.previewScale(surface, 1.7, 22, 33);
+      queued();
+      assert.equal(surface.style.transform, 'scale(1.7)', 'render most recent movement in the same frame');
+      assert.equal(surface.style.transformOrigin, '12px 23px', 'first origin remains fixed');
+    } finally {
+      global.requestAnimationFrame = savedFrame;
+    }
     zoom.bind(surface);
 
     const fireTouch = (type, touches) => {
@@ -196,6 +208,7 @@ test('pinch-to-zoom: never self-kills on mid-pinch location event, fires onPinch
     fireTouch('touchend', [{ clientX: 70, clientY: 200 }]);
     assert.equal(zoom.pinching, false);
     assert.equal(ended.length, 1, 'onPinchEnd must commit once when fingers lift');
+    assert.equal(surface.style.transform, '', 'release removes preview');
     assert.equal(zoom.recentlyPinched(250), true, 'post-pinch cooldown must activate');
 
     // Verify ancestor CSS scale(ratio) on iframe does NOT create exponential feedback loop
@@ -232,7 +245,7 @@ test('pinch-to-zoom: never self-kills on mid-pinch location event, fires onPinch
   for (const rel of ['static/reader/foliate-reader.mjs', 'static/reader/reader.mjs', 'static/reader/djvu-reader.mjs']) {
     const src = read(rel);
     assert.match(src, /onPinchEnd/, `${rel} must commit pinch on finger release`);
-    assert.match(src, /translate3d\(0,0,0\) scale/, `${rel} must use GPU transform preview during pinch`);
+    assert.match(src, /zoom\.previewScale\(/, 'all engines must use the shared gesture preview');
   }
 });
 

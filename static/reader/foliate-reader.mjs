@@ -352,14 +352,14 @@ try {
       return;
     }
 
-    const measureEm = Number(document.documentElement.dataset.readerMeasure) || 32;
-    const rawInline = Math.round(measureEm * font * (paper?.scale || 1));
-    const compact = innerWidth < 600;
-    const maxInline = compact ? innerWidth : Math.min(innerWidth, Math.max(520, rawInline));
-    const rawGapPct = Number(document.documentElement.dataset.readerMarginGap) || (compact ? 8 : 5);
-    const gapPct = compact ? Math.max(8, rawGapPct) : rawGapPct;
-    const rawPadPx = Number(document.documentElement.dataset.readerMarginPad) || (compact ? 18 : 24);
-    const padPx = compact ? Math.max(18, rawPadPx) : rawPadPx;
+    const appearance = cfg.addons.find(a => a.id === 'appearance');
+    const normal = appearance.margins.find(m => m.id === appearance.defaults.margin);
+    const {readerMeasure, readerMarginGap, readerMarginPad} = document.documentElement.dataset;
+    const measure = Number(readerMeasure ?? normal.measure_em);
+    const rawInline = Math.round(measure * font * (paper?.scale || 1));
+    const maxInline = Math.min(innerWidth, rawInline);
+    const gapPct = Number(readerMarginGap ?? normal.gap_pct);
+    const padPx = Number(readerMarginPad ?? normal.padding_px);
     const setAttr = (name, val) => {
       if (view.renderer.getAttribute(name) !== val) view.renderer.setAttribute(name, val);
     };
@@ -511,52 +511,21 @@ try {
     }
   };
 
-  // Reflowable text uses silky 60fps GPU scale preview during 2-finger pinch and commits one anchor-locked reflow on release.
   const reflowZoom = !fixedLayout;
-  let previewFont = font;
-  let pinchRaf = 0;
-  let pinchPreviewActive = false;
-  const clearPinchPreview = () => {
-    if (pinchRaf) {
-      cancelAnimationFrame(pinchRaf);
-      pinchRaf = 0;
-    }
-    if (!pinchPreviewActive) return;
-    pinchPreviewActive = false;
-    viewer.style.transform = '';
-    viewer.style.transformOrigin = '';
-    viewer.style.willChange = '';
-  };
   const zoom = createReaderZoom({
     reader: cfg,
     min: reflowZoom ? EP.font_min : cfg.zoom.min,
     max: reflowZoom ? EP.font_max : cfg.zoom.max,
-    current: () => (reflowZoom ? (pinchPreviewActive ? previewFont : font) : paper?.zoom || 1),
+    current: () => (reflowZoom ? font : paper?.zoom || 1),
     canWheel: () => (reflowZoom ? false : curMode === 'pages'),
     isEnabled: isZoomGesturesEnabled,
     formatHud: reflowZoom ? (v) => `${Math.round(v)} ${L.pixels}` : undefined,
     apply: (value, x, y) => {
       if (reflowZoom) {
-        previewFont = value;
         if (zoom.pinching) {
-          pinchPreviewActive = true;
-          const ratio = Math.max(0.5, Math.min(2.2, value / Math.max(1, font)));
-          const box = viewer.getBoundingClientRect();
-          const ox = Number.isFinite(x) ? Math.max(0, Math.min(box.width, x - box.left)) : box.width / 2;
-          const oy = Number.isFinite(y) ? Math.max(0, Math.min(box.height, y - box.top)) : box.height / 2;
-          if (!pinchRaf) {
-            pinchRaf = requestAnimationFrame(() => {
-              pinchRaf = 0;
-              if (!pinchPreviewActive) return;
-              viewer.style.willChange = 'transform';
-              // Lock horizontal origin to 50% so reflowable text scales centrally without drifting left/right during pinch.
-              viewer.style.transformOrigin = `50% ${oy}px`;
-              viewer.style.transform = `translate3d(0,0,0) scale(${ratio})`;
-            });
-          }
+          zoom.previewScale(viewer, value / font, x, y);
           return;
         }
-        clearPinchPreview();
         setFont(Math.round(value));
         return;
       }
@@ -564,24 +533,12 @@ try {
       paper.zoomTo(value, x, y);
       syncTouch();
     },
-    onPinchEnd: (value) => {
-      if (!reflowZoom) return;
-      const target = Math.round(value);
-      clearPinchPreview();
-      previewFont = target;
-      setFont(target);
+    onPinchEnd: value => {
+      if (reflowZoom) setFont(Math.round(value));
+      else savePaperZoom();
     },
-    settle: () => {
-      if (reflowZoom && pinchPreviewActive) {
-        const target = Math.round(previewFont);
-        clearPinchPreview();
-        setFont(target);
-        return;
-      }
-      if (!reflowZoom && paper) session.set('zoom', Math.round(paper.zoom * 100) / 100);
-    },
+    settle: savePaperZoom,
     reset: () => {
-      clearPinchPreview();
       if (reflowZoom) {
         resetView();
         return;
@@ -592,6 +549,9 @@ try {
       syncTouch();
     },
   });
+  function savePaperZoom() {
+    if (!reflowZoom && paper) session.set('zoom', Math.round(paper.zoom * 100) / 100);
+  }
   zoom.bind($('readingSurface'));
 
   const isPerBookOverride = () => document.documentElement.dataset.readerBookOverride === 'true';

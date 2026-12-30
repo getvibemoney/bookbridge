@@ -1,3 +1,5 @@
+import { translatorKeyError } from "../../shared/translator";
+import { BOOKBRIDGE_CONFIG } from "../generated/config";
 import type { AppEnv } from "../env";
 import { decryptSecret } from "../core/crypto";
 
@@ -16,8 +18,7 @@ export interface TranslateResponse {
   note: string;
 }
 
-const M2M_MODEL = "@cf/meta/m2m100-1.2b";
-const LLM_FALLBACK_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
+const cloud = BOOKBRIDGE_CONFIG.translation.cloud;
 
 function isAllowedExternalUrl(raw: string): boolean {
   try {
@@ -67,7 +68,7 @@ async function callOpenAiCompatible(
     },
     signal: AbortSignal.timeout(25_000),
     body: JSON.stringify({
-      model: model || "gpt-4o-mini",
+      model,
       temperature: 0.2,
       messages: [
         { role: "system", content: buildSystemPrompt(source, target) },
@@ -114,16 +115,18 @@ export async function translateText(
     .first<{ provider: string; baseUrl: string; model: string; apiKeyEnc: string }>();
 
   let translation = "";
-  let usedModel = M2M_MODEL;
+  let usedModel: string = cloud.translator;
   const warnings: string[] = [];
 
-  if (cfg && cfg.provider === "openai_compatible" && cfg.baseUrl && cfg.apiKeyEnc) {
+  if (cfg?.provider === "openai_compatible") {
+    const error = translatorKeyError(cfg.provider, cfg.baseUrl, cfg.baseUrl, Boolean(cfg.apiKeyEnc), undefined);
+    if (error) throw new Error(error);
     if (!isAllowedExternalUrl(cfg.baseUrl)) {
       throw new Error("Invalid custom provider URL (HTTPS public host required).");
     }
     const apiKey = await decryptSecret(env.BETTER_AUTH_SECRET, cfg.apiKeyEnc);
     if (!apiKey) throw new Error("Custom provider API key is missing.");
-    usedModel = cfg.model || "openai-compatible";
+    usedModel = cfg.model || cloud.compatible_model;
     translation = await callOpenAiCompatible(cfg.baseUrl, apiKey, usedModel, req.source, req.target, clean);
   } else {
     if (!env.AI) {
@@ -134,7 +137,7 @@ export async function translateText(
       usedModel = "identity";
     } else {
       try {
-        const res = (await env.AI.run(M2M_MODEL, {
+        const res = (await env.AI.run(cloud.translator, {
           text: clean,
           source_lang: req.source,
           target_lang: req.target,
@@ -144,15 +147,15 @@ export async function translateText(
         translation = "";
       }
       if (!translation) {
-        usedModel = LLM_FALLBACK_MODEL;
+        usedModel = cloud.fallback;
         const res = (await (env.AI as unknown as {
           run(model: string, input: unknown): Promise<{ response?: string }>;
-        }).run(LLM_FALLBACK_MODEL, {
+        }).run(cloud.fallback, {
           messages: [
             { role: "system", content: buildSystemPrompt(req.source, req.target) },
             { role: "user", content: `<text>\n${clean}\n</text>` },
           ],
-          max_tokens: 1024,
+          max_tokens: cloud.fallback_tokens,
         })) as { response?: string };
         translation = (res?.response ?? "").trim();
       }

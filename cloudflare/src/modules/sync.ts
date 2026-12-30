@@ -1,3 +1,4 @@
+import { translatorKeyError } from "../../shared/translator";
 import type { AppEnv } from "../env";
 import { BOOKBRIDGE_CONFIG } from "../generated/config";
 import { encryptSecret, generatePatToken } from "../core/crypto";
@@ -241,9 +242,11 @@ export async function handleSyncAndCloudRoutes(
       }
 
       const existing = await db
-        .prepare("SELECT api_key_enc AS apiKeyEnc FROM user_ai_config WHERE user_id = ?")
+        .prepare("SELECT base_url AS baseUrl, api_key_enc AS apiKeyEnc FROM user_ai_config WHERE user_id = ?")
         .bind(userId)
-        .first<{ apiKeyEnc: string }>();
+        .first<{ baseUrl: string; apiKeyEnc: string }>();
+      const error = translatorKeyError(provider, baseUrl, existing?.baseUrl, Boolean(existing?.apiKeyEnc), rawKey);
+      if (error) return fail(error);
 
       let keyEnc = existing?.apiKeyEnc ?? "";
       if (rawKey !== undefined) {

@@ -11,8 +11,8 @@ const compiled = new Map();
 
 function compile(id) {
   if (compiled.has(id)) return compiled.get(id);
-  const base = id.startsWith('worker/') ? path.resolve(__dirname, '../../cloudflare/src') : root;
-  const name = base === root ? id : id.slice('worker/'.length);
+  const base = id.startsWith('shared/') ? path.resolve(__dirname, '../../cloudflare') : id.startsWith('worker/') ? path.resolve(__dirname, '../../cloudflare/src') : root;
+  const name = id.replace(/^worker\//, '');
   const file = ['.ts', '.tsx'].map(ext => path.join(base, name + ext)).find(p => fs.existsSync(p));
   if (!file || !file.startsWith(base + path.sep)) throw Error('Missing application module: ' + id);
   const result = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
@@ -53,6 +53,7 @@ function fixture() {
     ['lib/format-converter', {}], ['lib/cover-extractor', {}], ['adapters/storage/local-trainer', {}],
   ]);
   function load(id) {
+    id = id.replace(/^(?:\.\.\/){1,2}shared\//, 'shared/');
     if (modules.has(id)) return modules.get(id);
     const exports = {};
     modules.set(id, exports);

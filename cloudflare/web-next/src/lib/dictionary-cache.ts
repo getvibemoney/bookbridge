@@ -12,15 +12,6 @@ export interface DictionaryEntry {
   example: string;
 }
 
-function hashText(str: string): string {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(16);
-}
-
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 function openCacheDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
@@ -43,7 +34,7 @@ function openCacheDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
-async function idbRead<T>(store: string, key: string): Promise<T | null> {
+async function idbRead<T>(store: string, key: IDBValidKey): Promise<T | null> {
   const db = await openCacheDb();
   if (!db) return null;
   return new Promise((resolve) => {
@@ -58,7 +49,7 @@ async function idbRead<T>(store: string, key: string): Promise<T | null> {
   });
 }
 
-async function idbWrite(store: string, key: string, value: unknown): Promise<void> {
+async function idbWrite(store: string, key: IDBValidKey, value: unknown): Promise<void> {
   const db = await openCacheDb();
   if (!db) return;
   try {
@@ -122,10 +113,12 @@ export async function translateCached(
   text: string,
   source: string,
   target: string,
+  providerKey: string,
   probeFn: (payload: { text: string; source?: string; target?: string }) => Promise<{ translation: string; model: string }>,
 ): Promise<{ translation: string; model: string; cached: boolean }> {
   const clean = text.trim();
-  const cacheKey = `${source}:${target}:${hashText(clean)}`;
+  const input = new TextEncoder().encode(JSON.stringify([providerKey, source, target, clean]));
+  const cacheKey = await crypto.subtle.digest("SHA-256", input);
   const hit = await idbRead<{ translation: string; model: string }>(STORE_TRANS, cacheKey);
   if (hit?.translation) {
     return { translation: hit.translation, model: hit.model || "Кэш", cached: true };

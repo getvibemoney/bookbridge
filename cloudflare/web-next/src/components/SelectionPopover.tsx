@@ -8,6 +8,7 @@ import {
   adapterSignal,
   aiConfigSignal,
   modeSignal,
+  userSignal,
   readingBookSignal,
   showToast,
   trainerRevisionSignal,
@@ -46,6 +47,7 @@ export function SelectionPopover({
   onClose: () => void;
 }): JSX.Element {
   const [dict, setDict] = useState<DictionaryEntry | null>(null);
+  const [lookup, setLookup] = useState<"idle" | "loading" | "done">("idle");
   const [translation, setTranslation] = useState("");
   const [transModel, setTransModel] = useState("");
   const [transErr, setTransErr] = useState("");
@@ -58,6 +60,7 @@ export function SelectionPopover({
 
   const ai = aiConfigSignal.value;
   const mode = modeSignal.value;
+  const providerKey = JSON.stringify([mode, userSignal.value?.id, ai?.provider, ai?.baseUrl, ai?.model, BOOKBRIDGE_CONFIG.translation.cloud]);
   const hasTranslator = mode === "cloud" || Boolean(ai?.baseUrl && ai?.hasApiKey);
   const sourceLang = payload.lang?.split(/[-_]/)[0] || ai?.sourceLang || BOOKBRIDGE_CONFIG.translation.source;
   const targetLang = ai?.targetLang || BOOKBRIDGE_CONFIG.translation.target;
@@ -71,9 +74,7 @@ export function SelectionPopover({
     const reqId = ++reqIdRef.current;
 
     let alive = true;
-    void lookupDictionary(payload.text, sourceLang).then((entry) => {
-      if (alive && entry) setDict(entry);
-    });
+    setLookup("idle");
 
     if (!hasTranslator) {
       setTranslating(false);
@@ -81,7 +82,7 @@ export function SelectionPopover({
       translationPromiseRef.current = null;
     } else {
       setTranslating(true);
-      const pending = translateCached(payload.text, sourceLang, targetLang, (p) =>
+      const pending = translateCached(payload.text, sourceLang, targetLang, providerKey, (p) =>
         adapterSignal.value.probeTranslation(p),
       )
         .then((res) => {
@@ -112,7 +113,7 @@ export function SelectionPopover({
         // Ignore TTS cancel errors.
       }
     };
-  }, [payload.text, payload.anchor?.scope, payload.anchor?.start, bookId, hasTranslator, sourceLang, targetLang]);
+  }, [payload.text, payload.anchor?.scope, payload.anchor?.start, bookId, hasTranslator, sourceLang, targetLang, providerKey]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -273,6 +274,19 @@ export function SelectionPopover({
             )}
           </div>
 
+          {sourceLang === "en" && !/\s/.test(payload.text) && !dict?.definition && (
+            <button type="button" class="bb-pill-btn bb-pill-btn-soft" title={SELECTION_LABELS.lookup_hint}
+              disabled={lookup !== "idle"} onClick={async () => {
+                const id = reqIdRef.current;
+                setLookup("loading");
+                const entry = await lookupDictionary(payload.text, sourceLang);
+                if (id !== reqIdRef.current) return;
+                setDict(entry);
+                setLookup("done");
+              }}>
+              {lookup === "idle" ? SELECTION_LABELS.lookup : lookup === "loading" ? BOOKBRIDGE_CONFIG.ui.copy.loading : SELECTION_LABELS.lookup_empty}
+            </button>
+          )}
           {dict?.definition && (
             <p class="mt-1 mb-0 text-xs leading-relaxed" style={{ color: "var(--color-muted)" }}>
               {dict.partOfSpeech ? <em class="mr-1">{dict.partOfSpeech}.</em> : null}

@@ -1,3 +1,4 @@
+import { translatorKeyError } from "../../../../shared/translator";
 import { parseReaderMark } from "../../lib/reader-mark";
 // Local-First StorageAdapter backed by OPFS (binary files) + IndexedDB (metadata, state, annotations, FSRS).
 // Works 100% free and offline without any server account.
@@ -433,7 +434,9 @@ export class LocalOpfsAdapter implements StorageAdapter {
     targetLang: string;
     apiKey?: string;
   }): Promise<AiConfigState> {
-    const prev = (await idbGet<{ apiKey?: string }>(STORES.KV, "ai_config")) ?? {};
+    const prev = (await idbGet<{ apiKey?: string; baseUrl?: string }>(STORES.KV, "ai_config")) ?? {};
+    const error = translatorKeyError(payload.provider, payload.baseUrl, prev.baseUrl, Boolean(prev.apiKey), payload.apiKey);
+    if (error) throw new Error(error);
     const apiKey = payload.apiKey !== undefined ? payload.apiKey : prev.apiKey || "";
     await idbPut(
       STORES.KV,
@@ -476,7 +479,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
           authorization: `Bearer ${saved.apiKey}`,
         },
         body: JSON.stringify({
-          model: saved.model || "gpt-4o-mini",
+          model: saved.model || BOOKBRIDGE_CONFIG.translation.cloud.compatible_model,
           temperature: 0.1,
           messages: [
             {
@@ -492,7 +495,7 @@ export class LocalOpfsAdapter implements StorageAdapter {
       const translation = data.choices?.[0]?.message?.content?.trim() || "";
       return {
         translation,
-        model: saved.model || "openai_compatible",
+        model: saved.model || BOOKBRIDGE_CONFIG.translation.cloud.compatible_model,
         seconds: Number(((performance.now() - started) / 1000).toFixed(2)),
       };
     }

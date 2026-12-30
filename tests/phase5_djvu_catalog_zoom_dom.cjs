@@ -930,6 +930,7 @@ test('floating selection-menu shows on selection, Translate posts to host, locat
   });
 
   const p = d.querySelector('.textLayer p');
+  d.documentElement.lang = 'ru';
   const sheet = d.getElementById('viewerContainer');
   sheet.dataset.measure = 'screen';
   sheet.getBoundingClientRect = () => ({left: 0, width: 400});
@@ -954,6 +955,7 @@ test('floating selection-menu shows on selection, Translate posts to host, locat
   tap(200);
   assert.equal(posted.at(-1).text, 'Hello', 'empty touchend must not dismiss the translation');
   assert.equal(posted.at(-1).anchor.quote, 'Hello');
+  assert.equal(posted.at(-1).lang, undefined, 'PDF does not inherit the Russian UI language');
   d.documentElement.dataset.tapZonesLocked = 'true';
   tap(10);
   assert.equal(posted.length, 2, 'disabling page turns makes edge words available');

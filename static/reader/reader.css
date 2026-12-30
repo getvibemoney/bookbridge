@@ -164,16 +164,18 @@ html[data-reader-focus=true][data-reader-chrome=hidden][data-reader-keep-progres
 }
 @media (prefers-reduced-motion: reduce) { .reader-bar, .reader-head, .reader-controls { transition: none; } }
 /* 4 Vertical Swipe Sliders & Contents Hub inside Sheets */
-#readerAppearance > .dialog-content { gap: var(--space-2); }
 #readerAppearance .reader-setting { gap: var(--space-1); padding: var(--space-2) var(--space-3); }
-#readerAppearance .reader-choices:has(.reader-swatch) { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-#readerAppearance .reader-choices:has(.reader-swatch) button { flex: 0 0 auto; min-width: 76px; }
-#readerAppearance .reader-choices:not(:has(.reader-swatch)) { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-#readerAppearance .reader-choices:not(:has(.reader-swatch)) button { flex: 0 0 auto; white-space: nowrap; }
+#readerAppearance > .dialog-content { gap: var(--space-2); grid-auto-rows: max-content; grid-template-columns: minmax(0, 1fr); }
+#readerAppearance [data-choice=font] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#readerAppearance .reader-choices button { min-height: var(--control-height); }
+.reader-slider-value { font-size: var(--font-size-small); font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  #readerAppearance .reader-vslider-fill { transition: none; }
+}
 .reader-vsliders { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); padding: var(--space-1) 0; }
 .reader-vslider-card { display: flex; flex-direction: column; align-items: center; gap: var(--space-1); }
 .reader-vslider-card[data-disabled=true] { opacity: .45; }
-.reader-vslider-track { position: relative; width: 100%; height: 82px; border-radius: var(--radius-lg); background: color-mix(in srgb, var(--color-muted) 14%, var(--color-surface)); border: 1px solid var(--color-border); overflow: hidden; cursor: ns-resize; touch-action: none; display: flex; align-items: flex-end; justify-content: center; user-select: none; -webkit-user-select: none; }
+.reader-vslider-track { position: relative; width: 100%; height: calc(var(--control-height) + var(--space-7)); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--color-muted) 14%, var(--color-surface)); border: 1px solid var(--color-border); overflow: hidden; cursor: ns-resize; touch-action: none; display: flex; align-items: flex-end; justify-content: center; user-select: none; -webkit-user-select: none; }
 .reader-vslider-fill { position: absolute; inset-inline: 0; bottom: 0; background: var(--color-primary); opacity: .28; pointer-events: none; transition: height 40ms linear; }
 .reader-vslider-icon { position: relative; z-index: 1; padding-bottom: var(--space-2); font-size: var(--font-size-small); font-weight: 700; color: var(--color-ink); pointer-events: none; display: inline-flex; align-items: center; justify-content: center; }
 .reader-vslider-icon .ui-icon { width: 18px; height: 18px; }

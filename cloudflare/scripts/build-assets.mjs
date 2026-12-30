@@ -339,6 +339,7 @@ function main() {
     translation: {
       source: CONFIG.translation.source,
       target: CONFIG.translation.target,
+      cloud: CONFIG.translation.cloud,
     },
     trainer: CONFIG.trainer,
     ui: {

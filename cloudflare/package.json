@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.0.0",
-    "@preact/preset-vite": "^2.10.6",
+    "@prefresh/vite": "^2.4.12",
     "@tailwindcss/vite": "^4.3.5",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.8.0",

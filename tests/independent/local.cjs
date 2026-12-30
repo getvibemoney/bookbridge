@@ -212,3 +212,41 @@ test('IDB transaction abort after enqueue rejects file save', { timeout: 1000 },
   };
   await assert.rejects(new OpfsFileStore().putFile('blocked.txt', new Blob([original])), /abort/i);
 });
+
+test('translation | credentials are scoped to one API endpoint', async t => {
+  const { f, app } = setup();
+  t.after(f.close);
+  const settings = { provider: 'openai_compatible', baseUrl: 'https://first.example/v1', model: 'test', sourceLang: 'en', targetLang: 'ru' };
+  await app.saveAiConfig({ ...settings, apiKey: 'example' });
+  await app.saveAiConfig({ ...settings, model: 'updated' });
+  const changed = { ...settings, baseUrl: 'https://second.example/v1' };
+  await assert.rejects(app.saveAiConfig(changed), /API-ключ/);
+  assert.equal((await app.saveAiConfig({ ...changed, apiKey: 'different' })).baseUrl, changed.baseUrl);
+});
+
+test('translation | a cached result cannot cross provider boundaries', async t => {
+  const {f} = setup();
+  t.after(f.close);
+  const {translateCached} = f.load('lib/dictionary-cache');
+  let count = 0;
+  const translate = provider => translateCached('Library','en','ru',provider,async () => ({
+    translation:'result '+(++count), model:provider,
+  }));
+  assert.equal((await translate('a')).translation,'result 1');
+  assert.equal((await translate('a')).cached,true);
+  assert.equal((await translate('b')).translation,'result 2');
+});
+
+test('translation | incomplete custom configuration never sends the text to Workers AI', async t => {
+  const f = fixture();
+  t.after(f.close);
+  f.stub('worker/core/crypto', {});
+  const {translateText} = f.load('worker/adapters/translate');
+  const db = { prepare: () => ({bind: () => ({first: async () => ({
+    provider:'openai_compatible', baseUrl:'https://provider.example', apiKeyEnc:'',
+  })})}) };
+  let calls = 0;
+  const env = {DB: db, AI: {run: async () => {calls++;}}};
+  await assert.rejects(translateText(env,'reader',{text:'Library',source:'en',target:'ru'}), /API-ключ/);
+  assert.equal(calls,0);
+});

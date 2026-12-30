@@ -131,7 +131,7 @@ export async function install({addon,reader}){
   }
   function section(label,control){const row=make('div',null,'reader-setting');row.setAttribute('role','group');row.setAttribute('aria-label',label);row.append(make('span',label,'reader-setting-label'),control);return row;}
   function choices(key,label,decorate){
-    const node=make('div',null,'reader-choices');
+    const node=make('div',null,'reader-choices');node.dataset.choice=key;
     const fill=()=>node.replaceChildren(...catalog[key].map(row=>{const b=make('button',row.label);b.type='button';b.dataset.value=row.id;decorate?.(b,row);b.onclick=()=>row.prepare?row.prepare().then(()=>change(key,row.id),()=>{status.textContent=L.error;status.hidden=false;}):change(key,row.id);return b;}));
     fill();groups.push({key,node,fill});return section(label,node);
   }
@@ -139,7 +139,7 @@ export async function install({addon,reader}){
 
   // Vertical visual swipe sliders grid (Размер / Поля / Строки / Яркость).
   const vSliders=make('div',null,'reader-vsliders');vSliders.setAttribute('role','group');vSliders.setAttribute('aria-label',L.open);
-  function makeVSlider({id,iconText,iconName,label,disabled=false,getRatio,setRatio,stepBy}){
+  function makeVSlider({id,iconText,iconName,label,disabled=false,getRatio,setRatio,stepBy,describe}){
     const card=make('div',null,'reader-vslider-card');if(disabled)card.dataset.disabled='true';
     const track=make('div',null,'reader-vslider-track');track.id=id;
     track.setAttribute('role','slider');track.setAttribute('aria-label',label);track.tabIndex=disabled?-1:0;
@@ -149,14 +149,20 @@ export async function install({addon,reader}){
     if(iconName&&window.BookBridge.icon){try{const b=make('span');window.BookBridge.icon(b,iconName,label);b.classList.remove('icon-button');glyph.replaceChildren(...b.childNodes);}catch{}}
     track.append(fill,glyph);
     const caption=make('span',label,'reader-vslider-label');
-    card.append(track,caption);
+    const output=make('span',null,'reader-slider-value');
+    track.setAttribute('aria-orientation','vertical');
+    track.setAttribute('aria-disabled',String(disabled));
+    card.append(track,caption,output);
     const updateVisual=()=>{
       const r=Math.max(0,Math.min(1,getRatio()));
       fill.style.height=`${Math.round(r*100)}%`;
       track.setAttribute('aria-valuenow',String(Math.round(r*100)));
+      output.textContent=disabled?'':describe();
+      track.setAttribute('aria-valuetext',output.textContent);
     };
     sliderSyncs.push(updateVisual);
     if(!disabled){
+      let pending=0;
       const applyFromY=clientY=>{
         const rect=track.getBoundingClientRect();
         if(!rect.height)return;
@@ -164,7 +170,16 @@ export async function install({addon,reader}){
         setRatio(r);updateVisual();
       };
       track.addEventListener('pointerdown',e=>{e.preventDefault();try{track.setPointerCapture(e.pointerId);}catch{}applyFromY(e.clientY);});
-      track.addEventListener('pointermove',e=>{if(e.buttons>0||e.pointerType==='touch')applyFromY(e.clientY);});
+      track.addEventListener('pointermove',e=>{
+        if(!track.hasPointerCapture(e.pointerId))return;
+        cancelAnimationFrame(pending);
+        pending=requestAnimationFrame(()=>applyFromY(e.clientY));
+      });
+      track.addEventListener('pointercancel',()=>cancelAnimationFrame(pending));
+      track.addEventListener('pointerup',e=>{
+        cancelAnimationFrame(pending);
+        if(track.hasPointerCapture(e.pointerId))applyFromY(e.clientY);
+      });
       track.addEventListener('keydown',e=>{
         if(e.key==='ArrowUp'||e.key==='ArrowRight'){e.preventDefault();stepBy(1);updateVisual();}
         else if(e.key==='ArrowDown'||e.key==='ArrowLeft'){e.preventDefault();stepBy(-1);updateVisual();}
@@ -184,13 +199,12 @@ export async function install({addon,reader}){
     const sel=document.getElementById('zoom');if(!sel||sel.options.length<2)return 0.5;
     const idx=Math.max(0,sel.selectedIndex);return idx/Math.max(1,sel.options.length-1);
   };
-  let lastZoomTrigger=0;
   makeVSlider({
     id:'vsliderSize',iconText:'Aa',label:L.size,
+    describe:()=>value.textContent,
     getRatio:zoomRatio,
     setRatio:r=>{
       const sel=document.getElementById('zoom');if(!sel||sel.options.length<2)return;
-      const now=Date.now();if(now-lastZoomTrigger<50)return;lastZoomTrigger=now;
       const idx=Math.max(0,Math.min(sel.options.length-1,Math.round(r*(sel.options.length-1))));
       if(sel.selectedIndex!==idx){sel.selectedIndex=idx;sel.dispatchEvent(new Event('change'));readSize();}
     },
@@ -199,18 +213,21 @@ export async function install({addon,reader}){
   const mRows=catalog.margin,sRows=catalog.spacing;
   makeVSlider({
     id:'vsliderMargin',iconName:'notes',label:L.margin,disabled:!reflowable,
+    describe:()=>pick('margin',values.margin).label,
     getRatio:()=>Math.max(0,mRows.findIndex(r=>r.id===values.margin))/Math.max(1,mRows.length-1),
     setRatio:r=>{if(reflowable)change('margin',mRows[Math.round(r*(mRows.length-1))].id);},
     stepBy:d=>{if(reflowable){const i=Math.max(0,Math.min(mRows.length-1,mRows.findIndex(r=>r.id===values.margin)+d));change('margin',mRows[i].id);}},
   });
   makeVSlider({
     id:'vsliderSpacing',iconName:'toc',label:L.spacing,disabled:!reflowable,
+    describe:()=>pick('spacing',values.spacing).label,
     getRatio:()=>Math.max(0,sRows.findIndex(r=>r.id===values.spacing))/Math.max(1,sRows.length-1),
     setRatio:r=>{if(reflowable)change('spacing',sRows[Math.round(r*(sRows.length-1))].id);},
     stepBy:d=>{if(reflowable){const i=Math.max(0,Math.min(sRows.length-1,sRows.findIndex(r=>r.id===values.spacing)+d));change('spacing',sRows[i].id);}},
   });
   makeVSlider({
     id:'vsliderBrightness',iconName:'brightness',label:L.brightness||'Яркость',
+    describe:()=>Math.round(brightness*100)+'%',
     getRatio:()=>(brightness-brightCfg.min)/Math.max(0.05,brightCfg.max-brightCfg.min),
     setRatio:r=>applyBrightness(brightCfg.min+r*(brightCfg.max-brightCfg.min)),
     stepBy:d=>applyBrightness(brightness+d*brightCfg.step),
@@ -261,9 +278,9 @@ export async function install({addon,reader}){
     quickTiles.append(biTile);
   }
 
-  body.append(status,choices('theme',L.theme,swatch));
-  if(reflowable)body.append(choices('font',L.font));
-  body.append(vSliders,quickTiles,section(L.sheet,sheet));
+  body.append(status,vSliders,choices('theme',L.theme,swatch));
+  if(reflowable)body.append(choices('font',L.font,(b,row)=>{if(!row.face)b.style.fontFamily=row.stack;}));
+  body.append(quickTiles,section(L.sheet,sheet));
   const more=make('details',null,'reader-more-settings');
   const moreSummary=make('summary',reflowable?(L.more_settings||'Точная типографика и навигация'):(L.more_settings_fixed||'Дополнительные настройки'),'reader-more-summary');
   const moreBody=make('div',null,'reader-more-body');

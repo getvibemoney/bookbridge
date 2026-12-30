@@ -126,7 +126,11 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
     const ctx=contextFromRange(snap.range,snap.root,reader.gestures?.context_chars,around);
     if(ctx)msg.context=ctx;
     if(lastLocation)msg.position=lastLocation;
-    const lang=snap.lang||snap.root?.ownerDocument?.documentElement?.lang||'';if(lang)msg.lang=lang;
+    // The shell's language describes controls, not a PDF or DjVu text layer.
+    const tagged=snap.range?.startContainer?.parentElement?.closest('[lang]');
+    const lang=tagged && snap.root?.contains(tagged) ? tagged.lang :
+      snap.frame ? snap.lang||snap.root?.ownerDocument?.documentElement?.lang : '';
+    if(lang)msg.lang=lang;
     if(snap.mode)msg.mode=snap.mode;
     return msg;
   }
