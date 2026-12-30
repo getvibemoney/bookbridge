@@ -2614,6 +2614,7 @@
         "files": [
           "bookbridge/reader_books.py",
           "static/reader/index.html",
+          "static/reader/boot-theme.js",
           "static/reader/reader.css",
           "static/reader/ui.mjs",
           "static/reader/annotation-manager.mjs",

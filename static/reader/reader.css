@@ -4,7 +4,8 @@ html[data-reader-dark=true] { --overlayer-highlight-opacity: 0.34; --overlayer-h
 html, body { height: 100%; background: var(--reader-desk, var(--color-background)); -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
 html[data-reader-booting=true], html[data-reader-booting=true] body { background: var(--color-surface, var(--reader-desk, var(--color-background))); }
 html:is([data-reader-engine=epub],[data-reader-engine=foliate]):has(#viewerContainer[data-paper=screen]:not([data-measure])), html:is([data-reader-engine=epub],[data-reader-engine=foliate]):has(#viewerContainer[data-paper=screen]:not([data-measure])) body { background: var(--color-surface); }
-#readerLoadingBar { position: fixed; top: var(--safe-top); left: 0; right: 0; height: 2px; z-index: 30; pointer-events: none; opacity: 0; background: linear-gradient(90deg, transparent, var(--color-primary, #2563eb), transparent); background-size: 50% 100%; transition: opacity 150ms ease; }
+#readerLoadingBar { position: fixed; top: var(--safe-top); left: 0; right: 0; height: 2px; z-index: 30; pointer-events: none; opacity: 0;
+  background: linear-gradient(90deg, transparent, var(--color-primary), transparent); background-size: 50% 100%; transition: opacity 150ms ease; }
 html[data-reader-loading=true] #readerLoadingBar { opacity: 0.85; animation: bb-load-slide 1.1s ease-in-out infinite; }
 @keyframes bb-load-slide { from { background-position: -50% 0; } to { background-position: 150% 0; } }
 html[data-reader-booting=true] #viewer { opacity: 0; }
