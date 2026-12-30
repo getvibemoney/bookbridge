@@ -1,3 +1,4 @@
+import {snapFrame} from './zoom.mjs';
 import {tapDirection} from './navigation.mjs';
 // A browser Range is the only source of offsets. Keep the original Unicode and inline markup.
 const controls = 'a,button,input,select,textarea,[contenteditable],dialog,.selection-menu,.reader-bar,#readerProgress';
@@ -32,10 +33,18 @@ export function segmentAt(text, offset, language) {
   return {start, end};
 }
 
-export function wordAtPoint(doc, x, y) {
+export function caretAtPoint(doc, x, y) {
   const pos = doc.caretPositionFromPoint?.(x,y);
-  const caret = pos ? null : doc.caretRangeFromPoint?.(x,y);
-  const node = pos?.offsetNode ?? caret?.startContainer;
+  if (!pos) return doc.caretRangeFromPoint?.(x,y);
+  const range = doc.createRange();
+  range.setStart(pos.offsetNode, pos.offset);
+  range.collapse(true);
+  return range;
+}
+
+export function wordAtPoint(doc, x, y) {
+  const caret = caretAtPoint(doc, x, y);
+  const node = caret?.startContainer;
   if (node?.nodeType !== 3 || node.parentElement?.closest(controls)) return null;
   const root = node.parentElement.closest(block) || doc.body;
   const walker = doc.createTreeWalker(root, 5); // SHOW_ELEMENT | SHOW_TEXT
@@ -50,7 +59,7 @@ export function wordAtPoint(doc, x, y) {
       continue;
     }
     if (n.parentElement.closest(controls + ',.bb-bi-translation')) continue;
-    if (n === node) offset = text.length + (pos?.offset ?? caret.startOffset);
+    if (n === node) offset = text.length + caret.startOffset;
     nodes.push({node:n, at:text.length});
     text += n.data;
   }
@@ -105,9 +114,8 @@ export function bindWordInput(doc, frame, gestures, preference, translate) {
     if (window.__bbPinchEndAt && Date.now()-window.__bbPinchEndAt < gestures.double_click_ms) return;
     if (window.frameElement?.ownerDocument.getElementById('selectionPopover')) return;
     if (!hold) {
-      const rect = frame?.getBoundingClientRect();
-      const scale = rect && frame.offsetWidth ? rect.width/frame.offsetWidth : 1;
-      const x = e.clientX * scale + (rect?.left || 0);
+      const {left, k} = snapFrame(frame);
+      const x = e.clientX * k + left;
       if (document.documentElement.dataset.tapZonesLocked !== 'true' && tapDirection(x,gestures.edge_fraction)) return;
     }
     const hit = wordAtPoint(doc,e.clientX,e.clientY);

@@ -1,7 +1,8 @@
 import { openReaderSession } from './session.mjs';
 import { fetchBookCached } from './book-cache.mjs';
 import { configureReaderPaper } from './paper.mjs';
-import { createReaderZoom } from './zoom.mjs';
+import { caretAtPoint } from './word-selection.mjs';
+import { createReaderZoom, snapFrame } from './zoom.mjs';
 import { liftBackdrops } from './backdrops.mjs';
 import {
   setupReaderUI,
@@ -533,9 +534,21 @@ try {
       paper.zoomTo(value, x, y);
       syncTouch();
     },
-    onPinchEnd: value => {
-      if (reflowZoom) setFont(Math.round(value));
-      else savePaperZoom();
+    onPinchEnd: (value, x, y) => {
+      if (!reflowZoom) return savePaperZoom();
+      const next = Math.round(value);
+      if (next === font) return;
+      // Foliate reuses its anchor when repaginating. Keep the touched line on the new page.
+      if (curMode === 'pages') {
+        const doc = view.renderer.getContents()[0]?.doc;
+        const frame = doc?.defaultView?.frameElement;
+        if (frame) {
+          const {left, top, k} = snapFrame(frame);
+          const anchor = caretAtPoint(doc, (x - left) / k, (y - top) / k);
+          if (anchor?.startContainer.nodeType === Node.TEXT_NODE) view.renderer.scrollToAnchor(anchor);
+        }
+      }
+      setFont(next);
     },
     settle: savePaperZoom,
     reset: () => {

@@ -1,3 +1,10 @@
+// Snapshot before applying any preview transform.
+export function snapFrame(frame) {
+  const r = frame?.getBoundingClientRect();
+  const k = frame?.offsetWidth && r?.width ? r.width / frame.offsetWidth : 1;
+  return {left:r?.left || 0, top:r?.top || 0, k};
+}
+
 // Wheel and pinch for both engines; each engine decides what a new scale means.
 const CONTROL_SELECTOR='.reader-bar, .reader-head, .reader-controls, #readerProgress, dialog, .selection-menu, button, input, select';
 export function createReaderZoom({reader,min,max,current,apply,settle,reset,onPinchEnd,canWheel=()=>true,isEnabled=()=>reader.zoom?.gestures_enabled!==false,formatHud=v=>Math.round(v*100)+'%'}){
@@ -56,8 +63,6 @@ export function createReaderZoom({reader,min,max,current,apply,settle,reset,onPi
   document.addEventListener('visibilitychange',()=>{if(document.hidden)clearPointers();});
   hud.title=reader.labels.zoom_reset;hud.setAttribute('aria-label',reader.labels.zoom_reset);
   hud.onclick=()=>{clearTimeout(settleTimer);clearPointers();reset();show();};
-  // Use base frame geometry snapshot while pinching so CSS preview transform:scale() on an ancestor cannot create a feedback loop.
-  const snapFrame=frame=>{const r=frame?.getBoundingClientRect();const k=frame?.offsetWidth&&r?.width?r.width/frame.offsetWidth:1;return {left:r?.left||0,top:r?.top||0,k};};
   const place=(e,frame,snap)=>{const s=snap||snapFrame(frame);return {x:s.left+e.clientX*s.k,y:s.top+e.clientY*s.k};};
   const gap=()=>{const [a,b]=pointers.values();return Math.hypot(a.x-b.x,a.y-b.y);};
   return {

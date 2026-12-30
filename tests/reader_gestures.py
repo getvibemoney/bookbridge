@@ -62,3 +62,22 @@ def verify_selection(page, marks, colors):
     assert page.locator('.annotation-dialog textarea').input_value() == 'Проверка'
     page.locator('.annotation-dialog .destructive').click()
     page.wait_for_function("!reader.getContents()[0].overlayer.element.querySelector('rect')")
+
+    # Zoom around the same line. Keeping only the page start would lose the word.
+    page.evaluate("""([left,right,y])=>{
+        const {doc}=reader.getContents()[0]
+        const frame=doc.defaultView.frameElement.getBoundingClientRect()
+        const x=left+(right-left)/4
+        const send=(type,gap)=>{
+            const event=new Event(type,{bubbles:true,cancelable:true})
+            const touches=gap?[-1,1].map(i=>({clientX:x-frame.left+i*gap,clientY:y-frame.top})):[]
+            Object.defineProperty(event,'touches',{value:touches})
+            doc.dispatchEvent(event)
+        }
+        send('touchstart',20)
+        send('touchmove',48)
+        send('touchend',0)
+    }""", points[0])
+    page.wait_for_function("parseFloat(getComputedStyle(reader.getContents()[0].doc.body).fontSize)>18")
+    page.wait_for_timeout(320)
+    assert word in page.evaluate('visible().ids'), 'Pinch lost the word under the fingers'
