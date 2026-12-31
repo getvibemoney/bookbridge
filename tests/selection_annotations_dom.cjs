@@ -17,6 +17,8 @@ test('selection opens anchored menu; color persists and translation requires exp
  const palette=d.querySelector('.selection-palette');assert.equal(palette.hidden,false,'colors available immediately');assert.equal(d.querySelector('[data-icon=highlight]'),null,'no intermediate highlight toggle');
  d.querySelector('.selection-color').click();assert.equal(d.querySelector('.selection-menu').hidden,true);assert.equal(String(d.getSelection()),'');await tick();assert.equal(marks.length,1);assert.equal(marks[0].anchor.quote,'Hello reader');assert.equal(marks[0].anchor.scope,'pdf:1');assert.ok(d.querySelector('.annotation-layer span'));
  select();assert.equal(d.querySelector('.selection-color[aria-pressed=true]').dataset.color,'yellow');
+ d.querySelectorAll('.selection-color')[1].click();await tick();
+ assert.equal(marks[0].mark_id,marks[0].id);
  select();d.getElementById('translateSelection').click();assert.equal(posted.length,1);assert.equal(posted[0][0].text,'Hello reader');assert.equal(calls.filter(c=>c[0].includes('/probe')).length,0);
  d.getSelection().removeAllRanges();d.dispatchEvent(new w.Event('selectionchange'));
  const target=d.querySelector('.textLayer span'),event=(type,x,y)=>target.dispatchEvent(new w.MouseEvent(type,{bubbles:true,clientX:x,clientY:y,button:0}));
@@ -155,6 +157,10 @@ test('legacy quote projection needs one match across the complete spine and keep
  assert.equal(at.scope,'epub:1');
  assert.equal(restoreRange(docs[1].body,at).toString(),'Первая\n  строка');
  for(const q of quotes.slice(1))assert.ok(!found.get(q));
+ docs[1].body.append(' «Текст» — внутри.А “Дубль” "Дубль"');
+ const typographic=await locateQuotes(sections,['"Текст" – внутри. А','«Дубль»'],()=>false);
+ assert.equal(restoreRange(docs[1].body,typographic.get('"Текст" – внутри. А')).toString(),'«Текст» — внутри.А');
+ assert.ok(!typographic.get('«Дубль»'));
  assert.equal((await locateQuotes([...sections,{createDocument:()=>null}],quotes,()=>false)).size,0);
  for(const doc of docs)doc.defaultView.close();
 });

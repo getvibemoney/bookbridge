@@ -262,7 +262,11 @@ export function selectionMenuPosition(rects, size, bounds, gap = 0, dock = false
 // Only project a unique whole-book match. Never change the stored mark.
 export async function locateQuotes(sections, quotes, stopped) {
   const found = new Map();
-  const compact = text => text.replace(/[\s\u00ad]+/g, '');
+  // One UTF-16 unit per substitution keeps the original text offset map valid.
+  const normalize = s => s.replace(/\u00ad/g,'').replace(/\s+/g,' ').trim()
+    .replace(/([.,;:!?]) (?=\p{L})/gu,'$1')
+    .replace(/[«»„“”]/g,'"').replace(/[‘’]/g,"'").replace(/[–—]/g,'—');
+  const compact = text => normalize(text).replaceAll(' ', '');
   const needles = quotes.map(q => [q, compact(q)]).filter(([,s]) => s);
   for (const [index, section] of sections.entries()) {
     if (stopped()) return new Map();
@@ -286,7 +290,6 @@ export async function locateQuotes(sections, quotes, stopped) {
       }
       const start = offsets[at], end = offsets[at + needle.length - 1] + 1;
       const original = source.slice(start, end);
-      const normalize = s => s.replace(/\u00ad/g,'').replace(/\s+/g,' ').trim();
       if (normalize(original) === normalize(quote))
         found.set(quote, { scope: 'epub:' + index, start, end, quote: original });
       else found.set(quote, null);

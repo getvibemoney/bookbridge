@@ -152,9 +152,10 @@ export function createAnnotations({id,options,labels,onError,onActivate}){
   reload().catch(e=>onError(e.message));
   return {register,reload,all:()=>marks,find,
     save:(selection,color,note='')=>{
-      const anchor=find(selection)?.anchor??selection;
-      return mutate('/api/reader/annotations',{id,anchor,color,note},value=>[
-        ...value.filter(m=>!same(m.anchor,anchor)),{anchor,color,note}
+      const current=find(selection);
+      const anchor=current?.anchor??selection;
+      return mutate('/api/reader/annotations',{id,mark_id:current?.id,anchor,color,note},value=>[
+        ...value.filter(m=>current?.id?m.id!==current.id:!same(m.anchor,anchor)),{...current,anchor,color,note}
       ]);
     },
     remove:mark_id=>mutate('/api/reader/annotations/remove',{id,mark_id},value=>value.filter(m=>m.id!==mark_id)),
