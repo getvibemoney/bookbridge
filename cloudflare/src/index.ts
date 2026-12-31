@@ -131,6 +131,8 @@ async function handle(request: Request, env: AppEnv, ctx: ExecutionContext | nul
   if (adminResp) return adminResp;
 
   const { userId } = authCtx;
+  const replayOwner = request.headers.get("x-reader-owner");
+  if (replayOwner !== null && replayOwner !== userId) return fail("Account changed.", 403);
 
   if (path === "/api/me" && method === "GET") {
     const row = await env.DB.prepare(

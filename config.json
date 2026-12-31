@@ -1104,6 +1104,13 @@
       "continue_title": "Продолжить чтение",
       "continue_count": 6,
       "finished_at": 0.98,
+      "reading_stats": {
+        "min_dwell_ms": 4000,
+        "max_idle_ms": 90000,
+        "max_finish_jump": 0.15,
+        "max_unit_jump": 3,
+        "streak_seconds": 30
+      },
       "tile_rem": 9,
       "tile_compact_rem": 6.25,
       "cover_palette": [
@@ -1139,6 +1146,8 @@
         "footnotes": "Сноски",
         "empty_toc": "В книге нет оглавления",
         "opening": "Открываю книгу…",
+        "offline_notice": "Офлайн",
+        "offline_unavailable": "Книга не сохранена на устройстве. Откройте её при подключении к сети.",
         "error": "Не удалось открыть книгу: ",
         "search": "Найти в книге",
         "find": "Найти",
@@ -1924,6 +1933,7 @@
         "enabled": true,
         "pdf_zoom_min": 0.1,
         "pdf_zoom_max": 10,
+        "offline_notice_ms": 2000,
         "index_cache_max_bytes": 4194304,
         "state_timeout_ms": 2000,
         "preview_height": 300,
@@ -2639,6 +2649,7 @@
           "static/reader/vendor-manifest.json",
           "static/reader/epub-reader.mjs",
           "static/reader/foliate-reader.mjs",
+          "static/reader/illustration.mjs",
           "static/reader/bilingual.mjs",
           "static/reader/reader.mjs",
           "static/reader/djvu-reader.mjs",

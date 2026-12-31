@@ -85,7 +85,7 @@ export function createAnnotationManager({document,request,labels:L,options,bookI
     for(const c of options.colors){const b=button('',()=>{color=c.id;for(const n of palette.children)n.setAttribute('aria-pressed',String(n===b));});b.className='annotation-color';b.style.setProperty('--annotation-color',c.value);b.setAttribute('aria-label',c.label);b.setAttribute('aria-pressed',String(c.id===color));palette.append(b);}
     actions.append(button(L.back,()=>void load(),'toc'));
     if(mark.id){const remove=button(L.remove,()=>mutate('/api/reader/annotations/remove',{id:mark.book_id||bookId,mark_id:mark.id},()=>{removed={id:mark.book_id||bookId,mark_id:mark.id};syncTools();}),'trash');remove.classList.add('destructive');actions.append(remove);}
-    const save=button(document.defaultView.BookBridge.message('save'),()=>mutate('/api/reader/annotations',{id:mark.book_id||bookId,anchor:mark.anchor,color,note:note.value}));save.className='primary';actions.append(save);
+    const save=button(document.defaultView.BookBridge.message('save'),()=>mutate('/api/reader/annotations',{id:mark.book_id||bookId,mark_id:mark.id,anchor:mark.anchor,color,note:note.value}));save.className='primary';actions.append(save);
     list.replaceChildren(quote,palette,note,actions);
   }
   search.oninput=filter.onchange=filtered;

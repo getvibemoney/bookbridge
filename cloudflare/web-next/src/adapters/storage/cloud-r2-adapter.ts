@@ -1,7 +1,9 @@
+import { BOOK_CACHE_NAME, bookPaths, sourcePath, cachedBookIds } from "../../lib/book-copies";
 // Cloud StorageAdapter backed by Cloudflare Workers (D1 + R2 + Durable Object WebSocket + Workers AI).
 
 import { BOOKBRIDGE_CONFIG } from "../../generated/ssot";
-import { enqueueOfflineOp } from "../../lib/cloud-sync";
+import { markPath, readerMarks } from "../../lib/offline-marks";
+import { enqueueOfflineOp, flushOfflineQueue } from "../../lib/cloud-sync";
 import { extractCoverBlob } from "../../lib/cover-extractor";
 import { CLOUD_FORMATS, convertToPreparedEpub, extractMetadata, sha256BlobHex } from "../../lib/format-converter";
 import { isNativeReadableFormat, isPreparedEpubFormat } from "../../lib/formats";
@@ -15,7 +17,7 @@ import type {
   StorageUsage,
 } from "./types";
 
-const BOOK_CACHE_NAME = "bookbridge-books-v1";
+
 const COVER_CACHE_NAME = "bookbridge-covers-v1";
 const MIGRATED_HASHES_PREFIX = "bookbridge.migratedHashes:";
 const MIGRATION_PENDING_PREFIX = "bookbridge.migrationPending:";
@@ -100,11 +102,7 @@ async function evictCloudBookCaches(bookId: string): Promise<void> {
     caches
       .open(BOOK_CACHE_NAME)
       .then((c) =>
-        Promise.all([
-          c.delete(`/api/source?id=${enc}&inline=1`),
-          c.delete(`/api/reader/book?id=${enc}&kind=source`),
-          c.delete(`/api/download?id=${enc}&inline=1`),
-        ]),
+        Promise.all(bookPaths(bookId).map(url => c.delete(url))),
       )
       .catch(() => {}),
     caches
@@ -135,6 +133,10 @@ export class CloudR2SyncAdapter implements StorageAdapter {
 
   async apiJson<T = unknown>(path: string, body?: unknown, opts: ApiRequestOptions & { migrationTs?: number } = {}): Promise<T> {
     const method = opts.method || (body === undefined ? "GET" : "POST");
+    const kind = markPath(path);
+    if (kind && this.userId && opts.migrationTs === undefined && (method === "POST" || method === "GET")) {
+      return readerMarks(kind, this.userId, path, body, flushOfflineQueue, this.onAuthExpired) as Promise<T>;
+    }
     const init: RequestInit = {
       method,
       credentials: "same-origin",
@@ -335,7 +337,11 @@ export class CloudR2SyncAdapter implements StorageAdapter {
   }
 
   async getOriginalBlob(id: string): Promise<Blob | null> {
-    const resp = await fetch(`/api/source?id=${encodeURIComponent(id)}`, { credentials: "same-origin" });
+    if (navigator.onLine === false) {
+      const hit = await (await caches.open(BOOK_CACHE_NAME)).match(bookPaths(id)[0]);
+      return hit?.status === 200 ? hit.blob() : null;
+    }
+    const resp = await fetch(sourcePath(id), { credentials: "same-origin" });
     if (!resp.ok) return null;
     return resp.blob();
   }
@@ -355,6 +361,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
   async ensureReadable(book: BookRecord): Promise<boolean> {
     if (isNativeReadableFormat(book.format)) return true;
     if (!isPreparedEpubFormat(book.format)) return false;
+    if (!navigator.onLine) return (await cachedBookIds()).has(book.id);
     const head = await fetch(`/api/reader/book?id=${encodeURIComponent(book.id)}`, {
       method: "HEAD",
       credentials: "same-origin",
@@ -590,7 +597,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
                 anchor: ann.anchor,
                 color: ann.color,
                 note: ann.note,
-              });
+              }, { migrationTs: stepState.startedAt });
               doneAnns.add(ann.id);
               stepState.annotations = [...doneAnns];
             },
@@ -606,7 +613,7 @@ export class CloudR2SyncAdapter implements StorageAdapter {
                 id: created.id,
                 location: bm.location,
                 label: bm.label,
-              });
+              }, { migrationTs: stepState.startedAt });
               doneBms.add(bm.id);
               stepState.bookmarks = [...doneBms];
             },

@@ -37,6 +37,13 @@ html:is([data-reader-engine=epub],[data-reader-engine=foliate]) #readingSurface:
 #message { position: absolute; z-index: 26; left: 50%; top: calc(var(--reader-toolbar-height,3.5rem) + var(--space-2)); bottom: auto; transform: translateX(-50%); width: max-content; max-width: calc(100% - var(--space-8)); margin: 0; padding: var(--space-2) var(--space-4); border-radius: var(--radius-md); background: var(--color-surface); border: 1px solid var(--color-border); box-shadow: var(--shadow-paper); font-size: var(--font-size-small); overflow-wrap: anywhere; user-select: none; -webkit-user-select: none; pointer-events: none; }
 #message:empty { display: none; }
 dialog.reader-dialog, dialog.reader-search-dialog, dialog.reader-footnote { --dialog-width: 32rem; }
+dialog.reader-illustration[open] {
+  inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; border-radius: 0; box-sizing: border-box;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+.reader-illustration .dialog-content { display: grid; flex: 1; grid-template: minmax(0,1fr) / minmax(0,1fr); padding: 0; }
+.reader-illustration img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-out; touch-action: pinch-zoom; }
 :is(#readerOptions, .reader-bookmarks, .reader-appearance) > .dialog-content { display: grid; gap: var(--space-5); align-content: start; }
 #tocItems ul { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0 0 0 var(--space-4); list-style: none; }
 #tocItems button { display: flex; justify-content: flex-start; width: 100%; min-height: var(--control-height); padding: var(--space-2) var(--space-4); border: 0; border-radius: 0; background: transparent; color: var(--color-ink); font-weight: 450; text-align: start; }

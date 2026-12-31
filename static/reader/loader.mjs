@@ -58,6 +58,14 @@ try {
   cfg = payload?.reader;
 
   if (!cfg || !Array.isArray(cfg.engines)) throw new Error('config');
+  window.addEventListener(window.BookBridge.events.documentReady, () => queueMicrotask(() => {
+    if (navigator.onLine !== false || !message || message.textContent) return;
+    const label = cfg.labels.offline_notice;
+    message.textContent = label;
+    setTimeout(() => {
+      if (message.textContent === label) message.textContent = '';
+    }, cfg.navigation.offline_notice_ms);
+  }), {once: true});
 
   const requested = new URL(window.location.href).searchParams.get('engine') || 'pdf';
   const engine = cfg.engines.find((entry) => (

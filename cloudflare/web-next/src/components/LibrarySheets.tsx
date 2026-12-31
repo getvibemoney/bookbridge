@@ -1,8 +1,10 @@
+import { exportBook } from "../lib/book-export";
 import type { JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import type { BookRecord } from "../adapters/storage/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { openAllAnnotationsModal } from "../lib/annotations-bridge";
+import { formatReadingTime, readingTimeForBooks } from "../lib/reading-stats";
 import { formatFileSize } from "../lib/format-size";
 import {
   FORMAT_FILTERS,
@@ -22,6 +24,7 @@ import {
   showTrashSignal,
   sortBySignal,
   toggleBookOnShelf,
+  userSignal,
   viewModeSignal,
   type FilterChip,
   type SortBy,
@@ -300,6 +303,7 @@ function ManageBookSheet({
   const shelves = shelvesSignal.value;
   const isCloud = modeSignal.value === "cloud";
   const allEditionIds = editions.map((e) => e.id);
+  const readingSeconds = readingTimeForBooks(allEditionIds, isCloud ? userSignal.value?.id : "local");
 
   useEffect(() => {
     setTitle(book.title || "");
@@ -323,6 +327,17 @@ function ManageBookSheet({
       setBusy(false);
     }
   };
+
+  async function handleArchive(target: BookRecord, full: boolean) {
+    setBusy(true);
+    const adapter = adapterSignal.value;
+    try {
+      const blob = await exportBook(adapter, target, full);
+      if (adapterSignal.value === adapter) downloadBlob(blob, target.title + (full ? "-book.zip" : "-notes.zip"));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally { setBusy(false); }
+  }
 
   const handleDownloadEdition = async (target: BookRecord) => {
     try {
@@ -405,6 +420,10 @@ function ManageBookSheet({
 
   return (
     <BottomSheet open title="Управление книгой" onClose={onClose}>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm" style={{ color: "var(--color-muted)" }}>Время чтения на устройстве</span>
+        <strong class="text-base tabular-nums">{formatReadingTime(readingSeconds)}</strong>
+      </div>
       {editions.length <= 1 && (
         <div
           class="rounded-[var(--radius-lg)] border p-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5"
@@ -454,7 +473,7 @@ function ManageBookSheet({
             const edSize = formatFileSize(ed.sizeBytes);
             const edPct = Math.round(Math.min(1, Math.max(0, ed.progress || 0)) * 100);
             return (
-              <div key={ed.id} class="p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
+              <div key={ed.id} class="p-3 flex flex-wrap items-center justify-between gap-2">
                 <div class="min-w-0 flex-1">
                   <div class="text-sm font-bold uppercase flex items-center gap-2 flex-wrap">
                     <span>{ed.format}</span>
@@ -488,8 +507,12 @@ function ManageBookSheet({
                     disabled={busy}
                     onClick={() => void handleDownloadEdition(ed)}
                   >
-                    Скачать
+                    Оригинал
                   </button>
+                </div>
+                <div class="flex w-full flex-wrap gap-2">
+                  <button type="button" class="bb-pill-btn text-xs" disabled={busy} onClick={() => void handleArchive(ed, false)}>Пометки ZIP</button>
+                  <button type="button" class="bb-pill-btn text-xs" disabled={busy} onClick={() => void handleArchive(ed, true)}>Книга с пометками ZIP</button>
                 </div>
               </div>
             );

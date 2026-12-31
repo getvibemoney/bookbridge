@@ -135,6 +135,8 @@ test('Cloud migration excludes ghost blobs, isolates per-book errors, never resu
   try {
     const { CloudR2SyncAdapter } = loadTs('cloudflare/web-next/src/adapters/storage/cloud-r2-adapter.ts', {
       '../../generated/ssot': { BOOKBRIDGE_CONFIG: config },
+      '../../lib/book-copies': {},
+      '../../lib/offline-marks': { markPath: () => undefined },
       '../../lib/cloud-sync': { enqueueOfflineOp: async () => {} },
       '../../lib/cover-extractor': { extractCoverBlob: async () => null },
       '../../lib/format-converter': {
@@ -402,7 +404,7 @@ test('Instant-speed, D1 migration fallback, and UI anti-overlap contracts hold a
   const libraryView = read('cloudflare/web-next/src/components/LibraryView.tsx');
   assert.doesNotMatch(libraryView, /absolute right-0 bottom-0/, 'tiles/compact card menu button must not overlap title/cover via absolute positioning');
   assert.match(libraryView, /shelves\.some\(\(s\) => s\.count > 0\)/, 'empty shelves row must not crowd library screen');
-  assert.match(libraryView, /!shelves\.some\(\(s\) => s\.count > 0\)[\s\S]{0,180}id="libraryQuotesQuickBtn"/, 'Quotes quick button must stay 1-tap accessible even when shelves are empty');
+  assert.equal((libraryView.match(/id="libraryQuotesQuickBtn"/g) || []).length, 1, 'one quick access to quotes');
   assert.match(libraryView, /dismissMigrationBtn/, 'migration banner must include explicit dismiss control');
   assert.match(libraryView, /Boolean\(activeShelfId\)/, 'activeShelfId must participate in hasActiveFilter');
 

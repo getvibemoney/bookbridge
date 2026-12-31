@@ -1,3 +1,4 @@
+import { markPath } from "../lib/offline-marks";
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { BookRecord } from "../adapters/storage/types";
@@ -34,6 +35,7 @@ const FALLBACK_EVENTS: Record<string, string> = {
 declare global {
   interface Window {
     __BOOKBRIDGE_LOCAL_FETCH__?: ((url: string, init?: RequestInit) => Promise<Response>) | null;
+    __BOOKBRIDGE_MARKS__?: { accepts: typeof markPath; request(path: string, body?: unknown): Promise<unknown> };
     __BOOKBRIDGE_ACTIVE_BOOK__?: BookRecord | null;
   }
 }
@@ -86,6 +88,14 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
       ? (url: string, init?: RequestInit) => adapter.handleApiRequest!(url, init)
       : null;
     window.__BOOKBRIDGE_LOCAL_FETCH__ = localFetchFn;
+    const marks = {
+      accepts: markPath,
+      async request(path: string, body?: unknown) {
+        if (adapter !== adapterSignal.value || !markPath(path)) throw new Error(BOOKBRIDGE_CONFIG.ui.reader.labels.error);
+        return adapter.apiJson(path, body);
+      },
+    };
+    if (!localFetchFn) window.__BOOKBRIDGE_MARKS__ = marks;
     window.__BOOKBRIDGE_ACTIVE_BOOK__ = hasRecentLocalWrite(book.id) ? null : book;
 
     const frame = frameRef.current;
@@ -283,6 +293,7 @@ export function ReaderHost({ book }: { book: BookRecord }): JSX.Element {
     window.addEventListener("pagehide", flushPendingWrites);
     return () => {
       flushPendingWrites();
+      if (window.__BOOKBRIDGE_MARKS__ === marks) delete window.__BOOKBRIDGE_MARKS__;
       endReadingSession();
       window.removeEventListener("message", onMessage);
       window.removeEventListener("pagehide", flushPendingWrites);

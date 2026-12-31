@@ -17,9 +17,6 @@
 
   window.fetch = function (input, init) {
     var localFetch = getLocalFetch();
-    if (!localFetch) {
-      return origFetch(input, init);
-    }
     try {
       var rawUrl = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
       var resolved = new URL(rawUrl, window.location.origin);
@@ -35,6 +32,17 @@
           if (input.method !== "GET" && input.method !== "HEAD" && input.body !== null) {
             reqInit.body = input.body;
           }
+        }
+        if (!localFetch) {
+          var marks = window.parent.__BOOKBRIDGE_MARKS__;
+          if (!marks || !marks.accepts(resolved.pathname)) {
+            return origFetch(input, init);
+          }
+          return new Request(input, init).text().then(function (raw) {
+            return marks.request(resolved.pathname + resolved.search, raw ? JSON.parse(raw) : undefined);
+          }).then(function (data) {
+            return Response.json(data);
+          });
         }
         return Promise.resolve(localFetch(resolved.pathname + resolved.search, reqInit)).then(function (resp) {
           var isHead = Boolean(reqInit && String(reqInit.method || "").toUpperCase() === "HEAD");

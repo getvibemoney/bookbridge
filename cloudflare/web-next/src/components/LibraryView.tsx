@@ -1,11 +1,12 @@
 import type { JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { getStarterCatalogBooks } from "../adapters/catalog/registry";
 import type { CatalogBookEntry } from "../adapters/catalog/types";
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import { openAllAnnotationsModal } from "../lib/annotations-bridge";
 import { formatFileSize } from "../lib/format-size";
-import { computeReadingStats, readingStatsRevisionSignal, type StatsPeriod } from "../lib/reading-stats";
+import { openBookmarks } from "../lib/bookmarks-view";
+import { ReadingSummary } from "./ReadingSummary";
 import {
   ACCEPTED_FILE_EXTENSIONS,
   FORMAT_FILTERS,
@@ -18,6 +19,7 @@ import {
   dismissMigrationBanner,
   filterChipSignal,
   formatFilterSignal,
+  groupEditions,
   groupedBooksSignal,
   librarySubTabSignal,
   loadingBooksSignal,
@@ -53,13 +55,16 @@ import {
 } from "./Icons";
 import { LibrarySheets } from "./LibrarySheets";
 
+function reportFailure(e: unknown) {
+  showToast(e instanceof Error ? e.message : String(e));
+}
+
 export function LibraryView(): JSX.Element {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [starterBook, setStarterBook] = useState<CatalogBookEntry | null>(null);
-  const [statsPeriod, setStatsPeriod] = useState<StatsPeriod>("today");
   const starterClassics = getStarterCatalogBooks();
 
   const subTab = librarySubTabSignal.value;
@@ -74,13 +79,15 @@ export function LibraryView(): JSX.Element {
   const trashMode = showTrashSignal.value;
   const mode = modeSignal.value;
   const syncStatus = syncStatusSignal.value;
+  const online = syncStatus.state === "online";
   const loading = loadingBooksSignal.value;
   const uploading = uploadingSignal.value;
   const migratableCount = migratableLocalBooksSignal.value;
   const migrationDismissed = migrationDismissedSignal.value;
   const migrating = migratingSignal.value;
-  void readingStatsRevisionSignal.value;
-  const readingStats = computeReadingStats(statsPeriod, allBooks, new Date(), mode === "cloud" ? userSignal.value?.id : "local");
+  const works = useMemo(() => groupEditions(allBooks.filter(b => !b.trashed)), [allBooks]);
+  const hasShelves = shelves.some((s) => s.count > 0);
+  const hasFilters = hasShelves || autoTopics.length > 0;
 
   const hasActiveFilter =
     filterChipSignal.value !== "all" ||
@@ -165,86 +172,41 @@ export function LibraryView(): JSX.Element {
         class="sticky top-0 z-20 glass-bar px-4 lg:px-8 pt-[max(0.6rem,env(safe-area-inset-top,0px))] pb-2.5 border-b flex items-center justify-between gap-2"
         style={{ borderColor: "var(--color-border)" }}
       >
-        <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
+        <div class="flex items-center gap-2 min-w-0 w-full">
           <h1 id="libraryTitle" class="m-0 text-[18px] sm:text-2xl font-bold tracking-tight leading-none truncate">
             {trashMode ? "Корзина" : subTab === "catalog" ? "Каталог" : "Библиотека"}
           </h1>
+          {subTab === "books" && !trashMode && !loading && (
+            <span class="text-base font-semibold tabular-nums" style={{ color: "var(--color-muted)" }} aria-label={"Всего книг: " + works.length}>
+              {works.length}
+            </span>
+          )}
           <span
             id="syncPill"
             data-state={syncStatus.state}
             title={syncStatus.label}
             aria-label={syncStatus.label}
-            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0"
+            class="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0"
             style={{
               background:
-                mode === "cloud"
+                online
                   ? "color-mix(in srgb, var(--color-success) 12%, transparent)"
                   : "var(--color-primary-soft)",
-              color: mode === "cloud" ? "var(--color-success)" : "var(--color-primary-text)",
+              color: online ? "var(--color-success)" : "var(--color-primary-text)",
             }}
           >
             <span
               class="w-1.5 h-1.5 rounded-full"
-              style={{ background: mode === "cloud" ? "var(--color-success)" : "var(--color-primary)" }}
+              style={{ background: online ? "var(--color-success)" : "var(--color-primary)" }}
             />
-            <span class="bb-hide-compact">{syncStatus.label}</span>
-            <span class="bb-hide-xs">{mode === "cloud" ? "Облако" : "Офлайн"}</span>
+            <span>{online ? "Облако" : "Офлайн"}</span>
           </span>
         </div>
       </header>
 
       <div class="max-w-6xl mx-auto px-4 lg:px-8 pt-3 pb-4 space-y-3">
-        {/* Reading progress */}
-        {subTab === "books" && allBooks.some((b) => !b.trashed) && !searchQuerySignal.value.trim() && !trashMode && (
-          <section
-            id="readingStatsBar"
-            aria-label="Прогресс чтения"
-            class="rounded-[var(--radius-lg)] border px-3 py-1 flex flex-wrap items-center justify-between gap-2"
-            style={{ background: "var(--color-surface)", borderColor: "var(--color-border)" }}
-          >
-            <div class="flex items-center gap-2 sm:gap-4 min-w-0 flex-wrap">
-              <div class="min-w-0">
-                <div class="text-base sm:text-lg font-bold leading-none tabular-nums" style={{ color: "var(--color-ink)" }}>
-                  {readingStats.pagesRead}
-                </div>
-                <div class="text-[11px] mt-0.5" style={{ color: "var(--color-muted)" }}>
-                  страниц
-                </div>
-              </div>
-              <div class="w-px h-6 shrink-0" style={{ background: "var(--color-border)" }} aria-hidden="true" />
-              <div class="min-w-0">
-                <div class="text-base sm:text-lg font-bold leading-none tabular-nums" style={{ color: "var(--color-ink)" }}>
-                  {readingStats.booksFinished}
-                </div>
-                <div class="text-[11px] mt-0.5" style={{ color: "var(--color-muted)" }}>
-                  прочитано книг
-                </div>
-              </div>
-              {readingStats.streakDays > 0 && (
-                <>
-                  <div class="w-px h-6 shrink-0" style={{ background: "var(--color-border)" }} aria-hidden="true" />
-                  <div class="min-w-0">
-                    <div class="text-base sm:text-lg font-bold leading-none tabular-nums" style={{ color: "var(--color-primary-text)" }}>
-                      {readingStats.streakDays} дн.
-                    </div>
-                    <div class="text-[11px] mt-0.5" style={{ color: "var(--color-muted)" }}>
-                      серия
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-            <select
-              class="bb-stats-period"
-              aria-label="Период статистики"
-              value={statsPeriod}
-              onChange={(event) => setStatsPeriod(event.currentTarget.value as StatsPeriod)}
-            >
-              <option value="today">День</option>
-              <option value="week">Неделя</option>
-              <option value="month">Месяц</option>
-            </select>
-          </section>
+        {subTab === "books" && works.length > 0 && !searchQuerySignal.value.trim() && !trashMode && (
+          <ReadingSummary groups={works} owner={mode === "cloud" ? userSignal.value?.id : "local"} />
         )}
 
         {/* Prominent 2x+ Swipeable Hero "Вы недавно читали" Carousel */}
@@ -339,20 +301,6 @@ export function LibraryView(): JSX.Element {
                   />
                 )}
               </button>
-              {!trashMode && !shelves.some((s) => s.count > 0) && (
-                <button
-                  id="libraryQuotesQuickBtn"
-                  type="button"
-                  class="bb-circle-btn bb-circle-btn-subtle"
-                  title="Цитаты и заметки"
-                  aria-label="Цитаты и заметки"
-                  onClick={() => {
-                    openAllAnnotationsModal().catch((e) => showToast(e instanceof Error ? e.message : String(e)));
-                  }}
-                >
-                  <IconNotes class="w-[18px] h-[18px]" />
-                </button>
-              )}
             </div>
           )}
 
@@ -426,80 +374,60 @@ export function LibraryView(): JSX.Element {
           </div>
         )}
 
-        {/* Personal Shelves + Auto-Topic Shelves (clearly separated) */}
-        {subTab === "books" && !trashMode && shelves.some((s) => s.count > 0) && (
-          <div class="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar" role="region" aria-label="Мои полки и цитаты">
+        {subTab === "books" && !trashMode && works.length > 0 && (
+          <div class="flex items-center gap-2" role="group" aria-label="Полки, темы и пометки">
+            {hasShelves && (
+              <select
+                class="bb-chip flex-1 min-w-0 truncate"
+                aria-label="Полки"
+                value={activeShelfId ?? ""}
+                onChange={(e) => {
+                  activeTopicIdSignal.value = "";
+                  activeShelfIdSignal.value = e.currentTarget.value;
+                }}
+              >
+                <option value="">Полки</option>
+                {shelves.filter(s => s.count > 0).map(s => <option key={s.id} value={s.id}>{s.name} ({s.count})</option>)}
+              </select>
+            )}
+            {autoTopics.length > 0 && (
+              <select
+                id="autoTopicShelves"
+                class="bb-chip flex-1 min-w-0 truncate"
+                aria-label="Темы"
+                value={activeTopicId ?? ""}
+                onChange={(e) => {
+                  activeShelfIdSignal.value = "";
+                  activeTopicIdSignal.value = e.currentTarget.value;
+                }}
+              >
+                <option value="">Темы</option>
+                {autoTopics.map(t => <option key={t.id} value={t.id}>{t.label} ({t.count})</option>)}
+              </select>
+            )}
             <button
               id="libraryQuotesQuickBtn"
               type="button"
-              class="bb-chip shrink-0"
-              onClick={() => {
-                openAllAnnotationsModal().catch((e) => showToast(e instanceof Error ? e.message : String(e)));
-              }}
+              class={hasFilters ? "bb-circle-btn bb-circle-btn-subtle" : "bb-chip flex-1"}
+              title="Цитаты и заметки"
+              aria-label="Цитаты и заметки"
+              onClick={() => openAllAnnotationsModal().catch(reportFailure)}
             >
-              Цитаты и заметки
+              {hasFilters ? <IconNotes /> : "Цитаты и заметки"}
             </button>
             <button
               type="button"
-              class="bb-chip shrink-0"
-              aria-pressed={!activeShelfId && !activeTopicId}
-              onClick={() => {
-                activeShelfIdSignal.value = "";
-                activeTopicIdSignal.value = "";
-              }}
+              class={hasFilters ? "bb-circle-btn bb-circle-btn-subtle" : "bb-chip flex-1"}
+              title="Закладки"
+              aria-label="Закладки"
+              onClick={() => Promise.resolve(openBookmarks()).catch(reportFailure)}
             >
-              Мои полки · все
+              {hasFilters ? (
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 3h12v18l-6-4-6 4z" />
+                </svg>
+              ) : "Закладки"}
             </button>
-            {shelves
-              .filter((s) => s.count > 0)
-              .map((shelf) => (
-                <button
-                  key={shelf.id}
-                  type="button"
-                  class="bb-chip shrink-0"
-                  aria-pressed={activeShelfId === shelf.id}
-                  onClick={() => {
-                    activeTopicIdSignal.value = "";
-                    activeShelfIdSignal.value = activeShelfId === shelf.id ? "" : shelf.id;
-                  }}
-                >
-                  {shelf.name} ({shelf.count})
-                </button>
-              ))}
-          </div>
-        )}
-
-        {/* Deterministic Zero-AI Auto-Topic Shelves */}
-        {subTab === "books" && !trashMode && autoTopics.length >= 2 && (
-          <div id="autoTopicShelves" class="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar" role="region" aria-label="Авто-полки по темам">
-            <span class="text-[11px] font-semibold shrink-0 px-1" style={{ color: "var(--color-muted)" }}>
-              По темам:
-            </span>
-            <button
-              type="button"
-              class="bb-chip shrink-0"
-              aria-pressed={!activeTopicId && !activeShelfId}
-              onClick={() => {
-                activeTopicIdSignal.value = "";
-              }}
-            >
-              Все темы
-            </button>
-            {autoTopics.map((topic) => (
-              <button
-                key={topic.id}
-                type="button"
-                class="bb-chip shrink-0"
-                data-auto-topic={topic.id}
-                aria-pressed={activeTopicId === topic.id}
-                onClick={() => {
-                  activeShelfIdSignal.value = "";
-                  activeTopicIdSignal.value = activeTopicId === topic.id ? "" : topic.id;
-                }}
-              >
-                {topic.label} ({topic.count})
-              </button>
-            ))}
           </div>
         )}
 

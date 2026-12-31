@@ -21,6 +21,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   let current=null,frozenSnap=null,menuPressing=false,pressTimer=0,ownError='',manager,contentWindow=null,lastLocation=null,lastLocationKey='',lastEmittedKey='',lastEmittedAt=0,postedToHost=false,dragging=false,pendingDetail=null,clearFrameOnEnd=false;
   const releasePress=()=>{clearTimeout(pressTimer);menuPressing=false;frozenSnap=null;};
   const dragDocs=new Map();
+  let touchInput=window.matchMedia?.('(pointer: coarse)').matches ?? false;
   function endDrag(){
     if(!dragging)return;
     const shouldClearFrame=clearFrameOnEnd;clearFrameOnEnd=false;
@@ -42,8 +43,9 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
       }
     );
     const onDown=e=>{
-      if(e.button!==0||(e.pointerType&&e.pointerType==='touch'))return;
       if(doc===document&&menu.contains(e.target))return;
+      if(e.pointerType)touchInput=e.pointerType!=='mouse';
+      if(e.button!==0||touchInput)return;
       clearFrameOnEnd=Boolean(doc===document&&current?.frame&&!document.querySelector('dialog[open]'));
       dragging=true;pendingDetail=null;hide();
     };
@@ -93,6 +95,14 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   function viewportBounds(){
     const vv=window.visualViewport,bounds={left:vv?.offsetLeft||0,top:vv?.offsetTop||0};
     bounds.right=bounds.left+(vv?.width||window.innerWidth);bounds.bottom=bounds.top+(vv?.height||window.innerHeight);
+    if(touchInput){
+      const css=window.getComputedStyle(document.documentElement);
+      const inset=side=>parseFloat(css.getPropertyValue('--safe-'+side))||0;
+      bounds.left=Math.max(bounds.left,inset('left'));
+      bounds.top=Math.max(bounds.top,inset('top'));
+      bounds.right=Math.min(bounds.right,window.innerWidth-inset('right'));
+      bounds.bottom=Math.min(bounds.bottom,window.innerHeight-inset('bottom'));
+    }
     const view=document.getElementById('viewerContainer')?.getBoundingClientRect();
     if(view?.width>0&&view.height>0){bounds.left=Math.max(bounds.left,view.left);bounds.top=Math.max(bounds.top,view.top);bounds.right=Math.min(bounds.right,view.left+view.width);bounds.bottom=Math.min(bounds.bottom,view.top+view.height);}
     if(host){const frame=window.frameElement.getBoundingClientRect(),hvv=host.visualViewport,x=hvv?.offsetLeft||0,y=hvv?.offsetTop||0;
@@ -106,7 +116,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
     const gap=Math.max(0,parseFloat(window.getComputedStyle(menu).getPropertyValue('--space-2'))||0);
     menu.style.maxWidth=Math.max(0,bounds.right-bounds.left-2*gap)+'px';menu.style.maxHeight=Math.max(0,bounds.bottom-bounds.top-2*gap)+'px';
     const rects=current?.range?projectedRects(current.range,current.frame):[];
-    const point=selectionMenuPosition(rects,menu.getBoundingClientRect(),bounds,gap);
+    const point=selectionMenuPosition(rects,menu.getBoundingClientRect(),bounds,gap,touchInput);
     menu.style.left=point.left+'px';menu.style.top=point.top+'px';
   }
   function onScroll(){

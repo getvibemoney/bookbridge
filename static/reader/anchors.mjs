@@ -199,7 +199,7 @@ export function contextFromRange(range, root, limit = 400, around = null) {
 }
 
 // Prefer free space around every selected line; bounded fallback when none fits.
-export function selectionMenuPosition(rects, size, bounds, gap = 0) {
+export function selectionMenuPosition(rects, size, bounds, gap = 0, dock = false) {
   const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
   const left = bounds.left + gap;
   const top = bounds.top + gap;
@@ -213,7 +213,8 @@ export function selectionMenuPosition(rects, size, bounds, gap = 0) {
       bottom: Math.min(r.top + r.height, bounds.bottom),
     }))
     .filter((r) => r.right > r.left && r.bottom > r.top);
-  if (!visible.length) return { left: clamp((bounds.left + bounds.right - size.width) / 2, left, right), top: bottom };
+  const center = clamp((bounds.left + bounds.right - size.width) / 2, left, right);
+  if (!visible.length) return { left: center, top: bottom };
   const box = { ...visible[0] };
   for (const r of visible) {
     box.left = Math.min(box.left, r.left);
@@ -223,7 +224,10 @@ export function selectionMenuPosition(rects, size, bounds, gap = 0) {
   }
   const x = (box.left + box.right - size.width) / 2;
   const y = (box.top + box.bottom - size.height) / 2;
-  const candidates = [
+  // Touch selections already have a system callout next to the range. Try the
+  // farther edge first, keeping the least-overlap fallback for tall selections.
+  const farther = box.top - bounds.top > bounds.bottom - box.bottom ? [top, bottom] : [bottom, top];
+  const candidates = dock ? farther.map(edge => [center, edge]) : [
     [x, box.top - gap - size.height],
     [x, box.bottom + gap],
     [box.left - gap - size.width, y],

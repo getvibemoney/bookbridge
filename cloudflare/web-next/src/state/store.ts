@@ -1,3 +1,4 @@
+import { cachedBookIds } from "../lib/book-copies";
 import { computed, effect, signal } from "@preact/signals";
 import type { ProviderStreamStatus } from "../adapters/catalog/federated-search";
 import { downloadCatalogBook } from "../adapters/catalog/proxy-fetch";
@@ -293,6 +294,10 @@ export const groupedBooksSignal = computed<BookEditionGroup[]>(() => {
     return list.map((b) => ({ key: b.id, primary: b, editions: [b] }));
   }
 
+  return groupEditions(list);
+});
+
+export function groupEditions(list: BookRecord[]): BookEditionGroup[] {
   const groups: BookEditionGroup[] = [];
   const byWorkKey = new Map<string, BookEditionGroup>();
   const byTitleAuthor = new Map<string, BookEditionGroup>();
@@ -348,7 +353,7 @@ export const groupedBooksSignal = computed<BookEditionGroup[]>(() => {
   }
 
   return groups;
-});
+}
 
 export async function refreshShelves() {
   if (modeSignal.value !== "cloud") {
@@ -617,6 +622,11 @@ export async function openBookInReader(
   targetPosition?: { type: string; value: string | number } | null,
 ) {
   try {
+    if (adapterSignal.value.mode === "cloud" && navigator.onLine === false &&
+        !(await cachedBookIds().catch(() => new Set<string>())).has(book.id)) {
+      showToast(BOOKBRIDGE_CONFIG.ui.reader.labels.offline_unavailable);
+      return;
+    }
     let targetBook = book;
     if (adapterSignal.value.mode === "local" || !isNativeReadableFormat(book.format)) {
       targetBook = (await adapterSignal.value.getBook(book.id)) || book;
@@ -738,7 +748,12 @@ function publishReaderBootCache(prefs: unknown, customFonts: unknown[]) {
     __BOOKBRIDGE_PREFERENCES__?: unknown;
     __BOOKBRIDGE_CUSTOM_FONTS__?: unknown[];
   };
-  if (prefs) w.__BOOKBRIDGE_PREFERENCES__ = prefs;
+  if (prefs) {
+    w.__BOOKBRIDGE_PREFERENCES__ = prefs;
+    if (modeSignal.value === "cloud" && userSignal.value?.id) {
+      writeJsonStorage(READER_PREFS_CACHE_KEY + ":" + userSignal.value.id, prefs);
+    }
+  }
   w.__BOOKBRIDGE_CUSTOM_FONTS__ = customFonts;
 }
 
@@ -751,6 +766,7 @@ export function clearClientUserCaches(uid?: string) {
     localStorage.removeItem(APPEARANCE_CACHE_KEY);
     localStorage.removeItem(READER_PREFS_CACHE_KEY);
     if (uid) {
+      localStorage.removeItem(READER_PREFS_CACHE_KEY + ":" + uid);
       localStorage.removeItem(`bookbridge.booksCache:${uid}`);
       localStorage.removeItem(`bookbridge.shelvesCache:${uid}`);
     }
@@ -916,7 +932,9 @@ export async function bootstrapApp() {
       },
     });
     adapterSignal.value = cloudAdapter;
-    syncStatusSignal.value = { state: "offline", label: "Облако · Офлайн" };
+    syncStatusSignal.value = { state: "offline", label: "Офлайн" };
+    publishReaderBootCache(readJsonStorage(READER_PREFS_CACHE_KEY + ":" + lastUser.id), []);
+    startReaderSync(lastUser.id, 0);
     return;
   }
 
@@ -1035,9 +1053,13 @@ export async function bootstrapApp() {
     })
     .catch(() => {});
 
+  startReaderSync(sessionUser.id, syncCursor);
+}
+
+function startReaderSync(userId: string, syncCursor: number) {
   syncHandle?.destroy();
   syncHandle = createCloudSync({
-    userId: sessionUser.id,
+    userId,
     initialSeq: syncCursor,
     onStatus: (state, label) => {
       syncStatusSignal.value = { state, label };

@@ -845,6 +845,10 @@ export class LocalOpfsAdapter implements StorageAdapter {
       if (pathname === "/api/reader/bookmarks" && method === "GET") {
         const id = url.searchParams.get("id") || "";
         const all = await idbGetAll<StoredBookmark>(STORES.BOOKMARKS);
+        if (!id) {
+          const active = new Set((await this.listBooks()).filter(book => !book.trashed).map(book => book.id));
+          return jsonResp({ marks: all.filter(m => active.has(m.book_id)) });
+        }
         return jsonResp({ book_id: id, marks: all.filter((m) => m.book_id === id) });
       }
       if (pathname === "/api/reader/bookmarks" && method === "POST") {

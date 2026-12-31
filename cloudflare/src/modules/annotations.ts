@@ -1,3 +1,4 @@
+import { removeJournalMark, saveJournalMark } from "./mark-journal";
 import { parseReaderMark } from "../../web-next/src/lib/reader-mark";
 import type { AppEnv } from "../env";
 import { BOOKBRIDGE_CONFIG } from "../generated/config";
@@ -35,7 +36,7 @@ async function listNativeAnnotations(db: D1Database, userId: string, bookId: str
            FROM annotations a
            LEFT JOIN books b ON b.user_id = a.user_id AND b.id = a.book_id
            WHERE a.user_id = ? AND a.book_id = ? AND a.deleted_at IS NULL AND (b.id IS NULL OR b.deleted_at IS NULL)
-           ORDER BY a.created_at ASC, a.id ASC LIMIT 10000`,
+           ORDER BY a.created_at ASC, a.id ASC`,
         )
         .bind(userId, bookId)
         .all<AnnRow>()
@@ -45,7 +46,7 @@ async function listNativeAnnotations(db: D1Database, userId: string, bookId: str
            FROM annotations a
            LEFT JOIN books b ON b.user_id = a.user_id AND b.id = a.book_id
            WHERE a.user_id = ? AND a.deleted_at IS NULL AND (b.id IS NULL OR b.deleted_at IS NULL)
-           ORDER BY a.created_at DESC, a.id ASC LIMIT 10000`,
+           ORDER BY a.created_at DESC, a.id ASC`,
         )
         .bind(userId)
         .all<AnnRow>();
@@ -82,6 +83,8 @@ export async function handleAnnotationsRoutes(
   const method = request.method;
   const db = env.DB;
   const ts = nowMs();
+  const owner = request.headers.get("x-reader-owner");
+  if (path.startsWith("/api/reader/annotations") && owner !== null && owner !== userId) return fail("Account changed.", 403);
 
   // -- REST sync: GET /api/annotations ------------------------------------
   if (path === "/api/annotations" && method === "GET") {
@@ -295,28 +298,35 @@ export async function handleAnnotationsRoutes(
       if (!book) return fail("Книга не найдена.", 404);
     }
 
-    const existing = await db
-      .prepare("SELECT id FROM annotations WHERE user_id = ? AND book_id = ? AND anchor_json = ?")
-      .bind(userId, bookId, normalizedAnchor)
-      .first<{ id: string }>();
-
-    const id = existing?.id ?? newId();
-    if (existing) {
-      await db
-        .prepare("UPDATE annotations SET color = ?, note = ?, updated_at = ?, deleted_at = NULL WHERE user_id = ? AND id = ?")
-        .bind(color, note, ts, userId, id)
-        .run();
+    let id: string;
+    if (body?.operation_id) {
+      const saved = await saveJournalMark(db, "annotations", userId, bookId, { ...body, color, note }, normalizedAnchor, ts);
+      if (!saved) return fail("Mark identity conflict.", 409);
+      id = saved;
     } else {
-      await db
-        .prepare(
-          "INSERT INTO annotations (id, user_id, book_id, anchor_json, color, note, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
-        )
-        .bind(id, userId, bookId, normalizedAnchor, color, note, ts, ts)
-        .run();
+      const existing = await db
+        .prepare("SELECT id FROM annotations WHERE user_id = ? AND book_id = ? AND anchor_json = ?")
+        .bind(userId, bookId, normalizedAnchor)
+        .first<{ id: string }>();
+
+      id = existing?.id ?? newId();
+      if (existing) {
+        await db
+          .prepare("UPDATE annotations SET color = ?, note = ?, updated_at = ?, deleted_at = NULL WHERE user_id = ? AND id = ?")
+          .bind(color, note, ts, userId, id)
+          .run();
+      } else {
+        await db
+          .prepare(
+            "INSERT INTO annotations (id, user_id, book_id, anchor_json, color, note, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+          )
+          .bind(id, userId, bookId, normalizedAnchor, color, note, ts, ts)
+          .run();
+      }
     }
 
     await recordSyncEvent(env, ctx, userId, "annotation", id, bookId, ts);
-    return json(await listNativeAnnotations(db, userId, bookId.startsWith("ext:") ? null : bookId));
+    return json({ ...await listNativeAnnotations(db, userId, bookId.startsWith("ext:") ? null : bookId), saved_id: id, operation_id: body?.operation_id });
   }
 
   if (path === "/api/reader/annotations/remove" && method === "POST") {
@@ -324,11 +334,8 @@ export async function handleAnnotationsRoutes(
     const bookId = str(body?.id, 200);
     const markId = str(body?.mark_id, 200);
     if (!bookId || !markId) return fail("Укажите книгу и пометку.");
-    const res = await db
-      .prepare("UPDATE annotations SET deleted_at = ?, updated_at = ? WHERE user_id = ? AND book_id = ? AND id = ? AND deleted_at IS NULL")
-      .bind(ts, ts, userId, bookId, markId)
-      .run();
-    if (!res.meta.changes) return fail("Пометка не найдена.", 404);
+    const removed = await removeJournalMark(db, "annotations", userId, bookId, markId, ts, body?.prior);
+    if (!removed) return fail("Пометка не найдена.", 404);
     await recordSyncEvent(env, ctx, userId, "annotation", markId, bookId, ts);
     return json(await listNativeAnnotations(db, userId, bookId));
   }

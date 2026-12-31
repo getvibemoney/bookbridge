@@ -1,3 +1,4 @@
+import { removeJournalMark, saveJournalMark } from "./mark-journal";
 import type { AppEnv } from "../env";
 import { BOOKBRIDGE_CONFIG } from "../generated/config";
 import {
@@ -22,14 +23,15 @@ interface BookmarkRow {
   updated_at: number;
 }
 
-async function listNativeBookmarks(db: D1Database, userId: string, bookId: string) {
+async function listNativeBookmarks(db: D1Database, userId: string, bookId: string | null) {
   const rows = await db
     .prepare(
-      `SELECT id, book_id, location_json, label, created_at
-       FROM bookmarks WHERE user_id = ? AND book_id = ? AND deleted_at IS NULL
-       ORDER BY created_at ASC, id ASC LIMIT 1000`,
+      `SELECT m.id, m.book_id, m.location_json, m.label, m.created_at
+       FROM bookmarks m JOIN books b ON b.id = m.book_id AND b.user_id = m.user_id
+       WHERE m.user_id = ? AND (? IS NULL OR m.book_id = ?) AND m.deleted_at IS NULL AND b.deleted_at IS NULL
+       ORDER BY m.created_at ASC, m.id ASC`,
     )
-    .bind(userId, bookId)
+    .bind(userId, bookId, bookId)
     .all<BookmarkRow>();
 
   const marks = [];
@@ -37,6 +39,7 @@ async function listNativeBookmarks(db: D1Database, userId: string, bookId: strin
     try {
       marks.push({
         id: r.id,
+        book_id: r.book_id,
         location: JSON.parse(r.location_json),
         label: r.label,
         created: Math.floor(r.created_at / 1000),
@@ -59,6 +62,8 @@ export async function handleBookmarksRoutes(
   const method = request.method;
   const db = env.DB;
   const ts = nowMs();
+  const owner = request.headers.get("x-reader-owner");
+  if (path.startsWith("/api/reader/bookmarks") && owner !== null && owner !== userId) return fail("Account changed.", 403);
 
   // -- REST sync: GET /api/bookmarks --------------------------------------
   if (path === "/api/bookmarks" && method === "GET") {
@@ -200,7 +205,7 @@ export async function handleBookmarksRoutes(
   // -- Native BookBridge reader bookmarks ---------------------------------
   if (path === "/api/reader/bookmarks" && method === "GET") {
     const bookId = url.searchParams.get("id");
-    if (!bookId) return fail("Книга не найдена.", 404);
+    if (!bookId) return json(await listNativeBookmarks(db, userId, null));
     const book = await db
       .prepare("SELECT id FROM books WHERE user_id = ? AND id = ? AND deleted_at IS NULL")
       .bind(userId, bookId)
@@ -226,28 +231,35 @@ export async function handleBookmarksRoutes(
 
     const l = loc as Record<string, unknown>;
     const locJson = JSON.stringify({ type: l.type, value: l.value });
-    const existing = await db
-      .prepare("SELECT id FROM bookmarks WHERE user_id = ? AND book_id = ? AND location_json = ?")
-      .bind(userId, bookId, locJson)
-      .first<{ id: string }>();
-
-    const id = existing?.id ?? newId();
-    if (existing) {
-      await db
-        .prepare("UPDATE bookmarks SET label = ?, updated_at = ?, deleted_at = NULL WHERE user_id = ? AND id = ?")
-        .bind(rawLabel, ts, userId, id)
-        .run();
+    let id: string;
+    if (body?.operation_id) {
+      const saved = await saveJournalMark(db, "bookmarks", userId, bookId, { ...body, label: rawLabel }, locJson, ts);
+      if (!saved) return fail("Mark identity conflict.", 409);
+      id = saved;
     } else {
-      await db
-        .prepare(
-          "INSERT INTO bookmarks (id, user_id, book_id, location_json, label, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
-        )
-        .bind(id, userId, bookId, locJson, rawLabel, ts, ts)
-        .run();
+      const existing = await db
+        .prepare("SELECT id FROM bookmarks WHERE user_id = ? AND book_id = ? AND location_json = ?")
+        .bind(userId, bookId, locJson)
+        .first<{ id: string }>();
+
+      id = existing?.id ?? newId();
+      if (existing) {
+        await db
+          .prepare("UPDATE bookmarks SET label = ?, updated_at = ?, deleted_at = NULL WHERE user_id = ? AND id = ?")
+          .bind(rawLabel, ts, userId, id)
+          .run();
+      } else {
+        await db
+          .prepare(
+            "INSERT INTO bookmarks (id, user_id, book_id, location_json, label, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+          )
+          .bind(id, userId, bookId, locJson, rawLabel, ts, ts)
+          .run();
+      }
     }
 
     await recordSyncEvent(env, ctx, userId, "bookmark", id, bookId, ts);
-    return json(await listNativeBookmarks(db, userId, bookId));
+    return json({ ...await listNativeBookmarks(db, userId, bookId), saved_id: id, operation_id: body?.operation_id });
   }
 
   if (path === "/api/reader/bookmarks/remove" && method === "POST") {
@@ -255,11 +267,8 @@ export async function handleBookmarksRoutes(
     const bookId = str(body?.id, 200);
     const markId = str(body?.mark_id, 200);
     if (!bookId || !markId) return fail("Запрос должен содержать книгу и закладку.");
-    const res = await db
-      .prepare("UPDATE bookmarks SET deleted_at = ?, updated_at = ? WHERE user_id = ? AND book_id = ? AND id = ? AND deleted_at IS NULL")
-      .bind(ts, ts, userId, bookId, markId)
-      .run();
-    if (!res.meta.changes) return fail("Закладка не найдена.", 404);
+    const removed = await removeJournalMark(db, "bookmarks", userId, bookId, markId, ts, body?.prior);
+    if (!removed) return fail("Пометка не найдена.", 404);
     await recordSyncEvent(env, ctx, userId, "bookmark", markId, bookId, ts);
     return json(await listNativeBookmarks(db, userId, bookId));
   }

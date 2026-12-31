@@ -29,7 +29,7 @@ export interface JSZipEntry {
 
 export interface JSZipInstance {
   file(name: string): JSZipEntry | null;
-  file(name: string, data: string, opts?: { compression?: string }): void;
+  file(name: string, data: string | ArrayBuffer, opts?: { compression?: string }): void;
   files?: Record<string, JSZipEntry>;
   generateAsync(opts: { type: "blob"; mimeType: string }): Promise<Blob>;
 }

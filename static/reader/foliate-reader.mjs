@@ -4,6 +4,7 @@ import { configureReaderPaper } from './paper.mjs';
 import { caretAtPoint } from './word-selection.mjs';
 import { createReaderZoom, snapFrame } from './zoom.mjs';
 import { liftBackdrops } from './backdrops.mjs';
+import { openIllustration } from './illustration.mjs';
 import {
   setupReaderUI,
   createReaderInput,
@@ -872,6 +873,8 @@ try {
         x: ev.clientX,
         y: ev.clientY,
         id: ev.pointerId,
+        at: Date.now(),
+        target: ev.target,
         hadSel: Boolean(String(win?.getSelection?.() || '').trim()),
       };
     };
@@ -880,12 +883,10 @@ try {
       const start = tapStart;
       tapStart = null;
       finishDrag();
-      // Mobile proximity tap for compact superscript footnotes (same pointer, zero prior/current selection, not on a link/control).
       if (
         ev &&
         start &&
         !ev.defaultPrevented &&
-        ev.pointerType === 'touch' &&
         ev.pointerId === start.id &&
         !start.hadSel &&
         !zoom.busy &&
@@ -894,6 +895,13 @@ try {
         !ev.target?.closest?.('a,button,input,select,textarea,[contenteditable]') &&
         Math.hypot(ev.clientX - start.x, ev.clientY - start.y) <= G.max_move_px
       ) {
+        if (start.target === ev.target && Date.now() - start.at <= G.max_tap_ms && openIllustration(ev.target)) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          return;
+        }
+        // Proximity is only necessary for tapping small superscript links.
+        if (ev.pointerType !== 'touch') return;
         let best = null;
         let bestDist = G.footnote_radius_px;
         for (const ref of doc.querySelectorAll('a.bb-noteref')) {

@@ -5,7 +5,6 @@ import {
   activeTabSignal,
   librarySubTabSignal,
   showTrashSignal,
-  modeSignal,
   readingBookSignal,
   storageUsageSignal,
   syncStatusSignal,
@@ -29,7 +28,6 @@ const NAV_ITEMS: Array<{ id: AppTab; label: string; Icon: (props: { class?: stri
 export function AppShell(): JSX.Element {
   const readingBook = readingBookSignal.value;
   const activeTab = activeTabSignal.value;
-  const mode = modeSignal.value;
   const syncStatus = syncStatusSignal.value;
   const usage = storageUsageSignal.value;
   const user = userSignal.value;
@@ -109,7 +107,7 @@ export function AppShell(): JSX.Element {
             <div class="font-semibold flex items-center gap-1.5">
               <span
                 class="w-2 h-2 rounded-full shrink-0"
-                style={{ background: mode === "cloud" ? "var(--color-success)" : "var(--color-primary)" }}
+                style={{ background: syncStatus.state === "online" ? "var(--color-success)" : "var(--color-primary)" }}
               />
               <span class="truncate">{syncStatus.label}</span>
             </div>

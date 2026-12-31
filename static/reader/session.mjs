@@ -1,3 +1,4 @@
+const offlineReadFailure = e => globalThis.navigator?.onLine === false && e?.name === 'TypeError';
 async function readReaderData(url,reader,message){
   const control=new AbortController(),deadline=setTimeout(()=>control.abort(),reader.navigation.state_timeout_ms);
   try{return await window.BookBridge.request(url,undefined,message,{signal:control.signal});}finally{clearTimeout(deadline);}
@@ -17,7 +18,9 @@ export async function openReaderSession({kind,id,engine,reader,onError,onSaved=(
     if(fixed&&!(['page-fit','page-width'].includes(v.scale)||Number.isFinite(v.scale)&&v.scale>=reader.navigation.pdf_zoom_min&&v.scale<=reader.navigation.pdf_zoom_max))throw Error(L.state_error);
     return data;
   };settings={...defaults};
-  try{const data=valid(await readReaderData(url+'?'+new URLSearchParams(scope),reader,L.state_error));settings=data.settings;overrides=new Set(data.overrides||[]);if(data.warning)onError(Error(L.state_error));}catch(e){console.warn('Reader state load failed:',e.name);onError(e.name==='AbortError'?Error(L.state_error):e);}
+  try{const data=valid(await readReaderData(url+'?'+new URLSearchParams(scope),reader,L.state_error));settings=data.settings;overrides=new Set(data.overrides||[]);if(data.warning)onError(Error(L.state_error));}catch(e){
+    if(!offlineReadFailure(e)) onError(e.name==='AbortError'?Error(L.state_error):e);
+  }
   async function flush(leaving){
     clearTimeout(timer);if(!Object.keys(dirty).length)return;
     // Each revision carries the full override snapshot: reordered multi-field writes cannot lose a field.
@@ -47,7 +50,7 @@ export async function restoreReaderIndex({kind,id,reader,book,active,onError,val
     if(!active())return false;
     if(!data||!(/^[a-f0-9]{64}$/).test(data.key))throw Error(L.index_cache_error);key=data.key;
     if(data.locations!==null){if(!Array.isArray(data.locations)||!data.locations.length||!validate(data.locations))throw Error(L.index_cache_error);book.locations.load(data.locations);return true;}
-  }catch(e){if(!active())return false;console.warn('Reader index load failed:',e.name);onError(e);}
+  }catch(e){if(!active())return false;if(!offlineReadFailure(e))onError(e);}
   if(!active())return false;
   book.locations.load([]);const locations=await book.locations.generate(reader.navigation.location_chars);
   if(!active()||!locations.length)return false;

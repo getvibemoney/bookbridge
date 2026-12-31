@@ -1,6 +1,13 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const bounds={left:0,top:50,right:390,bottom:600},size={width:184,height:100},gap=8;
 const overlap=(p,r,s=size)=>Math.max(0,Math.min(p.left+s.width,r.left+r.width)-Math.max(p.left,r.left))*Math.max(0,Math.min(p.top+s.height,r.top+r.height)-Math.max(p.top,r.top));
+test('touch toolbar leaves native handles and callout room, even inside a shifted viewport',async()=>{
+ const {selectionMenuPosition:place}=await import('../static/reader/anchors.mjs');
+ const viewport={left:30,top:90,right:380,bottom:680};
+ const lines=[{left:60,top:206,width:170,height:18},{left:60,top:228,width:240,height:18}];
+ assert.deepEqual(place(lines,size,viewport,gap,true),{left:113,top:572});
+ assert.deepEqual(place(lines.map(r=>({...r,top:r.top+300})),size,viewport,gap,true),{left:113,top:98});
+});
 test('menu avoids all selected lines, including lines before the final rectangle',async()=>{
  const {selectionMenuPosition:place}=await import('../static/reader/anchors.mjs');
  const lines=[{left:20,top:180,width:340,height:20},{left:20,top:210,width:280,height:20}];
@@ -36,6 +43,21 @@ test('actual menu accounts for chapter offsets, scrolling and the visual viewpor
   const root=d.querySelector('.textLayer'),range=d.createRange();range.selectNodeContents(root);
   const select=detail=>w.dispatchEvent(new w.CustomEvent('bookbridge:selection-local',{detail:{text:'Hello reader',...detail}}));
   select({root,range,scope:'pdf:1'});assert.equal(menu.style.top,'72px');
+  const point = pointerType => {
+    const down = new w.MouseEvent('pointerdown',{bubbles:true});
+    Object.defineProperty(down,'pointerType',{value:pointerType});
+    root.dispatchEvent(down);
+    w.dispatchEvent(new w.MouseEvent('pointerup'));
+    select({root,range,scope:'pdf:1'});
+  };
+  point('touch');
+  assert.equal(menu.style.top,'392px','bottom stays within the host viewport');
+  d.documentElement.style.setProperty('--safe-bottom','140px');
+  vv.dispatchEvent(new w.Event('resize'));
+  assert.equal(menu.style.top,'352px','safe area reduces available height');
+  d.documentElement.style.removeProperty('--safe-bottom');
+  point('mouse');
+  assert.equal(menu.style.top,'72px','hybrid device returns to pointer placement');
   const frame=d.querySelector('iframe'),chapter=frame.contentDocument;chapter.body.textContent='Hello reader';frame.getBoundingClientRect=()=>({left:30,top:100});chapter.defaultView.Range.prototype.getClientRects=()=>rects;
   const chapterRange=chapter.createRange();chapterRange.selectNodeContents(chapter.body);rects=[{left:0,top:10,width:250,height:20}];select({root:chapter.body,range:chapterRange,scope:'epub:0',frame});assert.equal(menu.style.top,'138px');
   rects=[{left:0,top:-5,width:250,height:20}];chapter.defaultView.dispatchEvent(new chapter.defaultView.Event('scroll'));assert.equal(menu.style.top,'123px');

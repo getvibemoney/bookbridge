@@ -1,3 +1,4 @@
+import { OfflineCopies } from "./OfflineCopies";
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
@@ -456,6 +457,7 @@ export function SettingsView(): JSX.Element {
 
           {mode === "cloud" && user ? (
             <>
+              <OfflineCopies owner={user.id} />
               <div class="space-y-1">
                 <div
                   class="h-2 rounded-full overflow-hidden border"
