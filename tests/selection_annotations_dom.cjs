@@ -144,3 +144,17 @@ test('single Overlayer + clipped PDF/DjVu layer handle bilingual blocks, drags, 
   for(const [k,v] of Object.entries(saved)){if(v===undefined)delete global[k];else global[k]=v;}
  }
 });
+
+test('legacy quote projection needs one match across the complete spine and keeps source offsets',async()=>{
+ const {locateQuotes,restoreRange}=await import('../static/reader/anchors.mjs');
+ const docs=['Обложка','Первая\n  строка. Повтор','Повтор'].map(text=>new JSDOM('<p>'+text+'</p>').window.document);
+ const sections=docs.map(doc=>({createDocument:async()=>doc}));
+ const quotes=['Первая строка','Повтор','Не найдено','Пе рвая'];
+ const found=await locateQuotes(sections,quotes,()=>false);
+ const at=found.get(quotes[0]);
+ assert.equal(at.scope,'epub:1');
+ assert.equal(restoreRange(docs[1].body,at).toString(),'Первая\n  строка');
+ for(const q of quotes.slice(1))assert.ok(!found.get(q));
+ assert.equal((await locateQuotes([...sections,{createDocument:()=>null}],quotes,()=>false)).size,0);
+ for(const doc of docs)doc.defaultView.close();
+});

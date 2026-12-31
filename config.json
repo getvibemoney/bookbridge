@@ -2022,7 +2022,7 @@
           "label": "Страницы главы"
         }
       ],
-      "prose": { "min_columns": 48, "tolerance": 12, "min_wraps": 2 },
+      "prose": { "indent_em": 1.2, "min_columns": 48, "tolerance": 12, "min_wraps": 2 },
       "cache": {
         "name": "bookbridge-books-v1",
         "max_book_bytes": 67108864,

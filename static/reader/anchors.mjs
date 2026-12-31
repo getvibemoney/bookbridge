@@ -257,3 +257,40 @@ export function selectionMenuPosition(rects, size, bounds, gap = 0, dock = false
   }
   return best;
 }
+
+// Early imports kept the quote but used a zero-length range on the cover.
+// Only project a unique whole-book match. Never change the stored mark.
+export async function locateQuotes(sections, quotes, stopped) {
+  const found = new Map();
+  const compact = text => text.replace(/[\s\u00ad]+/g, '');
+  const needles = quotes.map(q => [q, compact(q)]).filter(([,s]) => s);
+  for (const [index, section] of sections.entries()) {
+    if (stopped()) return new Map();
+    const doc = await section.createDocument();
+    if (!doc?.body) return new Map();
+    let source = '';
+    canonicalWalk(doc.body, node => { source += node.bbText?.source ?? node.data; });
+    const text = compact(source);
+    let offsets;
+    for (const [quote, needle] of needles) {
+      const at = text.indexOf(needle);
+      if (at < 0) continue;
+      if (found.has(quote) || text.indexOf(needle, at + 1) >= 0) {
+        found.set(quote, null);
+        continue;
+      }
+      if (!offsets) {
+        offsets = new Uint32Array(text.length);
+        let i = 0;
+        for (let j = 0; j < source.length; j++) if (!/[\s\u00ad]/.test(source[j])) offsets[i++] = j;
+      }
+      const start = offsets[at], end = offsets[at + needle.length - 1] + 1;
+      const original = source.slice(start, end);
+      const normalize = s => s.replace(/\u00ad/g,'').replace(/\s+/g,' ').trim();
+      if (normalize(original) === normalize(quote))
+        found.set(quote, { scope: 'epub:' + index, start, end, quote: original });
+      else found.set(quote, null);
+    }
+  }
+  return found;
+}

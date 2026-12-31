@@ -4,7 +4,7 @@ import { prepareRussian } from './russian.mjs';
 const installed=new WeakSet(),STYLE='bookbridge-appearance',BRIGHTNESS_KEY='bookbridge-reader-brightness',TAP_LOCK_KEY='bookbridge-tap-zones-locked';
 const KEEP=':not(code):not(pre):not(kbd):not(samp):not(tt)';
 
-export function chapterCss({theme,font,spacing,align,hyphens,breaks,fixed=false}){
+export function chapterCss({theme,font,spacing,align,hyphens,breaks,prose:layout,fixed=false}){
   const rules=[`html,body{background:${theme.surface}!important;color:${theme.ink}!important;}`];
   if(theme.dark)rules.push(`body *:not(img):not(svg):not(image){color:inherit!important;background-color:transparent!important;border-color:${theme.border}!important;}`,`a:not(.bb-noteref),a:not(.bb-noteref) *{color:${theme.ink}!important;}`,`img{filter:brightness(0.86) contrast(1.04);}`);
   if(fixed)return rules.join('\n');
@@ -14,6 +14,7 @@ export function chapterCss({theme,font,spacing,align,hyphens,breaks,fixed=false}
   const prose='p:not(:is(header,figure,blockquote,table,pre,.poem,.stanza,.verse,.title,.subtitle,.text-author,.date,.caption,.center,.right,.epigraph) *)';
   const body=prose+':not(.title,.subtitle,.text-author,.date,.caption,.center,.right,.verse,[align],[style*="text-align"]):not(:has(img,svg))';
   if(align.id!=='book')rules.push(`${body}{text-align:${align.id}!important;margin-inline:0!important;width:auto!important;}`);
+  if(align.id!=='book'&&layout)rules.push(`p + ${body}:not([style*="text-indent"]){text-indent:${layout.indent_em}em!important;}`);
   const mode=hyphens?'auto':'none';
   rules.push(`p,li,blockquote{-webkit-hyphens:${mode}!important;hyphens:${mode}!important;text-wrap:pretty;}`);
   if(hyphens&&breaks){
@@ -73,7 +74,8 @@ export async function install({addon,reader}){
     let node=doc.getElementById(STYLE);
     if(!node){node=doc.createElement('style');node.id=STYLE;(doc.head||doc.documentElement).append(node);}
     if(!fixed&&addon.breaks)prepareRussian(doc,addon.breaks,values.hyphens && !values.anchors);
-    node.textContent=chapterCss({breaks:addon.breaks,theme:theme(),font:pick('font',values.font)||pick('font',defaults.font),spacing:pick('spacing',values.spacing),align:pick('align',values.align),hyphens:values.hyphens,fixed});
+    node.textContent=chapterCss({prose:reader.prose,breaks:addon.breaks,theme:theme(),font:pick('font',values.font)||pick('font',defaults.font),
+      spacing:pick('spacing',values.spacing),align:pick('align',values.align),hyphens:values.hyphens,fixed});
   }
   function paint(){
     const row=theme();

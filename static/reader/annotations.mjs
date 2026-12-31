@@ -1,10 +1,28 @@
-import {restoreRange,projectedRects,uniqueRects,rangeSegments} from './anchors.mjs';
+import {locateQuotes,restoreRange,projectedRects,uniqueRects,rangeSegments} from './anchors.mjs';
 import {Overlayer} from './foliate/overlayer.js';
 const drawHighlight=(rects,opts)=>Overlayer.highlight(uniqueRects(rects),opts);
 export function createAnnotations({id,options,labels,onError,onActivate}){
   const scopes=new Map(),overlayerKeys=new WeakMap(),overlayerHits=new Map(),layer=document.createElement('div');layer.className='annotation-layer';layer.setAttribute('aria-hidden','true');document.body.append(layer);
   let marks=[],confirmed=[],scheduled=false,busy=false,hits=[],revision=0,destroyed=false,reloadWanted=false;
   const pending=[],documents=new Map();
+  let sections, scanning=false;
+  const locations=new Map();
+  const legacy=a=>a?.scope==='epub:0'&&a.start===0&&a.end===0&&typeof a.quote==='string';
+  const displayed=a=>legacy(a)?locations.get(a.quote):a;
+  const same=(a,b)=>a?.scope===b.scope&&a.start===b.start&&a.end===b.end&&a.quote===b.quote;
+  const find=anchor=>marks.find(m=>same(m.anchor,anchor)||same(displayed(m.anchor),anchor));
+  async function recover(){
+    if(!sections||scanning||destroyed)return;
+    const quotes=new Set(marks.map(m=>m.anchor).filter(legacy).map(a=>a.quote).filter(q=>!locations.has(q)));
+    if(!quotes.size)return;
+    scanning=true;
+    try{
+      const matches=await locateQuotes(sections,[...quotes],()=>destroyed);
+      for(const q of quotes)locations.set(q,matches.get(q)||null);
+      if(!destroyed)schedule();
+    }catch(e){if(!destroyed)onError(e.message);}
+    finally{scanning=false;}
+  }
   function bind(doc,frame){
     if(documents.has(doc))return;
     let down=null;
@@ -53,9 +71,10 @@ export function createAnnotations({id,options,labels,onError,onActivate}){
     for(const scope of scopes.values())clearOverlayer(scope.overlayer);
     for(const [doc,dispose] of documents)if(doc!==document&&![...scopes.values()].some(s=>s.root.ownerDocument===doc))dispose();
     for(const mark of marks){
-      const scope=scopes.get(mark.anchor?.scope);if(!scope?.root?.isConnected)continue;
+      const anchor=displayed(mark.anchor);
+      const scope=scopes.get(anchor?.scope);if(!scope?.root?.isConnected)continue;
       const color=options.colors.find(c=>c.id===mark.color);if(!color)continue;
-      const range=restoreRange(scope.root,mark.anchor);if(!range)continue;
+      const range=restoreRange(scope.root,anchor);if(!range)continue;
       if(scope.overlayer?.add){
         const baseKey='bb-ann:'+(mark.id||`${mark.anchor.scope}:${mark.anchor.start}:${mark.anchor.end}`);
         let keys=overlayerKeys.get(scope.overlayer);if(!keys){keys=new Set();overlayerKeys.set(scope.overlayer,keys);}
@@ -80,6 +99,7 @@ export function createAnnotations({id,options,labels,onError,onActivate}){
   function schedule(){if(!scheduled&&!destroyed){scheduled=true;requestAnimationFrame(paint);}}
   function register(scope){
     if(!scope?.scope||!scope.root)return;
+    if(scope.sections&&!sections){sections=scope.sections;void recover();}
     const previous=scopes.get(scope.scope);
     if(previous?.root===scope.root){
       if(scope.overlayer&&previous.overlayer!==scope.overlayer){
@@ -97,7 +117,7 @@ export function createAnnotations({id,options,labels,onError,onActivate}){
     observer.observe(scope.root,{childList:true,subtree:true,characterData:true});win?.addEventListener('scroll',schedule,true);win?.addEventListener('resize',schedule);
     scope.dispose=()=>{observer.disconnect();win?.removeEventListener('scroll',schedule,true);win?.removeEventListener('resize',schedule);};schedule();
   }
-  function replay(){marks=pending.reduce((value,op)=>op.apply(value),confirmed);schedule();}
+  function replay(){marks=pending.reduce((value,op)=>op.apply(value),confirmed);schedule();void recover();}
   async function drain(){
     if(busy)return;busy=true;
     try{while(pending.length&&!destroyed){
@@ -130,8 +150,13 @@ export function createAnnotations({id,options,labels,onError,onActivate}){
   registerPageLayers();
   const reload=async()=>{if(destroyed)return;if(pending.length){reloadWanted=true;return;}const seq=++revision,result=await api('/api/reader/annotations?id='+encodeURIComponent(id));if(seq===revision&&!pending.length&&!destroyed){if(!Array.isArray(result?.marks))throw Error(labels.error);confirmed=result.marks;replay();}};
   reload().catch(e=>onError(e.message));
-  return {register,reload,all:()=>marks,find:anchor=>marks.find(m=>JSON.stringify(m.anchor)===JSON.stringify(anchor)||m.anchor.scope===anchor.scope&&m.anchor.start===anchor.start&&m.anchor.end===anchor.end&&m.anchor.quote===anchor.quote),
-    save:(anchor,color,note='')=>mutate('/api/reader/annotations',{id,anchor,color,note},value=>[...value.filter(m=>m.anchor.scope!==anchor.scope||m.anchor.start!==anchor.start||m.anchor.end!==anchor.end),{anchor,color,note}]),
+  return {register,reload,all:()=>marks,find,
+    save:(selection,color,note='')=>{
+      const anchor=find(selection)?.anchor??selection;
+      return mutate('/api/reader/annotations',{id,anchor,color,note},value=>[
+        ...value.filter(m=>!same(m.anchor,anchor)),{anchor,color,note}
+      ]);
+    },
     remove:mark_id=>mutate('/api/reader/annotations/remove',{id,mark_id},value=>value.filter(m=>m.id!==mark_id)),
     destroy(){destroyed=true;for(const op of pending)op.resolve(false);pending.length=0;pageObserver.disconnect();viewport.disconnect();for(const s of scopes.values()){clearOverlayer(s.overlayer);s.dispose();}for(const dispose of [...documents.values()])dispose();vcEl?.removeEventListener('scroll',schedule);window.removeEventListener('scroll',schedule,true);window.removeEventListener('resize',schedule);window.removeEventListener(window.BookBridge.events.location,schedule);window.removeEventListener(window.BookBridge.events.appearance,schedule);window.removeEventListener(window.BookBridge.events.contentStyle,schedule);window.removeEventListener(window.BookBridge.events.theme,schedule);layer.remove();}
   };

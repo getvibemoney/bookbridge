@@ -822,7 +822,7 @@ try {
     const detail = selectionDetail(doc, index, frame);
     window.dispatchEvent(
       new CustomEvent(window.BookBridge.events.contentReady, {
-        detail: Object.assign(detail, { fixed: fixedLayout }),
+        detail: Object.assign(detail, { fixed: fixedLayout, sections: book.sections }),
       }),
     );
 

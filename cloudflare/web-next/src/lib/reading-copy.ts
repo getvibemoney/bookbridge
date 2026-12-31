@@ -1,9 +1,13 @@
 import { BOOKBRIDGE_CONFIG } from "../generated/ssot";
 import type { BookRecord } from "../adapters/storage/types";
-import { convertToPreparedEpub, openEpubPackage, proseCss } from "./format-converter";
+import { convertToPreparedEpub, openEpubPackage, packageEpub, proseCss, setEpubType } from "./format-converter";
 
 const limit = BOOKBRIDGE_CONFIG.ui.reader.cache.max_book_bytes;
-const css = proseCss + "\np { line-height:inherit; }";
+const css = [
+  proseCss,
+  "p { line-height:inherit; }",
+  `body > p + p:not([class],[align],[style]) { text-indent:${BOOKBRIDGE_CONFIG.ui.reader.prose.indent_em}em; }`,
+].join("\n");
 
 function xml(text: string) {
   if (/<!ENTITY|<\?xml[^>]+encoding\s*=\s*["'](?!utf-8["'])/i.test(text)) throw Error("Кодировка или структура XML не поддерживается");
@@ -55,5 +59,7 @@ export async function readingCopy(blob: Blob, book: BookRecord) {
     zip.file(name,new XMLSerializer().serializeToString(doc));
     changed = true;
   }
-  if (changed) return {name:"reading.epub",data:await zip.generateAsync({type:"blob",mimeType:"application/epub+zip"})};
+  if (!changed || Object.keys(zip.files || {})[0] !== "mimetype") return;
+  setEpubType(zip);
+  return {name:"reading.epub",data:await packageEpub(zip)};
 }

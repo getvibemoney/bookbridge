@@ -31,7 +31,7 @@ export interface JSZipInstance {
   file(name: string): JSZipEntry | null;
   file(name: string, data: string | ArrayBuffer, opts?: { compression?: string }): void;
   files?: Record<string, JSZipEntry>;
-  generateAsync(opts: { type: "blob"; mimeType: string }): Promise<Blob>;
+  generateAsync(opts: { type: "blob"; mimeType: string; compression?: string }): Promise<Blob>;
 }
 
 export function safeDecodeUri(raw: string): string {
@@ -399,6 +399,15 @@ function formatLines(lines: string[]) {
 
 const appearance = BOOKBRIDGE_CONFIG.ui.reader.addons.find(a => a.id === "appearance")!;
 const spacing = appearance.spacings.find(s => s.id === appearance.defaults.spacing)!;
+export function setEpubType(zip: JSZipInstance) {
+  // The first entry must stay uncompressed for EPUB readers.
+  zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
+}
+
+export function packageEpub(zip: JSZipInstance) {
+  return zip.generateAsync({ type: "blob", mimeType: "application/epub+zip", compression: "DEFLATE" });
+}
+
 export const proseCss = [
   "body { line-height: " + spacing.line_height + "; margin: 0; }",
   "p { hyphens:auto; -webkit-hyphens:auto; overflow-wrap:break-word; text-wrap:pretty; }",
@@ -429,7 +438,7 @@ export async function buildEpubBlob({
 }): Promise<Blob> {
   const JSZip = await getJSZip();
   const zip = new JSZip();
-  zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
+  setEpubType(zip);
   zip.file(
     "META-INF/container.xml",
     `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
@@ -469,7 +478,7 @@ export async function buildEpubBlob({
     );
   }
 
-  return zip.generateAsync({ type: "blob", mimeType: "application/epub+zip" });
+  return packageEpub(zip);
 }
 
 export async function convertToPreparedEpub(

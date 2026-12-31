@@ -73,6 +73,10 @@ test('reading copies retain heading-adjacent prose, verse, notes and image data'
   const portable=await readingCopy(copy.data,{format:'epub'});
   const repacked=await JSZip.loadAsync(await portable.data.arrayBuffer());
   const chapter=await repacked.file('OEBPS/chapter0.xhtml').async('string');
+  const bytes=Buffer.from(await portable.data.arrayBuffer());
+  assert.equal(bytes.subarray(30,38).toString(),'mimetype');
+  assert.equal(bytes.readUInt16LE(8),0);
+  assert.equal(bytes.readUInt16LE(bytes.indexOf('OEBPS/chapter0.xhtml')-22),8);
   assert.match(chapter,/bookbridge-prose/);
   assert.ok(chapter.includes('Первое предложение.'));
   const source='<FictionBook><description/><body><section><p>Пример</p></section></body><binary id="img">AAAA</binary></FictionBook>';
