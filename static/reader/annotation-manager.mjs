@@ -1,7 +1,7 @@
 // One annotation editor/list for a book and the whole library, used by both UI hosts.
 export function createAnnotationManager({document,request,labels:L,options,bookId=null,onChange=()=>{},openBook,getConfig}){
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;return n;};
-  const {dialog,heading:title,content:body}=document.defaultView.BookBridge.dialog({title:L.notes,className:'annotation-dialog reader-dialog'});
+  const {dialog,close,heading:title,content:body}=document.defaultView.BookBridge.dialog({title:L.notes,className:'annotation-dialog reader-dialog'});
   const status=el('p',null,'state'),search=el('input'),filter=el('select'),list=el('div');
   status.setAttribute('role','status');search.type='search';search.placeholder=L.search_notes;search.setAttribute('aria-label',L.search_notes);filter.setAttribute('aria-label',L.book_filter);
   const VIEW_KEY='bookbridge.quotes-view';
@@ -14,11 +14,11 @@ export function createAnnotationManager({document,request,labels:L,options,bookI
     vb.onclick=()=>{quoteView=id;try{localStorage.setItem(VIEW_KEY,id);}catch{}for(const x of viewBtns)x.setAttribute('aria-pressed',String(x.dataset.quoteView===id));filtered(false);};
     viewBtns.push(vb);viewSwitch.append(vb);
   }
-  body.append(status,viewSwitch,search,filter,list);document.body.append(dialog);
+  body.append(viewSwitch,search,filter,list);document.body.append(dialog);
   let marks=[],generation=0,busy=false,removed=null;
   function button(label,action,icon){const b=el('button',icon?null:label);b.type='button';b.disabled=busy;b.onclick=action;if(icon)document.defaultView.BookBridge.icon(b,icon,label);return b;}
   const tools=el('div',null,'annotation-actions'),undo=button(L.undo,()=>mutate('/api/reader/annotations/restore',removed,()=>{removed=null;syncTools();}),'undo'),download=el('a',null,'quiet');
-  document.defaultView.BookBridge.icon(download,'download',L.export);download.download='';download.title=L.export_help;download.onclick=e=>{if(busy)e.preventDefault();};tools.append(undo,download);body.insertBefore(tools,viewSwitch);
+  document.defaultView.BookBridge.icon(download,'download',L.export);download.download='';download.title=L.export_help;download.onclick=e=>{if(busy)e.preventDefault();};tools.append(status,undo);close.before(download);body.insertBefore(tools,viewSwitch);
   function syncTools(){undo.hidden=!removed;undo.disabled=busy;download.setAttribute('aria-disabled',String(busy));download.href='/api/reader/annotations/export'+(bookId||filter.value?'?id='+encodeURIComponent(bookId||filter.value):'');}
   syncTools();
   const PAGE_SIZE=100;
@@ -41,7 +41,7 @@ export function createAnnotationManager({document,request,labels:L,options,bookI
     for(const m of slice){
       const row=el('article',null,'annotation-card'),q=el('blockquote',m.anchor.quote),note=el('p',m.note),name=el('small',m.book_title||'');
       const c=options.colors.find(c=>c.id===m.color);row.style.borderInlineStartColor=c?.value||'';
-      if(name.textContent&&!bookId)row.append(name);
+      if(name.textContent&&!bookId&&!filter.value)row.append(name);
       row.append(q);
       if(m.note)row.append(note);
       row.append(button(L.edit,()=>edit(m)));
