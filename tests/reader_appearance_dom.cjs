@@ -106,5 +106,8 @@ test('Russian breaks preserve an existing annotation, a new quote and the origin
  assert.deepEqual(anchorRange(doc.body,live,'epub:0'),anchor);
  assert.deepEqual(view.getCFI(0,live),[4,9]);
  assert.equal(view.resolveCFI([4,9]).anchor(doc).toString(),live.toString());
+ prepareRussian(doc,addon.breaks,false);
+ assert.ok(!p.textContent.includes('\u00ad'));
+ assert.equal(restoreRange(doc.body,anchor).toString(),anchor.quote);
  dom.window.close();
 });

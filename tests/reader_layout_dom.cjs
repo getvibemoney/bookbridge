@@ -8,7 +8,7 @@ for(const desktop of [false,true])test(`reading takes the whole screen only with
   const flatten=rules=>[...rules].map(r=>r.media?(r.conditionText==='(--regular)'&&desktop||r.conditionText==='(--large)'&&desktop||r.conditionText==='(--compact)'&&!desktop?flatten(r.cssRules):''):r.cssText).join('\n');
   const active=flatten(sheet.sheet.cssRules);sheet.textContent=active;
   const css=node=>dom.window.getComputedStyle(d.querySelector(node));
-  for(const node of ['.top','.view-tabs','.reader-toolbar'])assert.equal(css(node).display,'none',node);assert.equal(css('.reader').position,'fixed');assert.equal(css('.reader').height,'100dvh');
+  for(const node of ['.top','.view-tabs','.reader-toolbar'])assert.equal(css(node).display,'none',node);assert.equal(css('.reader').position,'fixed');assert.equal(css('.reader').height,dom.window.innerHeight+'px');
   delete d.body.dataset.readerFrame;assert.notEqual(css('.top').display,'none','a preview without a reader keeps the way back');
   d.body.dataset.readerFrame='true';d.body.dataset.view='translate';assert.equal(css('.reader-toolbar').display,'flex');assert.equal(css('.view-tabs').position,desktop?'sticky':'fixed');
  }finally{dom.window.close();}

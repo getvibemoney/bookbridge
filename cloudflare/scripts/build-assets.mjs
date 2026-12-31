@@ -425,6 +425,7 @@ function main() {
       "/plugins/trainer.mjs",
       "/plugins/trainer.css",
       ...readerRootFiles,
+      ...listAssetUrls(path.join(ASSETS_DIR, "reader", "hyphen"), "/reader/hyphen").filter(url => url.endsWith(".mjs")),
       ...readerEngineUrls.filter(Boolean),
       ...readerAddonUrls.filter(Boolean),
       "/reader/jszip/dist/jszip.min.js",

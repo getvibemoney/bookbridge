@@ -72,7 +72,7 @@ export async function install({addon,reader}){
   function style(doc,fixed){
     let node=doc.getElementById(STYLE);
     if(!node){node=doc.createElement('style');node.id=STYLE;(doc.head||doc.documentElement).append(node);}
-    if(!fixed&&addon.breaks)prepareRussian(doc,addon.breaks);
+    if(!fixed&&addon.breaks)prepareRussian(doc,addon.breaks,values.hyphens && !values.anchors);
     node.textContent=chapterCss({breaks:addon.breaks,theme:theme(),font:pick('font',values.font)||pick('font',defaults.font),spacing:pick('spacing',values.spacing),align:pick('align',values.align),hyphens:values.hyphens,fixed});
   }
   function paint(){

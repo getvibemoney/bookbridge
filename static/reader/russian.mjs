@@ -1,14 +1,24 @@
 import { split } from './hyphen/ru.mjs';
 
-const prepared = new WeakSet();
+const prepared = new WeakMap();
 const skip = 'a,code,pre,ruby,math,svg,script,style,kbd,samp,textarea,[data-bb-generated],[contenteditable],.poem,.stanza,.verse';
 const russian = /(?<![\p{L}\p{M}\u00ad])[А-Яа-яЁё]+(?![\p{L}\p{M}\u00ad])/gu;
 
 // Keep publisher text (including existing discretionary breaks) in book coordinates.
-// CSS turns discretionary breaks off without invalidating live Ranges or selection.
-export function prepareRussian(doc, limits) {
-  if (!doc.body || prepared.has(doc)) return;
-  prepared.add(doc);
+// Restore the original run before the optional initial-letter styling splits words.
+export function prepareRussian(doc, limits, enabled = true) {
+  if (!doc.body) return;
+  if (!enabled) {
+    for (const node of prepared.get(doc) || []) {
+      if (node.isConnected) node.data = node.bbText.source;
+      delete node.bbText;
+    }
+    if (prepared.delete(doc)) doc.removeEventListener('copy',copyText);
+    return;
+  }
+  if (prepared.has(doc)) return;
+  const changed = new Set();
+  prepared.set(doc,changed);
   const {min,edge} = limits;
   function word(value) {
     if (value.length < min || value === value.toUpperCase()) return value;
@@ -21,7 +31,6 @@ export function prepareRussian(doc, limits) {
     }).join('');
   }
   const walk = doc.createTreeWalker(doc.body, 4);
-  let changed = false;
   for (let node; (node = walk.nextNode());) {
     const source = node.data;
     if (!/[а-яё]/i.test(source) || node.parentElement.closest(skip)) continue;
@@ -47,14 +56,17 @@ export function prepareRussian(doc, limits) {
       }
     };
     node.data = rendered;
-    changed = true;
+    changed.add(node);
   }
-  if (changed) doc.addEventListener('copy',event => {
+  if (changed.size) doc.addEventListener('copy',copyText);
+}
+
+function copyText(event) {
+    const doc = event.currentTarget;
     const text = doc.getSelection()?.toString();
     if (!text?.includes('\u00ad') || !event.clipboardData) return;
     event.clipboardData.setData('text/plain',text.replaceAll('\u00ad',''));
     event.preventDefault();
-  });
 }
 
 // Foliate's public navigation API uses the original chapter for search and the live DOM for relocation.

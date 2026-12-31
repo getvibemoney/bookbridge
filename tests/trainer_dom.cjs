@@ -277,7 +277,7 @@ function reader({ response, installTrainerFirst = false } = {}) {
   };
   window.eval(selectionSource); window.eval(captureSource);
   let sel = { anchorNode: null, focusNode: null, text: '', range: null, cleared: 0 };
-  document.getSelection = () => ({ get anchorNode() { return sel.anchorNode; }, get focusNode() { return sel.focusNode; }, get rangeCount() { return sel.range ? 1 : 0; }, getRangeAt: () => sel.range, toString: () => sel.text, removeAllRanges() { sel.cleared++; sel.range = null; } });
+  window.getSelection = document.getSelection = () => ({ get anchorNode() { return sel.anchorNode; }, get focusNode() { return sel.focusNode; }, get rangeCount() { return sel.range ? 1 : 0; }, getRangeAt: () => sel.range, toString: () => sel.text, removeAllRanges() { sel.cleared++; sel.range = null; } });
   const page = document.getElementById('viewer').appendChild(document.createElement('div')); page.className = 'page'; page.dataset.pageNumber = '3';
   const layer = page.appendChild(document.createElement('div')); layer.className = 'textLayer';
   const paragraph = layer.appendChild(document.createElement('p'));

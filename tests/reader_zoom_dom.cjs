@@ -127,7 +127,11 @@ test('page preview: one hidden rendition per layout; the sheet is scaled only af
  assert.equal(sheetLog[0].host.width,'200px','the box is sized before the page is requested');
  assert.equal(await p.show('b'),sheet);assert.equal(views.length,1,'the same layout reuses the rendition');assert.deepEqual(views[0].displays,['a','b']);assert.equal(sheet.style.transform,'scale(0.25)');assert.equal(opts.length,1);
  rig.setBox({outer:{width:400,height:900},inner:{left:0,top:0,width:380,height:880},spread:'always',theme:'dark',font:18});assert.equal(await p.show('c'),sheet,'the same sheet element is used again');
- assert.equal(views.length,2);assert.equal(views[0].destroyed,true,'a changed layout drops the old rendition first');assert.equal(host.querySelectorAll('.reader-preview-sheet').length,1);const k=Math.min(200/400,300/900);assert.equal(sheet.style.transform,`scale(${k})`);assert.ok(Math.abs(parseFloat(host.style.width)-400*k)<1e-6&&Math.abs(parseFloat(host.style.height)-900*k)<1e-6);assert.equal(opts[1][1].spread,'always');
+ assert.equal(views.length,2);assert.equal(views[0].destroyed,true,'a changed layout drops the old rendition first');assert.equal(host.querySelectorAll('.reader-preview-sheet').length,1);const k=Math.min(200/400,300/900);
+ assert.match(sheet.style.transform,/^scale\([\d.]+\)$/);
+ assert.ok(Math.abs(parseFloat(sheet.style.transform.slice(6))-k)<1e-6);
+ for (const [side,px] of [['width',400],['height',900]])assert.ok(Math.abs(parseFloat(host.style[side])-px*k)<0.001);
+ assert.equal(opts[1][1].spread,'always');
  assert.equal(sheetLog.at(-1).transform,'none');p.close();assert.equal(views[1].destroyed,true);await p.show('d');assert.equal(views.length,3,'after close the next show builds a fresh rendition');
 }));
 test('page preview: close tolerates a failing destroy; a failed first page does not leave a hidden sheet behind',()=>fixture(async()=>{

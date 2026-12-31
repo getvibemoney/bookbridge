@@ -33,6 +33,9 @@ test('illustration preview reuses a local image without moving it or loading rem
     preview.dispatchEvent(wheel);
     assert.equal(wheel.defaultPrevented, true);
     assert.match(preview.style.transform, /scale\(1\)/);
+    // Synthetic DOM events lack an active hardware pointer in jsdom.
+    const captures = [];
+    preview.parentElement.setPointerCapture = id => captures.push(id);
     function point(type, pointerId, clientX) {
       const event = new w.MouseEvent(type,{bubbles:true,clientX});
       Object.defineProperty(event,'pointerId',{value:pointerId});
@@ -40,6 +43,7 @@ test('illustration preview reuses a local image without moving it or loading rem
     }
     point('pointerdown',1,20);
     point('pointerdown',2,100);
+    assert.deepEqual(captures,[1,2]);
     point('pointermove',2,180);
     assert.match(preview.style.transform, /scale\(2\)/);
     assert.equal(doc.body.style.transform, '');

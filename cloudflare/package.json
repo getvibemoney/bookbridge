@@ -19,6 +19,9 @@
     "drizzle-orm": "^0.45.2",
     "preact": "^11.3.0"
   },
+  "overrides": {
+    "miniflare": { "ws": "^8.23.4" }
+  },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.0.0",
     "@prefresh/vite": "^2.4.12",
