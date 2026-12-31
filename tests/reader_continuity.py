@@ -72,7 +72,7 @@ def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, ancho
     page = browser.new_page(viewport={'width': width, 'height': 740})
     page.set_default_timeout(6000)
     errors, marks = [], []
-    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('pageerror', lambda e: errors.append(e.stack or str(e)))
     settings = dict(paper=READER['paper']['default'], zoom=1, font_size=size)
     prefs = dict(reader=READER, sheets=UI['sheets'], mode='pages', spread='auto',
                  location_protocol=1, selection_limit=UI['quick_translation']['max_chars'])
@@ -267,6 +267,10 @@ def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, ancho
         page.evaluate("document.querySelector('.annotation-dialog').close()")
         verify_selection(page, marks, COLORS)
     if width == 360:
+        # Consecutive section changes must not detach a document mid-paint.
+        page.evaluate('''async () => {
+            for (const index of [1,0,1,0]) await reader.goTo({index,anchor:()=>0})
+        }''')
         page.evaluate("document.getElementById('searchToggle').click()")
         page.locator('#quickSearchInput').fill('word0002')
         page.locator('#quickSearchGo').click()

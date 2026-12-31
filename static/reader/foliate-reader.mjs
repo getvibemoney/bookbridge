@@ -190,6 +190,24 @@ try {
   const book = view.book;
   const spineCount = Array.isArray(book?.sections) ? book.sections.length : 1;
   const fixedLayout = Boolean(view.isFixedLayout);
+  // Foliate samples the active document's background on the next frame. Let
+  // that paint finish before handing the next chapter URL to the paginator.
+  let painting = null;
+  if (!fixedLayout) for (const section of book.sections) {
+    const load = section.load;
+    if (typeof load !== 'function') continue;
+    section.load = async function(...args) {
+      const url = await load.apply(this, args);
+      while (painting && !document.hidden) await painting;
+      return url;
+    };
+  }
+  function trackPaint() {
+    if (document.hidden) return;
+    const frame = new Promise(resolve => requestAnimationFrame(resolve));
+    painting = frame;
+    frame.then(() => { if (painting === frame) painting = null; });
+  }
 
   let savedCfi = null;
   let serverOpenedMs = 0;
@@ -327,6 +345,7 @@ try {
     ].join('\n');
     if (typeof view.renderer.setStyles === 'function') {
       view.renderer.setStyles(rules);
+      trackPaint();
     }
     for (const [doc] of loadedDocs) {
       if (doc?.defaultView) {
