@@ -116,7 +116,10 @@ test('Local storage | reimporting identical bytes repairs an empty file without 
   const keys = [...files].filter(([, value]) => value.size === original.length);
   assert.equal(keys.length, 1, 'Expected one original on the simulated disk');
   files.set(keys[0][0], new Blob());
-  const restored = await fresh().addFile(file);
+  await app.updateDetails(first.id,'Моё название','Автор');
+  const restored = await fresh().addFile(file,{title:'Старое название',author:'Другой автор'});
+  assert.equal(restored.title,'Моё название');
+  assert.equal(restored.author,'Автор');
   assert.equal(restored.id, first.id);
   assert.equal((await fresh().listRawBooks()).length, 1);
   await assertOriginal(await fresh().getOriginalBlob(first.id));

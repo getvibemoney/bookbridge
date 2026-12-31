@@ -196,21 +196,20 @@ export class LocalOpfsAdapter implements StorageAdapter {
           hasCover = true;
         }
       }
-      const restored: BookRecord = {
-        ...existing,
-        trashed: false,
-        title: resolvedTitle || existing.title,
-        author: resolvedAuthor || existing.author,
-        sizeBytes: file.size || existing.sizeBytes,
-        hasCover,
-        opened: nowSec,
-      };
       const hasOrig = await opfsFiles.getFile(origBlobKey(existing.id));
       if (!hasOrig || hasOrig.size === 0 || (file.size > 0 && hasOrig.size !== file.size)) {
         await opfsFiles.putFile(origBlobKey(existing.id), file);
         this.cacheOrigBlob(existing.id, file);
       }
-      await idbPut(STORES.BOOKS, restored);
+      // A repair restores the bytes, preserving edits and progress from any newer tab.
+      const restored = await idbUpdate<BookRecord>(STORES.BOOKS, existing.id, current => current && ({
+        ...current,
+        trashed: false,
+        sizeBytes: file.size || current.sizeBytes,
+        hasCover: current.hasCover || hasCover,
+        opened: nowSec,
+      }));
+      if (!restored) throw new Error("Книга удалена во время восстановления.");
       if (PREPARED_FORMATS.has(ext)) {
         const hasPrep = await opfsFiles.getFile(prepBlobKey(existing.id));
         if (!hasPrep || hasPrep.size === 0) {

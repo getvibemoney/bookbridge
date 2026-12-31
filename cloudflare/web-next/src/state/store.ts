@@ -545,30 +545,41 @@ export async function refreshBooks(opts?: { silent?: boolean }) {
   }
 }
 
+function reportImport(added: BookRecord[], duplicates: BookRecord[], error = "") {
+  const labels = BOOKBRIDGE_CONFIG.ui.library;
+  const result: string[] = [];
+  if (added.length === 1) result.push(labels.add_one.replace("{title}", () => added[0].title));
+  if (added.length > 1) result.push(labels.add_done.replace("{count}", String(added.length)));
+  if (duplicates.length) result.push(labels.add_duplicates.replace("{names}", () =>
+    duplicates.length === 1 ? duplicates[0].title : String(duplicates.length)));
+  if (error) result.push(error);
+  showToast(result.join(". "));
+}
+
 export async function uploadFilesToLibrary(files: File[]) {
   if (!files.length) return;
-  let added = 0;
+  const adapter = adapterSignal.value;
+  const known = new Set(booksSignal.value.filter(b => !b.trashed).map(b => b.id));
+  const added: BookRecord[] = [], duplicates: BookRecord[] = [];
   let lastError = "";
-  for (const [idx, file] of files.entries()) {
-    uploadingSignal.value = `Добавляю ${idx + 1} из ${files.length}: ${file.name}`;
-    try {
-      await adapterSignal.value.addFile(file);
-      added++;
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+  try {
+    for (const [idx, file] of files.entries()) {
+      if (adapter !== adapterSignal.value) return;
+      uploadingSignal.value = `Добавляю ${idx + 1} из ${files.length}: ${file.name}`;
+      try {
+        const book = await adapter.addFile(file);
+        (known.has(book.id) ? duplicates : added).push(book);
+        known.add(book.id);
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+      }
     }
+  } finally {
+    uploadingSignal.value = "";
   }
-  uploadingSignal.value = "";
+  if (adapter !== adapterSignal.value) return;
   await refreshBooks();
-  if (lastError && added === 0) {
-    showToast(lastError);
-  } else if (lastError) {
-    showToast(`Добавлено: ${added}. Ошибка: ${lastError}`);
-  } else if (added === 1) {
-    showToast(`Добавлена книга «${files[0].name.replace(/\.[^.]+$/, "")}»`);
-  } else if (added > 1) {
-    showToast(`Добавлено книг: ${added}`);
-  }
+  if (adapter === adapterSignal.value) reportImport(added,duplicates,lastError);
 }
 
 export async function importCatalogBook(
@@ -605,8 +616,9 @@ export async function importCatalogBook(
       bookMeta = { title: resolved.title, author: resolved.author, coverUrl: resolved.coverUrl };
     }
     const book = await adapterSignal.value.addFile(file, bookMeta);
+    const duplicate = booksSignal.value.some(b => !b.trashed && b.id === book.id);
     await refreshBooks();
-    showToast(`Добавлена книга «${book.title}»`);
+    reportImport(duplicate ? [] : [book],duplicate ? [book] : []);
     if (openImmediately) {
       activeTabSignal.value = "library";
       librarySubTabSignal.value = "books";
