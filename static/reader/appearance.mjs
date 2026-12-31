@@ -1,17 +1,25 @@
+import { prepareRussian } from './russian.mjs';
 // Optional reading appearance. Themes reach every engine through shared tokens;
 // typography reaches only chapters of engines that declare themselves reflowable.
 const installed=new WeakSet(),STYLE='bookbridge-appearance',BRIGHTNESS_KEY='bookbridge-reader-brightness',TAP_LOCK_KEY='bookbridge-tap-zones-locked';
 const KEEP=':not(code):not(pre):not(kbd):not(samp):not(tt)';
 
-export function chapterCss({theme,font,spacing,align,hyphens,fixed=false}){
+export function chapterCss({theme,font,spacing,align,hyphens,breaks,fixed=false}){
   const rules=[`html,body{background:${theme.surface}!important;color:${theme.ink}!important;}`];
   if(theme.dark)rules.push(`body *:not(img):not(svg):not(image){color:inherit!important;background-color:transparent!important;border-color:${theme.border}!important;}`,`a:not(.bb-noteref),a:not(.bb-noteref) *{color:${theme.ink}!important;}`,`img{filter:brightness(0.86) contrast(1.04);}`);
   if(fixed)return rules.join('\n');
   if(font.face)rules.push(font.face);
   rules.push(font.force?`body,body *${KEEP}{font-family:${font.stack}!important;}`:`body{font-family:${font.stack};}`);
   rules.push(`body,p,li,dd,dt,blockquote{line-height:${spacing.line_height}!important;}`);
-  if(align.id!=='book')rules.push(`p,li,blockquote{text-align:${align.id}!important;}`);
-  if(hyphens)rules.push('p,li,blockquote{-webkit-hyphens:auto;hyphens:auto;-webkit-hyphenate-limit-before:3;-webkit-hyphenate-limit-after:3;hyphenate-limit-chars:6 3 3;text-wrap:pretty;}');
+  const prose='p:not(:is(header,figure,blockquote,table,pre,.poem,.stanza,.verse,.title,.subtitle,.text-author,.date,.caption,.center,.right,.epigraph) *)';
+  const body=prose+':not(.title,.subtitle,.text-author,.date,.caption,.center,.right,.verse,[align],[style*="text-align"]):not(:has(img,svg))';
+  if(align.id!=='book')rules.push(`${body}{text-align:${align.id}!important;margin-inline:0!important;width:auto!important;}`);
+  const mode=hyphens?'auto':'none';
+  rules.push(`p,li,blockquote{-webkit-hyphens:${mode}!important;hyphens:${mode}!important;text-wrap:pretty;}`);
+  if(hyphens&&breaks){
+    const {min,edge}=breaks;
+    rules.push(`p,li,blockquote{-webkit-hyphenate-limit-before:${edge};-webkit-hyphenate-limit-after:${edge};hyphenate-limit-chars:${min} ${edge} ${edge};}`);
+  }
   return rules.join('\n');
 }
 
@@ -43,7 +51,7 @@ export async function install({addon,reader}){
     if(!bookAppKey)return;
     try{if(Object.keys(obj).length)localStorage.setItem(bookAppKey,JSON.stringify(obj));else localStorage.removeItem(bookAppKey);}catch{}
   };
-  let overrides={},bookOverrides=readBookOverrides(),values={...defaults},tokens={},failed=false;
+  let overrides={},bookOverrides=readBookOverrides(),values={...defaults,...bookOverrides},tokens={},failed=false;
   const control=new AbortController(),deadline=setTimeout(()=>control.abort(),reader.navigation.state_timeout_ms);
   try{
     let preloaded=null;
@@ -64,7 +72,8 @@ export async function install({addon,reader}){
   function style(doc,fixed){
     let node=doc.getElementById(STYLE);
     if(!node){node=doc.createElement('style');node.id=STYLE;(doc.head||doc.documentElement).append(node);}
-    node.textContent=chapterCss({theme:theme(),font:pick('font',values.font)||pick('font',defaults.font),spacing:pick('spacing',values.spacing),align:pick('align',values.align),hyphens:values.hyphens,fixed});
+    if(!fixed&&addon.breaks)prepareRussian(doc,addon.breaks);
+    node.textContent=chapterCss({breaks:addon.breaks,theme:theme(),font:pick('font',values.font)||pick('font',defaults.font),spacing:pick('spacing',values.spacing),align:pick('align',values.align),hyphens:values.hyphens,fixed});
   }
   function paint(){
     const row=theme();

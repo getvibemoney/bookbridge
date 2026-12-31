@@ -153,11 +153,6 @@ def validate_reader(r,input_formats=None):
         for a in addons:
             aid=a.get('id')
             if not isinstance(aid,str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}',aid) or aid in seen_addon_ids:raise ValueError('Проверьте идентификаторы дополнений.')
-            if aid=='selection':
-                quick=a.get('quick_translate',{})
-                if (not isinstance(quick,dict) or type(quick.get('default')) is not bool
-                        or any(not isinstance(quick.get(k),str) or not quick[k].strip() for k in ('storage_key','label','hint','save_error'))):
-                    raise ValueError('Проверьте параметры перевода по касанию.')
             seen_addon_ids.add(aid)
             if not isinstance(a.get('label'),str) or not a['label'].strip():raise ValueError('Проверьте названия дополнений.')
             if type(a.get('enabled')) is not bool:raise ValueError('Проверьте признак включения дополнений.')

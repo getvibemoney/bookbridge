@@ -944,23 +944,13 @@ test('floating selection-menu shows on selection, Translate posts to host, locat
     }
     w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.selectionLocal, {detail: {text: ''}}));
   };
-  const key = selAddon.quick_translate.storage_key;
-  w.localStorage.setItem(key, 'false');
+  w.localStorage.setItem('bookbridge.quickTranslate', 'true');
   tap(200);
-  assert.equal(posted.length, 0, 'off means no automatic translation');
-  w.localStorage.setItem(key, 'true');
   tap(200, 240);
   tap(10);
-  assert.equal(posted.length, 0, 'drag and navigation edges must not translate');
-  tap(200);
-  assert.equal(posted.at(-1).text, 'Hello', 'empty touchend must not dismiss the translation');
-  assert.equal(posted.at(-1).anchor.quote, 'Hello');
-  assert.equal(posted.at(-1).lang, undefined, 'PDF does not inherit the Russian UI language');
   d.documentElement.dataset.tapZonesLocked = 'true';
   tap(10);
-  assert.equal(posted.length, 2, 'disabling page turns makes edge words available');
-  posted.length = 0;
-  w.localStorage.setItem(key, 'false');
+  assert.equal(posted.length, 0, 'legacy tap preference must not intercept reader controls');
   const range = d.createRange();
   range.selectNodeContents(p.firstChild);
   w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.selectionLocal, {

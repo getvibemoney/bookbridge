@@ -36,12 +36,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
     const win=doc.defaultView;
     const onEscape=e=>{if(e.key==='Escape'){releasePress();clear(current||frozenSnap);}};
     doc.addEventListener('keydown',onEscape);
-    const unbindWords=reader.gestures && addon.quick_translate && bindWordInput(
-      doc,detail?.frame,reader.gestures,addon.quick_translate,hit=>{
-        const info=detail?.frame ? detail : clampPageLayer(hit.range);
-        if(info?.root && hit.text.length<=selectionLimit)sendTranslation(snapshot({...info,...hit}));
-      }
-    );
+    const unbindWords=reader.gestures && bindWordInput(doc,detail?.frame,reader.gestures);
     const onDown=e=>{
       if(doc===document&&menu.contains(e.target))return;
       if(e.pointerType)touchInput=e.pointerType!=='mouse';
@@ -150,7 +145,7 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
     return {...detail,anchor};
   }
   function update(detail){
-    const text=typeof detail?.text==='string'?detail.text.trim():'';
+    const text=typeof detail?.text==='string'?detail.text.replaceAll('\u00ad','').trim():'';
     if(!text){if(menuPressing)return;pendingDetail=null;hide();current=null;lastEmittedKey='';if(delegatedHost||postedToHost)postClear();if(message?.textContent===ownError)message.textContent='';return;}
     if(window.__bbLastTurnAt&&Date.now()-window.__bbLastTurnAt<reader.gestures?.double_click_ms){clear(detail);return;}
     if(dragging){pendingDetail=detail;return;}
@@ -222,7 +217,6 @@ export async function install({reader,addon,kind,id,documentId,selectionLimit}){
   function sendTranslation(snap){
     releasePress();
     if(!snap?.text)return;
-    // A tap has no native selection. Its trailing empty touchend must not close the panel.
     postedToHost=Boolean(current);
     parent.postMessage(buildPayload({...snap,mode:'translate'}),location.origin);hide();
   };

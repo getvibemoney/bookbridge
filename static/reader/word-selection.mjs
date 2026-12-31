@@ -1,5 +1,3 @@
-import {snapFrame} from './zoom.mjs';
-import {tapDirection} from './navigation.mjs';
 // A browser Range is the only source of offsets. Keep the original Unicode and inline markup.
 const controls = 'a,button,input,select,textarea,[contenteditable],dialog,.selection-menu,.reader-bar,#readerProgress';
 const layers = '.textLayer,.djvu-text-layer';
@@ -79,21 +77,14 @@ export function wordAtPoint(doc, x, y) {
   return {range, text:range.toString(), lang};
 }
 
-export function bindWordInput(doc, frame, gestures, preference, translate) {
+export function bindWordInput(doc, frame, gestures) {
   const win = doc.defaultView;
   const selected = () => Boolean(doc.getSelection()?.toString().trim());
-  const quick = () => {
-    try {
-      const saved = window.localStorage.getItem(preference.storage_key);
-      return saved === null ? preference.default : saved === 'true';
-    } catch { return preference.default; }
-  };
   const eligible = e => e.button === 0 && e.isPrimary !== false &&
     !e.target.closest?.(controls) && (frame || e.target.closest?.(layers));
-  let down = null, timer;
+  let down = null;
   function cancel() {
     down = null;
-    clearTimeout(timer);
   }
   function press(e) {
     cancel();
@@ -110,29 +101,15 @@ export function bindWordInput(doc, frame, gestures, preference, translate) {
     if (!start || !eligible(e) || e.defaultPrevented || e.cancelBubble || selected()) return;
     const duration = Date.now() - start.time;
     const hold = e.pointerType !== 'mouse' && duration >= gestures.long_press_ms;
-    if (!hold && (duration > gestures.max_tap_ms || !quick())) return;
+    if (!hold) return;
     if (window.__bbPinchEndAt && Date.now()-window.__bbPinchEndAt < gestures.double_click_ms) return;
     if (window.frameElement?.ownerDocument.getElementById('selectionPopover')) return;
-    if (!hold) {
-      const {left, k} = snapFrame(frame);
-      const x = e.clientX * k + left;
-      if (document.documentElement.dataset.tapZonesLocked !== 'true' && tapDirection(x,gestures.edge_fraction)) return;
-    }
     const hit = wordAtPoint(doc,e.clientX,e.clientY);
     if (!hit) return;
-    if (hold) {
-      // Let iOS/Android own handles. Only supply a range if no native selection was made.
-      const s = doc.getSelection();
-      s.removeAllRanges();
-      s.addRange(hit.range);
-      return;
-    }
-    if (e.cancelable) e.preventDefault();
-    const send = () => {
-      if (!selected() && hit.range.startContainer.isConnected) translate(hit);
-    };
-    if (e.pointerType === 'mouse') timer = setTimeout(send,gestures.double_click_ms);
-    else send();
+    // Preserve native handles. Supply a range only when the OS produced none.
+    const selection = doc.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(hit.range);
   }
   const listeners = {pointerdown:press,pointermove:move,pointerup:release,pointercancel:cancel,dblclick:cancel};
   for (const [name,fn] of Object.entries(listeners)) doc.addEventListener(name,fn,true);

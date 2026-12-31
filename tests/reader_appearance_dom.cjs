@@ -82,3 +82,29 @@ test('measure narrows only the screen format and scales with spread columns',asy
  assert.deepEqual(readerPaperBox(screen,390,740,cfg.paper.inset,1,672),{width:390,height:740,scale:1,left:0,top:0},'a phone keeps its full width');
  assert.deepEqual(readerPaperBox(a4,1280,800,cfg.paper.inset,1,672),readerPaperBox(a4,1280,800,cfg.paper.inset),'a sheet keeps its physical size');
 });
+
+test('Russian breaks preserve an existing annotation, a new quote and the original CFI offsets',async()=>{
+ const {prepareRussian,bookCoordinates}=await import('../static/reader/russian.mjs');
+ const {anchorRange,restoreRange}=await import('../static/reader/anchors.mjs');
+ const dom=new JSDOM('<p>Путешественники <b>рассказывали</b> невероятную историю.</p><pre>путешественники</pre>');
+ const doc=dom.window.document, p=doc.querySelector('p');
+ const range=doc.createRange();
+ range.setStart(p.firstChild,4);
+ range.setEnd(p.lastChild,9);
+ const anchor=anchorRange(doc.body,range,'epub:0');
+ const view={
+   getCFI:(_,r)=>[r.startOffset,r.endOffset],
+   resolveCFI:([s,e])=>({anchor(doc){
+     const r=doc.createRange();r.setStart(p.firstChild,s);r.setEnd(p.lastChild,e);return r;
+   }}),
+ };
+ bookCoordinates(view);
+ prepareRussian(doc,addon.breaks);
+ assert.match(p.textContent,/\u00ad/);
+ assert.equal(doc.querySelector('pre').textContent,'путешественники');
+ const live=restoreRange(doc.body,anchor);
+ assert.deepEqual(anchorRange(doc.body,live,'epub:0'),anchor);
+ assert.deepEqual(view.getCFI(0,live),[4,9]);
+ assert.equal(view.resolveCFI([4,9]).anchor(doc).toString(),live.toString());
+ dom.window.close();
+});

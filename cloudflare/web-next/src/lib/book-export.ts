@@ -1,3 +1,4 @@
+import { readingCopy } from "./reading-copy";
 import type { BookRecord, StorageAdapter } from "../adapters/storage/types";
 import { getJSZip, sha256BlobHex } from "./format-converter";
 
@@ -24,6 +25,15 @@ export async function exportBook(adapter: StorageAdapter, book: BookRecord, incl
     if (!blob || !book.sha256 || await sha256BlobHex(blob) !== book.sha256) throw Error("Не удалось проверить оригинал");
     const name = book.name.split(/[\\/]/).pop()?.replace(/[:*?"<>|]/g, "_");
     zip.file("original/" + (name && !/^\.+$/.test(name) ? name : "book"), await blob.arrayBuffer(), { compression: "STORE" });
+    if (book.format && ["epub","fb2","txt"].includes(book.format)) {
+      try {
+        const copy = await readingCopy(blob,book);
+        if (copy) zip.file(copy.name,await copy.data.arrayBuffer());
+        else zip.file("reading.txt","Дополнительная вёрстка неприменима. Исходник находится в original/.");
+      } catch {
+        zip.file("reading.txt","Не удалось подготовить копию для чтения. Исходник сохранён в original/.");
+      }
+    }
   }
   return zip.generateAsync({ type: "blob", mimeType: "application/zip" });
 }

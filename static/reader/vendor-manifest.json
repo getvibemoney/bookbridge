@@ -32,5 +32,14 @@
     "bundle": "static/reader/djvujs/djvu.js",
     "sha256": "10a831d62cc7ced39c30c7350a11410402d082a0f0a5b073a88d3d7ca662add3",
     "license": "static/reader/djvujs/LICENSE"
+  },
+  {
+    "name": "hyphen",
+    "version": "1.14.1",
+    "source": "https://registry.npmjs.org/hyphen/-/hyphen-1.14.1.tgz",
+    "integrity": "sha512-kvL8xYl5QMTh+LwohVN72ciOxC0OEV79IPdJSTwEXok9y9QHebXGdFgrED4sWfiax/ODx++CAMk3hMy4XPJPOw==",
+    "bundle": "static/reader/hyphen/ru.mjs",
+    "sha256": "6dbefb1a6887fbe42affe3caf2d4d24fe8e6977035f20e4a589664f4fc98f40a",
+    "license": "static/reader/hyphen/LICENSE"
   }
 ]

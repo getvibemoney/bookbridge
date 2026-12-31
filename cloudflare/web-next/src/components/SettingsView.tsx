@@ -51,23 +51,6 @@ export function SettingsView(): JSX.Element {
 
   const [themeId, setThemeId] = useState(String(appearance?.values?.theme || "auto"));
   const [fontId, setFontId] = useState(String(appearance?.values?.font || "book"));
-  const quick = BOOKBRIDGE_CONFIG.ui.reader.addons.find(a => a.id === "selection")!.quick_translate;
-  const [quickTranslate, setQuickTranslate] = useState(() => {
-    try {
-      const saved = localStorage.getItem(quick.storage_key);
-      return saved === null ? quick.default : saved === "true";
-    } catch {
-      return quick.default;
-    }
-  });
-  const toggleQuickTranslate = (enabled: boolean) => {
-    try {
-      localStorage.setItem(quick.storage_key, String(enabled));
-      setQuickTranslate(enabled);
-    } catch {
-      showToast(quick.save_error);
-    }
-  };
   const footnotesAddon = BOOKBRIDGE_CONFIG.ui.reader.addons.find((a) => a.id === "footnotes");
   const defaultFootnoteDrawer = footnotesAddon && "drawer_default" in footnotesAddon ? Boolean(footnotesAddon.drawer_default) : true;
   const [footnoteDrawer, setFootnoteDrawer] = useState<boolean>(() => {
@@ -564,8 +547,6 @@ export function SettingsView(): JSX.Element {
               ))}
             </select>
           </label>
-          <ReaderToggle id="prefQuickTranslate" title={quick.label} hint={quick.hint}
-            checked={quickTranslate} onChange={toggleQuickTranslate} />
           <ReaderToggle id="prefFootnoteDrawer" title={footnotesAddon!.labels.toggle}
             hint={footnotesAddon!.labels.drawer_hint} checked={footnoteDrawer} onChange={toggleFootnoteDrawer} />
         </section>

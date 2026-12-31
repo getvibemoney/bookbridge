@@ -1356,13 +1356,6 @@
           "label": "Перевод выделения",
           "enabled": true,
           "module": "selection.mjs",
-          "quick_translate": {
-            "storage_key": "bookbridge.quickTranslate",
-            "default": false,
-            "label": "Перевод по касанию",
-            "save_error": "Не удалось сохранить настройку перевода",
-            "hint": "Коснитесь слова в центре страницы. По краям остаётся перелистывание. Текст передаётся выбранному переводчику."
-          },
           "labels": {
             "action": "Перевести",
             "error": "Не удалось передать выделенный текст",
@@ -1536,12 +1529,13 @@
           "label": "Оформление чтения",
           "enabled": true,
           "module": "appearance.mjs",
+          "breaks": { "min": 6, "edge": 3 },
           "defaults": {
             "theme": "auto",
-            "font": "book",
+            "font": "serif",
             "spacing": "normal",
-            "margin": "normal",
-            "align": "book",
+            "margin": "narrow",
+            "align": "start",
             "hyphens": true
           },
           "auto_themes": {
@@ -2027,6 +2021,7 @@
           "label": "Страницы главы"
         }
       ],
+      "prose": { "min_columns": 48, "tolerance": 12, "min_wraps": 2 },
       "cache": {
         "name": "bookbridge-books-v1",
         "max_book_bytes": 67108864,
@@ -2657,6 +2652,8 @@
           "static/reader/paper.mjs",
           "static/reader/chrome.mjs",
           "static/reader/appearance.mjs",
+          "static/reader/russian.mjs",
+          "static/reader/hyphen/ru.mjs",
           "static/reader/overview.mjs",
           "static/reader/positions.mjs",
           "static/reader/zoom.mjs",

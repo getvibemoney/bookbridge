@@ -22,7 +22,7 @@ function canonicalWalk(root, visit) {
   let offset = 0;
   while ((n = walk.nextNode())) {
     if (!n.length || isBbGenerated(n)) continue;
-    const end = offset + n.length;
+    const end = offset + (n.bbText?.source.length ?? n.length);
     if (visit(n, offset, end) === false) break;
     offset = end;
   }
@@ -79,9 +79,9 @@ export function anchorRange(root, range, scope) {
   forEachRangeText(range, (n, s, e) => {
     if (!firstNode) {
       firstNode = n;
-      firstOff = s;
+      firstOff = n.bbText?.original(s) ?? s;
     }
-    rawQuote += n.data.slice(s, e);
+    rawQuote += n.bbText ? n.bbText.source.slice(n.bbText.original(s), n.bbText.original(e)) : n.data.slice(s, e);
   });
   if (!firstNode) return null;
   const quote = rawQuote.trim();
@@ -110,15 +110,16 @@ export function restoreRange(root, anchor) {
   let finished = false;
   canonicalWalk(root, (n, offset, end) => {
     if (!started && anchor.start < end) {
-      range.setStart(n, Math.max(0, anchor.start - offset));
+      const at = Math.max(0, anchor.start - offset);
+      range.setStart(n, n.bbText?.display(at) ?? at);
       started = true;
     }
     if (started) {
       const s = Math.max(0, anchor.start - offset);
-      const e = Math.min(n.length, anchor.end - offset);
-      if (e > s) matched += n.data.slice(s, e);
+      const e = Math.min(end, anchor.end) - offset;
+      if (e > s) matched += (n.bbText?.source ?? n.data).slice(s, e);
       if (anchor.end <= end) {
-        range.setEnd(n, e);
+        range.setEnd(n, n.bbText?.display(e) ?? e);
         finished = true;
         return false;
       }
@@ -182,7 +183,7 @@ export function contextFromRange(range, root, limit = 400, around = null) {
     const block = found && root.contains(found) && !isBbGenerated(found) ? found : root;
     let blockText = '';
     canonicalWalk(block, (n) => {
-      blockText += n.data;
+      blockText += n.bbText?.source ?? n.data;
     });
     const a = anchorRange(block, range, '_');
     if (a && typeof around === 'function') {

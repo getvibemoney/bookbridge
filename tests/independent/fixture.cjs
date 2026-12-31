@@ -50,7 +50,7 @@ function fixture() {
   const modules = new Map([
     ['worker/generated/config', { BOOKBRIDGE_CONFIG: structuredClone(config), APPEARANCE_TOKENS: {} }],
     ['generated/ssot', { BOOKBRIDGE_CONFIG: structuredClone(config), APPEARANCE_TOKENS: {} }],
-    ['lib/format-converter', {}], ['lib/cover-extractor', {}], ['adapters/storage/local-trainer', {}],
+    ['lib/cover-extractor', {}], ['adapters/storage/local-trainer', {}],
   ]);
   function load(id) {
     id = id.replace(/^(?:\.\.\/){1,2}shared\//, 'shared/');

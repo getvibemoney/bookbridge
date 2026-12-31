@@ -4,6 +4,7 @@ import { configureReaderPaper } from './paper.mjs';
 import { caretAtPoint } from './word-selection.mjs';
 import { createReaderZoom, snapFrame } from './zoom.mjs';
 import { liftBackdrops } from './backdrops.mjs';
+import { bookCoordinates } from './russian.mjs';
 import { openIllustration } from './illustration.mjs';
 import {
   setupReaderUI,
@@ -167,6 +168,7 @@ try {
   view.style.width = '100%';
   view.style.height = '100%';
   viewer.append(view);
+  bookCoordinates(view);
 
   {
     let openTimer;
@@ -303,7 +305,7 @@ try {
             `body { font-size: 1rem !important; height: auto !important; min-height: 0 !important; overflow: visible !important; }`,
             `body, body section, body article, body main, body div { max-height: none !important; }`,
             `body, body * { max-width: 100% !important; box-sizing: border-box !important; }`,
-            `h1, h2, h3, h4, h5, h6 { line-height: 1.25; break-after: avoid; page-break-after: avoid; hyphens: auto; -webkit-hyphens: auto; -webkit-hyphenate-limit-before: 3; -webkit-hyphenate-limit-after: 3; margin-top: 1.25em; margin-bottom: 0.55em; }`,
+            `h1, h2, h3, h4, h5, h6 { line-height: 1.25; break-after: avoid; page-break-after: avoid; text-wrap: balance; margin-top: 1.25em; margin-bottom: 0.55em; }`,
             `h1 { font-size: min(1.4em, ${h1Cap}px) !important; }`,
             `h2 { font-size: min(1.25em, ${h2Cap}px) !important; }`,
             `img, video, canvas { max-width: 100% !important; max-height: calc(var(--bb-col-h, 96vh) - 18px) !important; height: auto !important; object-fit: contain !important; break-inside: avoid !important; page-break-inside: avoid !important; }`,
@@ -895,7 +897,7 @@ try {
         !ev.target?.closest?.('a,button,input,select,textarea,[contenteditable]') &&
         Math.hypot(ev.clientX - start.x, ev.clientY - start.y) <= G.max_move_px
       ) {
-        if (start.target === ev.target && Date.now() - start.at <= G.max_tap_ms && openIllustration(ev.target)) {
+        if (start.target === ev.target && Date.now() - start.at <= G.max_tap_ms && openIllustration(ev.target, document, cfg.zoom)) {
           ev.preventDefault();
           ev.stopPropagation();
           return;

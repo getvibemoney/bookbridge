@@ -53,3 +53,32 @@ test('cache deletion refuses uncertain cloud copies, pending updates and account
   assert.equal(await clear(),false);
   assert.equal(removed.length,0);
 });
+
+test('reading copies retain heading-adjacent prose, verse, notes and image data',async t=>{
+  const f=fixture();
+  t.after(f.close);
+  class BrowserZip extends JSZip {
+    static async loadAsync(file){ return JSZip.loadAsync(await file.arrayBuffer()); }
+  }
+  f.context.JSZip=BrowserZip;
+  const {readingCopy}=f.load('lib/reading-copy');
+  const line='вторую половину фразы переносили из предыдущей строки';
+  const text='Глава 1\nПервое предложение.\n\n'+[line,line,line].join('\n')+'\n\nРаз\nДва';
+  const copy=await readingCopy(new Blob([text]),{format:'txt',title:'Тест',author:''});
+  const zip=await JSZip.loadAsync(await copy.data.arrayBuffer());
+  const html=await zip.file('OEBPS/chapter0.xhtml').async('string');
+  assert.match(html,/<h2>Глава 1<\/h2>\s*<p>Первое предложение\.<\/p>/);
+  assert.ok(html.includes([line,line,line].join(' ')));
+  assert.ok(html.includes('Раз<br/>Два'));
+  const portable=await readingCopy(copy.data,{format:'epub'});
+  const repacked=await JSZip.loadAsync(await portable.data.arrayBuffer());
+  const chapter=await repacked.file('OEBPS/chapter0.xhtml').async('string');
+  assert.match(chapter,/bookbridge-prose/);
+  assert.ok(chapter.includes('Первое предложение.'));
+  const source='<FictionBook><description/><body><section><p>Пример</p></section></body><binary id="img">AAAA</binary></FictionBook>';
+  const fb2=await readingCopy(new Blob([source]),{format:'fb2'});
+  const result=await fb2.data.text();
+  assert.match(result,/stylesheet.*line-height/);
+  assert.ok(result.includes('<binary id="img">AAAA</binary>'));
+  assert.equal(await readingCopy(fb2.data,{format:'fb2'}),undefined);
+});

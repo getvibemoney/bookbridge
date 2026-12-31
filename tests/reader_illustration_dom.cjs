@@ -16,8 +16,8 @@ test('illustration preview reuses a local image without moving it or loading rem
     const chapter = doc.querySelector('iframe').contentDocument;
     chapter.body.innerHTML = '<p><img alt="Figure 1" src="blob:book/figure" onerror="alert()"></p>';
     const img = chapter.querySelector('img');
-    assert.equal(openIllustration(img, doc), true);
-    assert.equal(openIllustration(img, doc), false);
+    assert.equal(openIllustration(img, doc, require('../config.json').ui.reader.zoom), true);
+    assert.equal(openIllustration(img, doc, require('../config.json').ui.reader.zoom), false);
     const preview = doc.querySelector('dialog[open] img');
     assert.equal(preview.src, img.src);
     assert.equal(preview.alt, 'Figure 1');
@@ -27,15 +27,34 @@ test('illustration preview reuses a local image without moving it or loading rem
     assert.ok(doc.querySelector('dialog[open]'), 'trailing click from the chapter must not close the preview');
     preview.dispatchEvent(new w.Event('pointerdown', {bubbles:true}));
     tap();
+    assert.match(preview.style.transform, /scale\([2-9]/);
+    assert.equal(doc.body.style.transform, '');
+    const wheel = new w.WheelEvent('wheel', {bubbles:true,cancelable:true,deltaY:1000});
+    preview.dispatchEvent(wheel);
+    assert.equal(wheel.defaultPrevented, true);
+    assert.match(preview.style.transform, /scale\(1\)/);
+    function point(type, pointerId, clientX) {
+      const event = new w.MouseEvent(type,{bubbles:true,clientX});
+      Object.defineProperty(event,'pointerId',{value:pointerId});
+      preview.dispatchEvent(event);
+    }
+    point('pointerdown',1,20);
+    point('pointerdown',2,100);
+    point('pointermove',2,180);
+    assert.match(preview.style.transform, /scale\(2\)/);
+    assert.equal(doc.body.style.transform, '');
+    point('pointerup',1,20);
+    point('pointerup',2,180);
+    doc.querySelector('[data-dialog-close]').click();
     assert.equal(doc.querySelector('dialog'), null);
     assert.equal(chapter.querySelector('p > img'), img);
     img.src = 'https://example.org/external.png';
-    assert.equal(openIllustration(img, doc), false);
+    assert.equal(openIllustration(img, doc, require('../config.json').ui.reader.zoom), false);
     img.src = 'data:image/png;base64,AAAA';
-    assert.equal(openIllustration(img, doc), true);
+    assert.equal(openIllustration(img, doc, require('../config.json').ui.reader.zoom), true);
     doc.querySelector('[data-dialog-close]').click();
     chapter.body.appendChild(chapter.createElement('a')).appendChild(img);
-    assert.equal(openIllustration(img, doc), false, 'links keep their own action');
+    assert.equal(openIllustration(img, doc, require('../config.json').ui.reader.zoom), false, 'links keep their own action');
   } finally {
     w.close();
   }

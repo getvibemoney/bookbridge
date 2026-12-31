@@ -382,9 +382,31 @@ function detectSampleLang(sample: string, explicit?: string | null): string {
   return lat > 0 ? "en" : "ru";
 }
 
+// Only join repeated, similarly sized hard wraps followed by a lowercase word.
+// Leave lists, indents, short lines, ambiguous hyphens and verse alone.
+function formatLines(lines: string[]) {
+  const { min_columns, tolerance, min_wraps } = BOOKBRIDGE_CONFIG.ui.reader.prose;
+  const widths = lines.slice(0, -1).map(line => line.trimEnd().length).sort((a,b) => a-b);
+  const median = widths[Math.floor(widths.length / 2)];
+  const continuation = lines.map((line,i) => {
+    const prev = lines[i-1]?.trimEnd();
+    return prev && prev.length >= min_columns && Math.abs(prev.length - median) <= tolerance
+      && /^\p{Ll}/u.test(line) && !/^[\s\d*•—–-]|[.!?…:\-]$/u.test(prev);
+  });
+  const flow = continuation.filter(Boolean).length >= min_wraps;
+  return lines.map((line,i) => (i ? (flow && continuation[i] ? " " : "<br/>") : "") + escapeXml(line)).join("");
+}
+
+const appearance = BOOKBRIDGE_CONFIG.ui.reader.addons.find(a => a.id === "appearance")!;
+const spacing = appearance.spacings.find(s => s.id === appearance.defaults.spacing)!;
+export const proseCss = [
+  "body { line-height: " + spacing.line_height + "; margin: 0; }",
+  "p { hyphens:auto; -webkit-hyphens:auto; overflow-wrap:break-word; text-wrap:pretty; }",
+].join("\n");
+
 const PREPARED_EPUB_CSS = [
   "html { orphans: 2; widows: 2; }",
-  "body { line-height: 1.55; margin: 0; }",
+  proseCss,
   "p { margin: 0 0 0.8em; }",
   "h1, h2, h3, h4, h5, h6 { line-height: 1.25; break-after: avoid; page-break-after: avoid; margin: 1.3em 0 0.55em; }",
   "img, svg { max-width: 100%; max-height: 94vh; height: auto; display: block; margin: 0.75em auto; break-inside: avoid; page-break-inside: avoid; }",
@@ -466,16 +488,15 @@ export async function convertToPreparedEpub(
     let currentTitle = metadata.title;
     let buf: string[] = [];
     for (const p of paras) {
-      if (p.length <= 120 && headingRe.test(p) && buf.length > 0) {
-        chapters.push({ title: currentTitle, html: buf.join("\n") });
-        currentTitle = p.split(/\r?\n/)[0].trim();
-        buf = [`<h2>${escapeXml(currentTitle)}</h2>`];
-      } else if (p.length <= 120 && headingRe.test(p) && buf.length === 0) {
-        currentTitle = p.split(/\r?\n/)[0].trim();
-        buf.push(`<h2>${escapeXml(currentTitle)}</h2>`);
-      } else {
-        buf.push(`<p>${escapeXml(p).replaceAll("\n", "<br/>")}</p>`);
+      const lines = p.split(/\r?\n/);
+      const first = lines[0].trim();
+      if (first.length <= 120 && headingRe.test(first)) {
+        if (buf.length) chapters.push({ title: currentTitle, html: buf.join("\n") });
+        currentTitle = first;
+        buf = ["<h2>" + escapeXml(first) + "</h2>"];
+        lines.shift();
       }
+      if (lines.length) buf.push("<p>" + formatLines(lines) + "</p>");
     }
     if (buf.length > 0 || chapters.length === 0) {
       chapters.push({ title: currentTitle, html: buf.join("\n") || "<p></p>" });
