@@ -111,3 +111,30 @@ test('Russian breaks preserve an existing annotation, a new quote and the origin
  assert.equal(restoreRange(doc.body,anchor).toString(),anchor.quote);
  dom.window.close();
 });
+
+test('edge dimming updates the browser tint, cancels cleanly and ignores centre scrolling',async()=>{
+ const f=await open();
+ try{
+  const {w,d,root}=f, surface=d.getElementById('readingSurface'),meta=d.querySelector('meta[name="theme-color"]');
+  const original=meta.content;
+  let target=surface;
+  function touch(type,x,y){
+   const e=new w.Event('touch'+type,{bubbles:true,cancelable:true});
+   e.touches=[{clientX:x,clientY:y}];target.dispatchEvent(e);return e.defaultPrevented;
+  }
+  touch('start',w.innerWidth/2,20);assert.equal(touch('move',w.innerWidth/2,240),false);
+  assert.equal(meta.content,original);
+  const frame=d.createElement('iframe');surface.append(frame);
+  const chapter=frame.contentDocument;
+  Object.defineProperty(frame.contentWindow,'innerWidth',{value:4*w.innerWidth});
+  const detail={root:chapter.body,fixed:false};
+  w.dispatchEvent(new w.CustomEvent(w.BookBridge.events.contentReady,{detail}));
+  target=chapter.body;
+  for(const x of [2,w.innerWidth-2]){
+   touch('start',x,20);assert.equal(touch('move',x,240),true);
+   assert.notEqual(meta.content,original);
+   assert.ok(Number(root.style.getPropertyValue('--reader-brightness'))<1);
+   touch('cancel',x,240);assert.equal(meta.content,original);
+  }
+ }finally{f.close();}
+});

@@ -151,7 +151,22 @@ dialog[data-sheet=true] *::-webkit-scrollbar { display: none; }
 .annotation-dialog[data-mode=edit] { --dialog-width: 32rem; }
 .annotation-dialog textarea { min-height: 5rem; }
 .annotation-card { border-inline-start: var(--space-1) solid var(--color-border); padding: var(--space-3); margin-block: var(--space-3); border-radius: var(--radius-sm); background: var(--color-surface-subtle); }
-.annotation-card button { margin: var(--space-1); }
+.annotation-dialog[data-mode=edit] :is(.segmented,.annotation-actions:has(a[download])) { display: none; }
+.annotation-dialog .segmented > button { padding-inline: var(--space-1); min-height: var(--control-height); }
+.annotation-dialog div[data-quote-view] { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--space-3); }
+.annotation-dialog .annotation-card { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; overflow-wrap: anywhere; }
+.annotation-card :is(blockquote,small,p) { flex: 1 0 100%; min-width: 0; margin: 0; }
+.annotation-card small { color: var(--color-muted); }
+.annotation-card button { min-height: var(--control-height); }
+.annotation-dialog div:is([data-quote-view=list],[data-quote-view=compact]) { gap: var(--space-1); }
+:is([data-quote-view=list],[data-quote-view=compact]) .annotation-card {
+  background: transparent; border-radius: 0; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--color-border);
+}
+[data-quote-view=compact] .annotation-card { gap: var(--space-1); font-size: var(--font-size-small); }
+[data-quote-view=compact] .annotation-card :is(blockquote,p,small) {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal;
+}
+[data-quote-view=compact] .annotation-card :is(p,small) { -webkit-line-clamp: 1; }
 .annotation-actions { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .annotation-actions .primary { margin-inline-start: auto; }
 .text-preview { display: block; width: 100%; max-width: 40rem; margin: auto; padding: var(--space-6); background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-border), var(--shadow-paper); font-family: var(--font-family-book); line-height: 1.7; overflow-wrap: anywhere; }

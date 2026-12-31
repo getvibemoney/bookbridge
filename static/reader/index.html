@@ -52,7 +52,7 @@
   </div>
 </dialog>
 <dialog id="readerOptions" class="reader-dialog" aria-labelledby="readerOptionsTitle">
-  <header class="dialog-head"><h2 id="readerOptionsTitle">{{reader.labels.options}}</h2><button id="optionsClose" data-dialog-close class="quiet" type="button" aria-label="{{copy.close}}" data-icon="close"></button></header>
+  <header class="dialog-head"><h2 id="readerOptionsTitle">{{reader.labels.options}}</h2><button id="optionsClose" data-dialog-close class="quiet" type="button" aria-label="{{copy.close}}" data-icon="previous"></button></header>
   <div class="dialog-content">
   <div class="group">
     <label class="row"><span id="readingModeLabel"></span><select id="readingMode"></select></label>
@@ -70,7 +70,7 @@
     <input id="search" type="search" aria-label="{{reader.labels.search}}">
     <button id="find" type="button">{{reader.labels.find}}</button>
   </div>
-  <div class="group"><a id="download" href="#">{{reader.labels.download}}</a></div>
+  <div class="group"><a id="download" href="#" download target="_blank" rel="noopener">{{reader.labels.download}}</a></div>
   </div>
 </dialog>
 <dialog id="tocPanel" class="reader-dialog" aria-labelledby="tocTitle">

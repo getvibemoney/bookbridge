@@ -37,7 +37,8 @@ def validate_appearance(a):
         if 'padding_px' in row and (type(row['padding_px']) is not int or not 0<=row['padding_px']<=64):raise ValueError('Проверьте поля текста.')
     if 'brightness' in a:
         b=a['brightness']
-        if not isinstance(b,dict) or any(type(b.get(k)) not in (int,float) for k in ('min','max','default','step')) or not (0.2<=b['min']<b['default']<=b['max']<=1.0 and 0.01<=b['step']<=0.5):
+        if not isinstance(b,dict) or any(type(b.get(k)) not in (int,float) for k in ('min','max','default','step','edge_fraction')) or not (
+            0 < b['edge_fraction'] < 0.5 and 0.2<=b['min']<b['default']<=b['max']<=1.0 and 0.01<=b['step']<=0.5):
             raise ValueError('Проверьте диапазон яркости.')
 
 

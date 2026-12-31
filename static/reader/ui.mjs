@@ -65,7 +65,7 @@ export function setupReaderUI({labels:L,modes,spreads,mode,spread,pageLabel=L.pa
   }
   const fs=$('fullscreen'),updateFullscreen=()=>{window.BookBridge.icon(fs,document.fullscreenElement?'restore':'fullscreen',document.fullscreenElement?L.exit_fullscreen:L.fullscreen);};
   fs.hidden=!document.fullscreenEnabled||typeof document.documentElement.requestFullscreen!=='function';updateFullscreen();
-  fs.onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();updateFullscreen();}catch(e){onError(e);}};
+  fs.onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen({navigationUI:'hide'});updateFullscreen();}catch(e){onError(e);}};
   document.addEventListener('fullscreenchange',updateFullscreen);
   for(const [id,label,target] of [['optionsToggle',L.options,'readerOptions'],['tocToggle',L.toc,'tocPanel']]){
     window.BookBridge.icon($(id),id==='optionsToggle'?'grid':'toc',label);
@@ -148,7 +148,7 @@ export function setupReaderUI({labels:L,modes,spreads,mode,spread,pageLabel=L.pa
     if(optsDlg)obs.observe(optsDlg,{childList:true,subtree:true,characterData:true});
   }
   for(const [id,target] of [['optionsClose','readerOptions'],['tocClose','tocPanel']]){
-    window.BookBridge.icon($(id),'close',window.BookBridge.message('close'));$(id).onclick=()=>$(target).close();
+    window.BookBridge.icon($(id),id==='optionsClose'?'previous':'close',window.BookBridge.message('close'));$(id).onclick=()=>$(target).close();
   }
   $('tocTitle').textContent=L.toc;$('readingModeLabel').textContent=L.mode;$('spreadModeLabel').textContent=L.spread;
   // Enhance #tocPanel lazily once with Book Summary + 3 Hub Cards (Оглавление / Сохранено / Закладки).

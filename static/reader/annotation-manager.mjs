@@ -38,16 +38,12 @@ export function createAnnotationManager({document,request,labels:L,options,bookI
       status.textContent='';
     }
     const slice=matched.slice(0,visibleLimit);
-    list.style.display=quoteView==='compact'?'grid':'';
-    list.style.gridTemplateColumns=quoteView==='compact'?'repeat(auto-fill, minmax(11rem, 1fr))':'';
-    list.style.gap=quoteView==='compact'?'8px':quoteView==='list'?'4px':'';
     for(const m of slice){
       const row=el('article',null,'annotation-card'),q=el('blockquote',m.anchor.quote),note=el('p',m.note),name=el('small',m.book_title||'');
       const c=options.colors.find(c=>c.id===m.color);row.style.borderInlineStartColor=c?.value||'';
-      if(quoteView==='compact'){row.style.padding='8px 10px';q.style.fontSize='0.82rem';q.style.display='-webkit-box';q.style.webkitLineClamp='3';q.style.webkitBoxOrient='vertical';q.style.overflow='hidden';}
-      else if(quoteView==='list'){row.style.padding='8px 12px';row.style.margin='0';}
-      row.append(name,q);
-      if(quoteView!=='compact'||m.note)row.append(note);
+      if(name.textContent&&!bookId)row.append(name);
+      row.append(q);
+      if(m.note)row.append(note);
       row.append(button(L.edit,()=>edit(m)));
       if(openBook&&m.book_id&&!String(m.book_id).startsWith('ext:'))row.append(button(L.open_book,async()=>{try{await openBook({id:m.book_id});dialog.close();}catch(e){status.textContent=e.message;}}));
       list.append(row);
@@ -78,12 +74,12 @@ export function createAnnotationManager({document,request,labels:L,options,bookI
     finally{busy=false;syncTools();for(const b of list.querySelectorAll('button'))b.disabled=false;if(status.textContent===L.saving)status.textContent='';}
   }
   function edit(mark){
-    ++generation;dialog.dataset.mode='edit';search.hidden=filter.hidden=true;status.textContent='';
+    ++generation;dialog.dataset.mode='edit';delete list.dataset.quoteView;search.hidden=filter.hidden=true;status.textContent='';
     const quote=el('blockquote',mark.anchor.quote),note=el('textarea'),palette=el('div',null,'annotation-colors'),actions=el('div',null,'annotation-actions');
     note.value=mark.note||'';note.rows=3;note.maxLength=options.note_max_chars;note.setAttribute('aria-label',L.note);palette.setAttribute('role','group');palette.setAttribute('aria-label',L.color);
     let color=mark.color||options.colors[0].id;
     for(const c of options.colors){const b=button('',()=>{color=c.id;for(const n of palette.children)n.setAttribute('aria-pressed',String(n===b));});b.className='annotation-color';b.style.setProperty('--annotation-color',c.value);b.setAttribute('aria-label',c.label);b.setAttribute('aria-pressed',String(c.id===color));palette.append(b);}
-    actions.append(button(L.back,()=>void load(),'toc'));
+    actions.append(button(L.back,()=>void load(),'previous'));
     if(mark.id){const remove=button(L.remove,()=>mutate('/api/reader/annotations/remove',{id:mark.book_id||bookId,mark_id:mark.id},()=>{removed={id:mark.book_id||bookId,mark_id:mark.id};syncTools();}),'trash');remove.classList.add('destructive');actions.append(remove);}
     const save=button(document.defaultView.BookBridge.message('save'),()=>mutate('/api/reader/annotations',{id:mark.book_id||bookId,mark_id:mark.id,anchor:mark.anchor,color,note:note.value}));save.className='primary';actions.append(save);
     list.replaceChildren(quote,palette,note,actions);

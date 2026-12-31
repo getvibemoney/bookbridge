@@ -1,3 +1,4 @@
+import {addSlider,bindBrightness} from './appearance-controls.mjs';
 import { prepareRussian } from './russian.mjs';
 // Optional reading appearance. Themes reach every engine through shared tokens;
 // typography reaches only chapters of engines that declare themselves reflowable.
@@ -34,12 +35,20 @@ export async function install({addon,reader}){
   const catalog={theme:addon.themes,get font(){return [...addon.fonts,...(custom?.rows()||[])];},spacing:addon.spacings,margin:addon.margins,align:addon.aligns};
   const pick=(key,value)=>catalog[key].find(row=>row.id===value);
   const defaults={...addon.defaults,anchors:anchors?.default_enabled===true};
-  const brightCfg=addon.brightness||{min:0.35,max:1,default:1,step:0.05};
+  const brightCfg=addon.brightness;
   const clampBright=v=>Math.max(brightCfg.min,Math.min(brightCfg.max,Math.round(Number(v)*100)/100));
   let brightness=brightCfg.default;
   try{const sb=localStorage.getItem(BRIGHTNESS_KEY);if(sb!==null&&Number.isFinite(Number(sb)))brightness=clampBright(Number(sb));}catch{}
-  const applyBrightness=v=>{brightness=clampBright(v);root.style.setProperty('--reader-brightness',String(brightness));try{localStorage.setItem(BRIGHTNESS_KEY,String(brightness));}catch{}};
-  applyBrightness(brightness);
+  function applyBrightness(v,persist=true){
+    brightness=clampBright(v);
+    root.style.setProperty('--reader-brightness',String(brightness));
+    if(persist)try{localStorage.setItem(BRIGHTNESS_KEY,String(brightness));}catch{}
+    const row=theme();
+    const color=row.surface.replace(/[a-f\d]{2}/gi,h=>Math.round(parseInt(h,16)*brightness).toString(16).padStart(2,'0'));
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content',color);
+    if(window.parent!==window)window.parent.postMessage({type:bridge.events.theme,color,dark:row.dark,theme:row.id},location.origin);
+  }
+
   const scheme=window.matchMedia?.('(prefers-color-scheme: dark)');
   const BOOK_APP_KEYS=new Set(['font','spacing','margin','align','hyphens']);
   const bookId=(()=>{try{const p=new URLSearchParams(location.search);return p.get('book')||p.get('id')||'';}catch{return '';}})();
@@ -85,11 +94,7 @@ export async function install({addon,reader}){
     try{
       sessionStorage.setItem('bookbridge.readerBootTheme',JSON.stringify({theme:row.id,surface:row.surface,desk:row.desk,ink:row.ink,dark:Boolean(row.dark)}));
     }catch{}
-    const themeMeta=document.querySelector('meta[name="theme-color"]');
-    if(themeMeta)themeMeta.setAttribute('content',row.surface);
-    if(window.parent&&window.parent!==window){
-      try{window.parent.postMessage({type:bridge.events.theme,color:row.surface,dark:Boolean(row.dark),theme:row.id},location.origin);}catch{}
-    }
+    applyBrightness(brightness,false);
     if(reflowable){
       const mRow=pick('margin',values.margin);
       root.dataset.readerMeasure=String(mRow.measure_em);
@@ -100,7 +105,9 @@ export async function install({addon,reader}){
     for(const [doc,fixed] of chapters){if(doc.defaultView)style(doc,fixed);else chapters.delete(doc);}
   }
   paint();
-  for(const name of [bridge.events.contentReady,bridge.events.contentStyle])window.addEventListener(name,e=>{const doc=e.detail?.root?.ownerDocument;if(doc){chapters.set(doc,e.detail.fixed===true);style(doc,e.detail.fixed===true);}});
+  const bindEdge=bindBrightness(brightCfg,reader.gestures,()=>brightness,applyBrightness,()=>sync());
+  bindEdge(document);
+  for(const name of [bridge.events.contentReady,bridge.events.contentStyle])window.addEventListener(name,e=>{const doc=e.detail?.root?.ownerDocument;if(doc){bindEdge(doc);chapters.set(doc,e.detail.fixed===true);style(doc,e.detail.fixed===true);}});
   // reflow:false lets an engine repaint colours without losing its place or re-paginating.
   const announce=reflow=>window.dispatchEvent(new CustomEvent(bridge.events.appearance,{detail:{reflow}}));
   scheme?.addEventListener?.('change',()=>{if(values.theme==='auto'){paint();announce(false);sync();}});
@@ -150,56 +157,7 @@ export async function install({addon,reader}){
 
   // Vertical visual swipe sliders grid (Размер / Поля / Строки / Яркость).
   const vSliders=make('div',null,'reader-vsliders');vSliders.setAttribute('role','group');vSliders.setAttribute('aria-label',L.open);
-  function makeVSlider({id,iconText,iconName,label,disabled=false,getRatio,setRatio,stepBy,describe}){
-    const card=make('div',null,'reader-vslider-card');if(disabled)card.dataset.disabled='true';
-    const track=make('div',null,'reader-vslider-track');track.id=id;
-    track.setAttribute('role','slider');track.setAttribute('aria-label',label);track.tabIndex=disabled?-1:0;
-    track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax','100');
-    const fill=make('div',null,'reader-vslider-fill');
-    const glyph=make('span',iconText||'','reader-vslider-icon');
-    if(iconName&&window.BookBridge.icon){try{const b=make('span');window.BookBridge.icon(b,iconName,label);b.classList.remove('icon-button');glyph.replaceChildren(...b.childNodes);}catch{}}
-    track.append(fill,glyph);
-    const caption=make('span',label,'reader-vslider-label');
-    const output=make('span',null,'reader-slider-value');
-    track.setAttribute('aria-orientation','vertical');
-    track.setAttribute('aria-disabled',String(disabled));
-    card.append(track,caption,output);
-    const updateVisual=()=>{
-      const r=Math.max(0,Math.min(1,getRatio()));
-      fill.style.height=`${Math.round(r*100)}%`;
-      track.setAttribute('aria-valuenow',String(Math.round(r*100)));
-      output.textContent=disabled?'':describe();
-      track.setAttribute('aria-valuetext',output.textContent);
-    };
-    sliderSyncs.push(updateVisual);
-    if(!disabled){
-      let pending=0;
-      const applyFromY=clientY=>{
-        const rect=track.getBoundingClientRect();
-        if(!rect.height)return;
-        const r=Math.max(0,Math.min(1,(rect.bottom-clientY)/rect.height));
-        setRatio(r);updateVisual();
-      };
-      track.addEventListener('pointerdown',e=>{e.preventDefault();try{track.setPointerCapture(e.pointerId);}catch{}applyFromY(e.clientY);});
-      track.addEventListener('pointermove',e=>{
-        if(!track.hasPointerCapture(e.pointerId))return;
-        cancelAnimationFrame(pending);
-        pending=requestAnimationFrame(()=>applyFromY(e.clientY));
-      });
-      track.addEventListener('pointercancel',()=>cancelAnimationFrame(pending));
-      track.addEventListener('pointerup',e=>{
-        cancelAnimationFrame(pending);
-        if(track.hasPointerCapture(e.pointerId))applyFromY(e.clientY);
-      });
-      track.addEventListener('keydown',e=>{
-        if(e.key==='ArrowUp'||e.key==='ArrowRight'){e.preventDefault();stepBy(1);updateVisual();}
-        else if(e.key==='ArrowDown'||e.key==='ArrowLeft'){e.preventDefault();stepBy(-1);updateVisual();}
-      });
-    }
-    vSliders.append(card);
-    return updateVisual;
-  }
-
+  const makeVSlider=options=>addSlider({make,vSliders,sliderSyncs},options);
   // Size stays owned by the engine: this row presses the same buttons as the book options dialog.
   const size=make('div',null,'reader-zoom'),value=make('output');
   const readSize=()=>{value.textContent=document.getElementById('zoom')?.selectedOptions?.[0]?.textContent||'';for(const [b,id]of steps)b.disabled=!!document.getElementById(id)?.disabled;for(const fn of sliderSyncs)fn();};
@@ -239,7 +197,7 @@ export async function install({addon,reader}){
   makeVSlider({
     id:'vsliderBrightness',iconName:'brightness',label:L.brightness||'Яркость',
     describe:()=>Math.round(brightness*100)+'%',
-    getRatio:()=>(brightness-brightCfg.min)/Math.max(0.05,brightCfg.max-brightCfg.min),
+    getRatio:()=>(brightness-brightCfg.min)/(brightCfg.max-brightCfg.min),
     setRatio:r=>applyBrightness(brightCfg.min+r*(brightCfg.max-brightCfg.min)),
     stepBy:d=>applyBrightness(brightness+d*brightCfg.step),
   });
