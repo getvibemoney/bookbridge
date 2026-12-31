@@ -415,51 +415,12 @@ function ManageBookSheet({
     }
   };
 
-  const sizeLabel = formatFileSize(book.sizeBytes);
-  const pct = Math.round(Math.min(1, Math.max(0, book.progress || 0)) * 100);
-
   return (
-    <BottomSheet open title="Управление книгой" onClose={onClose}>
+    <BottomSheet open title={book.title || book.name} onClose={onClose}>
       <div class="flex items-center justify-between gap-2">
         <span class="text-sm" style={{ color: "var(--color-muted)" }}>Время чтения на устройстве</span>
         <strong class="text-base tabular-nums">{formatReadingTime(readingSeconds)}</strong>
       </div>
-      {editions.length <= 1 && (
-        <div
-          class="rounded-[var(--radius-lg)] border p-3 grid grid-cols-2 sm:grid-cols-4 gap-2.5"
-          style={{ background: "var(--color-background)", borderColor: "var(--color-border)" }}
-        >
-          <div class="min-w-0">
-            <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
-              Формат
-            </div>
-            <div class="text-sm font-bold uppercase mt-0.5">{book.format}</div>
-          </div>
-          <div class="min-w-0">
-            <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
-              Размер
-            </div>
-            <div class="text-sm font-bold tabular-nums mt-0.5" data-book-size="">
-              {sizeLabel || "—"}
-            </div>
-          </div>
-          {book.pages ? (
-            <div class="min-w-0">
-              <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
-                Страниц
-              </div>
-              <div class="text-sm font-bold tabular-nums mt-0.5">{book.pages}</div>
-            </div>
-          ) : null}
-          <div class="min-w-0">
-            <div class="text-[11px]" style={{ color: "var(--color-muted)" }}>
-              Прогресс
-            </div>
-            <div class="text-sm font-bold tabular-nums mt-0.5">{pct}%</div>
-          </div>
-        </div>
-      )}
-
       {/* Available Formats — Open or Download any format of this book */}
       <div class="space-y-2">
         <div class="text-xs font-semibold px-1" style={{ color: "var(--color-muted)" }}>
@@ -477,8 +438,9 @@ function ManageBookSheet({
                 <div class="min-w-0 flex-1">
                   <div class="text-sm font-bold uppercase flex items-center gap-2 flex-wrap">
                     <span>{ed.format}</span>
+                    {ed.pages ? <span class="text-xs font-normal normal-case">{ed.pages} стр.</span> : null}
                     {edSize ? (
-                      <span class="text-xs font-normal normal-case tabular-nums" style={{ color: "var(--color-muted)" }}>
+                      <span data-book-size="" class="text-xs font-normal normal-case tabular-nums" style={{ color: "var(--color-muted)" }}>
                         {edSize}
                       </span>
                     ) : null}
@@ -488,7 +450,7 @@ function ManageBookSheet({
                       </span>
                     ) : null}
                   </div>
-                  <div class="text-[11px] truncate" style={{ color: "var(--color-muted)" }}>
+                  <div class="text-xs truncate" style={{ color: "var(--color-muted)" }}>
                     {ed.name}
                   </div>
                 </div>
@@ -510,9 +472,10 @@ function ManageBookSheet({
                     Оригинал
                   </button>
                 </div>
+                <div class="w-full text-xs" style={{ color: "var(--color-muted)" }}>Скачать ZIP</div>
                 <div class="flex w-full flex-wrap gap-2">
-                  <button type="button" class="bb-pill-btn text-xs" disabled={busy} onClick={() => void handleArchive(ed, false)}>Пометки ZIP</button>
-                  <button type="button" class="bb-pill-btn text-xs" disabled={busy} onClick={() => void handleArchive(ed, true)}>Книга с пометками ZIP</button>
+                  <button type="button" class="bb-pill-btn text-xs" disabled={busy} onClick={() => void handleArchive(ed, false)}>Только пометки</button>
+                  <button type="button" class="bb-pill-btn text-xs" disabled={busy} onClick={() => void handleArchive(ed, true)}>Книга с пометками</button>
                 </div>
               </div>
             );

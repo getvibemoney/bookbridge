@@ -199,7 +199,7 @@ export function LibraryView(): JSX.Element {
               class="w-1.5 h-1.5 rounded-full"
               style={{ background: online ? "var(--color-success)" : "var(--color-primary)" }}
             />
-            <span>{online ? "Облако" : "Офлайн"}</span>
+            <span>{online ? "Облако" : syncStatus.label}</span>
           </span>
         </div>
       </header>

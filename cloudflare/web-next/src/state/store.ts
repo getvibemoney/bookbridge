@@ -63,10 +63,15 @@ let toastTimer = 0;
 export const adapterSignal = signal<StorageAdapter>(localAdapter);
 export const userSignal = signal<UserInfo | null>(null);
 export const modeSignal = signal<"local" | "cloud">("local");
-export const syncStatusSignal = signal<{ state: "local" | "online" | "offline" | "reconnecting"; label: string }>({
-  state: "local",
-  label: "Локально · Офлайн",
-});
+function localStatus() {
+  return { state: "local" as const, label: navigator.onLine === false ? BOOKBRIDGE_CONFIG.ui.reader.labels.offline_notice : "На устройстве" };
+}
+export const syncStatusSignal = signal<{ state: "local" | "online" | "offline" | "reconnecting"; label: string }>(localStatus());
+function refreshLocalStatus() {
+  if (modeSignal.value === "local") syncStatusSignal.value = localStatus();
+}
+window.addEventListener("online", refreshLocalStatus);
+window.addEventListener("offline", refreshLocalStatus);
 const LIBRARY_SEARCH_SESSION_KEY = "bookbridge.library.search";
 const CATALOG_SESSION_KEY = "bookbridge.catalog.session";
 
@@ -797,7 +802,7 @@ export async function signOutCloud() {
   activeShelfIdSignal.value = "";
   appearanceSignal.value = null;
   aiConfigSignal.value = null;
-  syncStatusSignal.value = { state: "local", label: "Локально · Офлайн" };
+  syncStatusSignal.value = localStatus();
   migratableLocalBooksSignal.value = 0;
   migrationDismissedSignal.value = false;
   readingBookSignal.value = null;
@@ -871,7 +876,7 @@ export async function bootstrapApp() {
     }
     syncStatusSignal.value = {
       state: navigator.onLine === false ? "offline" : "online",
-      label: navigator.onLine === false ? "Облако · Офлайн" : "Облако · Online",
+      label: navigator.onLine === false ? BOOKBRIDGE_CONFIG.ui.reader.labels.offline_notice : "Облако",
     };
   } else {
     const localCached = readCachedBooks("bookbridge.booksCache:local");
@@ -883,7 +888,7 @@ export async function bootstrapApp() {
 
   // Single round-trip startup via /api/bootstrap (falls back to /api/auth/get-session if older backend).
   let boot: BootstrapResponse | null = null;
-  let bootStatus: "ok" | "unauth" | "banned" | "error" = navigator.onLine === false ? "error" : "error";
+  let bootStatus: "ok" | "unauth" | "banned" | "error" = "error";
   let usedLegacyAuth = false;
   if (navigator.onLine !== false) {
     try {
@@ -955,7 +960,7 @@ export async function bootstrapApp() {
     adapterSignal.value = localAdapter;
     shelvesSignal.value = [];
     activeShelfIdSignal.value = "";
-    syncStatusSignal.value = { state: "local", label: "Локально · Офлайн" };
+    syncStatusSignal.value = localStatus();
     const localCached = readCachedBooks("bookbridge.booksCache:local");
     if (hydratedCloud) {
       booksSignal.value = localCached || [];
@@ -992,7 +997,7 @@ export async function bootstrapApp() {
     },
   });
   adapterSignal.value = cloudAdapter;
-  syncStatusSignal.value = { state: "online", label: "Облако · Online" };
+  syncStatusSignal.value = { state: "online", label: "Облако" };
 
   let syncCursor = boot?.syncCursor || 0;
   let knownCloudHashes: Set<string> | undefined = Array.isArray(boot?.cloudHashes)

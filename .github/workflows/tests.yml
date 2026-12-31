@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15-intel]
+        os: [windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install --only-binary=PyMuPDF,cryptography -r requirements.txt
       - run: python -m unittest discover -s tests
       - run: npm ci --prefix cloudflare
       - run: npm ci --prefix tests && npm test --prefix tests

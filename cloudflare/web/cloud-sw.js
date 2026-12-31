@@ -39,6 +39,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/cdn-cgi/")) return;
   if (url.pathname.startsWith("/api/") || url.pathname === "/cabinet" || url.pathname === "/reset-password") {
     return;
   }
