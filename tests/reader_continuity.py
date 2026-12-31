@@ -266,6 +266,16 @@ def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, ancho
     if width == 360:
         page.evaluate("document.querySelector('.annotation-dialog').close()")
         verify_selection(page, marks, COLORS)
+    if width == 360:
+        page.evaluate("document.getElementById('searchToggle').click()")
+        page.locator('#quickSearchInput').fill('word0002')
+        page.locator('#quickSearchGo').click()
+        hit = page.locator('#quickSearchResults button').first
+        assert hit.locator('strong').inner_text(timeout=5000) == 'word0002'
+        assert 'word0003' in hit.inner_text()
+        hit.click()
+        page.wait_for_function("visible().ids.includes(2)")
+        page.wait_for_function("reader.getContents()[0].overlayer.element.querySelector('rect')")
     assert not marks and not errors, errors
     page.close()
 

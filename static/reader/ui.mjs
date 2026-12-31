@@ -138,7 +138,7 @@ export function setupReaderUI({labels:L,modes,spreads,mode,spread,pageLabel=L.pa
       qRes.replaceChildren(...[...src.querySelectorAll('button')].map(orig=>{
         const clone=document.createElement('button');
         clone.type='button';
-        clone.textContent=orig.textContent;
+        for(const child of orig.childNodes)clone.append(child.cloneNode(true));
         clone.onclick=()=>{orig.click();searchPanel.close();};
         return clone;
       }));

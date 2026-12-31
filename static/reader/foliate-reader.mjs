@@ -285,7 +285,6 @@ try {
       surface: cs.getPropertyValue('--color-surface').trim() || 'Canvas',
       ink: cs.getPropertyValue('--color-ink').trim() || 'CanvasText',
       accent: cs.getPropertyValue('--color-primary-text').trim() || cs.getPropertyValue('--color-primary').trim() || 'currentColor',
-      highlight: cs.getPropertyValue('--highlight-yellow').trim() || cs.getPropertyValue('--color-primary-soft').trim() || 'gold',
     };
   }
 
@@ -1097,7 +1096,7 @@ try {
     let firstMatch = false;
     let count = 0;
     try {
-      for await (const res of view.search({ query, draw: Overlayer.highlight, drawOptions: { color: themeColors().highlight } })) {
+      for await (const res of view.search({ query, draw: Overlayer.highlight, drawOptions: { color: themeColors().accent } })) {
         if (g !== searchGen || tornDown) return;
         if (res === 'done') break;
         const items = res?.subitems || (res?.cfi ? [res] : []);
@@ -1111,7 +1110,14 @@ try {
           }
           const b = document.createElement('button');
           b.type = 'button';
-          b.textContent = item.excerpt || item.cfi || '';
+          const excerpt = item.excerpt;
+          if (typeof excerpt?.match === 'string') {
+            const match = document.createElement('strong');
+            match.textContent = excerpt.match;
+            b.append(excerpt.pre || '', match, excerpt.post || '');
+          } else {
+            b.textContent = typeof excerpt === 'string' && excerpt ? excerpt : query;
+          }
           b.onclick = () => {
             $('readerOptions').close();
             if (item.cfi) {
