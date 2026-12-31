@@ -273,6 +273,7 @@ def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, ancho
         hit = page.locator('#quickSearchResults button').first
         assert hit.locator('strong').inner_text(timeout=5000) == 'word0002'
         assert 'word0003' in hit.inner_text()
+        assert hit.locator('strong').evaluate("e => e.getClientRects().length === 1")
         hit.click()
         page.wait_for_function("visible().ids.includes(2)")
         page.wait_for_function("reader.getContents()[0].overlayer.element.querySelector('rect')")

@@ -49,8 +49,8 @@ dialog.reader-illustration[open] {
 #tocItems button { display: flex; justify-content: flex-start; width: 100%; min-height: var(--control-height); padding: var(--space-2) var(--space-4); border: 0; border-radius: 0; background: transparent; color: var(--color-ink); font-weight: 450; text-align: start; }
 .reader-zoom { display: flex; gap: var(--space-2); justify-content: space-between; }
 .reader-search { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--space-2); }
-#tocItems, #searchResults { display: grid; gap: var(--space-2); }
-#tocItems button, #searchResults button { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+#tocItems, #searchResults, #quickSearchResults { display: grid; gap: var(--space-2); }
+#tocItems button, #searchResults button, #quickSearchResults button { text-align: start; white-space: normal; overflow-wrap: anywhere; }
 #tocItems ul { padding-inline-start: var(--space-4); }
 html[data-reader-engine=pdf] #viewerContainer[data-reading-mode=pages]:not([data-zoomed=true]) { touch-action: pan-x; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
 html[data-reader-engine=pdf] #viewerContainer[data-reading-mode=pages][data-zoomed=true] { touch-action: pan-x pan-y; scroll-snap-type: none; }
@@ -201,8 +201,7 @@ html[data-reader-focus=true][data-reader-chrome=hidden][data-reader-keep-progres
 .toc-hub-card { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); min-height: 60px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-ink); font-size: var(--font-size-caption); font-weight: 600; text-align: start; }
 .toc-hub-card[aria-pressed=true] { border-color: var(--color-primary); background: var(--color-primary-soft); color: var(--color-primary-text); }
 .reader-search-dialog .dialog-content { display: grid; gap: var(--space-3); align-content: start; }
-#quickSearchResults { display: grid; gap: var(--space-2); }
-#quickSearchResults button { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+#searchResults button, #quickSearchResults button { display: block; width: 100%; }
 /* Reading appearance: one panel on the shared dialog/sheet component. */
 dialog.reader-appearance { --dialog-width: 26rem; }
 .reader-setting { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--color-surface); }
