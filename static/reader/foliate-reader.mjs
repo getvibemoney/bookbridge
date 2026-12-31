@@ -345,7 +345,8 @@ try {
     ].join('\n');
     if (typeof view.renderer.setStyles === 'function') {
       view.renderer.setStyles(rules);
-      trackPaint();
+      // Before the first chapter Foliate only stores CSS. Waiting for paint can stall a throttled iframe.
+      if (loadedDocs.size) trackPaint();
     }
     for (const [doc] of loadedDocs) {
       if (doc?.defaultView) {

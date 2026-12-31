@@ -873,10 +873,17 @@ test('Paginator, paper zoom guard, mobile bilingual tile, and catalog search/cov
   assert.match(storeSrc, /bookbridge\.catalog\.session/, 'store must persist catalog search state in sessionStorage');
 });
 
+function installSelectionBridge(w, overrides) {
+  w.BookBridgeUI = config.ui.copy;
+  w.eval(fs.readFileSync(path.join(ROOT, 'static/app.js'), 'utf8'));
+  Object.assign(w.BookBridge, overrides);
+}
+
 test('floating selection-menu shows on selection, Translate posts to host, location change clears popover, and search drops red outline', async () => {
   const { JSDOM } = require('./node_modules/jsdom');
   const { pathToFileURL } = require('node:url');
   const dom = new JSDOM('<!doctype html><html><body><div id="viewerContainer"><div id="viewer"><div class="page" data-page-number="1"><div class="textLayer"><p>Hello selection world</p></div></div></div></div><div id="readerOptions"><div class="dialog-content"></div></div><p id="message"></p></body></html>', {
+    runScripts: 'outside-only',
     url: 'https://book.33startups.com/reader/index.html',
     pretendToBeVisual: true,
   });
@@ -887,30 +894,9 @@ test('floating selection-menu shows on selection, Translate posts to host, locat
   Object.defineProperty(w, 'parent', { value: { postMessage: (msg) => posted.push(msg) } });
   const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
   const selAddon = cfg.ui.reader.addons.find((a) => a.id === 'selection');
-  w.BookBridge = {
-    events: {
-      selection: 'bookbridge:selection',
-      selectionLocal: 'bookbridge:selection-local',
-      contentReady: 'bookbridge:content-ready',
-      location: 'bookbridge:location',
-      annotations: 'bookbridge:annotations-changed',
-      annotationActivate: 'bookbridge:annotation-activate',
-    },
-    message: (k) => cfg.ui.copy[k] || k,
-    text: (obj, k, vars) => String(obj[k] || k).replace(/\{(\w+)\}/g, (_, n) => String(vars?.[n] ?? '')),
-    icon: (el, name, label) => { el.dataset.icon = name; el.setAttribute('aria-label', label || ''); return el; },
-    dialog: ({ className = '' } = {}) => {
-      const dialog = d.createElement('dialog');
-      dialog.className = className;
-      dialog.close = () => { dialog.open = false; };
-      const heading = d.createElement('h2');
-      const content = d.createElement('div');
-      dialog.append(heading, content);
-      return { dialog, heading, content };
-    },
+  installSelectionBridge(w, {
     request: async () => ({ marks: [] }),
-    selectionActions: [],
-  };
+  });
   globalThis.requestAnimationFrame = w.requestAnimationFrame.bind(w);
   globalThis.window = w;
   globalThis.document = d;
@@ -1102,6 +1088,7 @@ test('1-tap highlight survives mobile selectionchange clear, Overlayer prevents 
   const { JSDOM } = require('./node_modules/jsdom');
   const { pathToFileURL } = require('node:url');
   const dom = new JSDOM('<!doctype html><html><body><div id="viewerContainer"><div id="viewer"><div class="page" data-page-number="1"><div class="textLayer"><p>Touch highlight target text</p></div></div></div></div><div id="readerOptions"><div class="dialog-content"></div></div><p id="message"></p></body></html>', {
+    runScripts: 'outside-only',
     url: 'https://book.33startups.com/reader/index.html',
   });
   const w = dom.window;
@@ -1124,33 +1111,12 @@ test('1-tap highlight survives mobile selectionchange clear, Overlayer prevents 
   const selAddon = cfg.ui.reader.addons.find((a) => a.id === 'selection');
   Object.defineProperty(w, 'frameElement', { value: { dataset: {}, ownerDocument: d, getBoundingClientRect: () => ({left:0,top:0}) } });
   Object.defineProperty(w, 'parent', { value: { postMessage() {} } });
-  w.BookBridge = {
-    events: {
-      selection: 'bookbridge:selection',
-      selectionLocal: 'bookbridge:selection-local',
-      contentReady: 'bookbridge:content-ready',
-      location: 'bookbridge:location',
-      annotations: 'bookbridge:annotations-changed',
-      annotationActivate: 'bookbridge:annotation-activate',
-    },
-    message: (k) => cfg.ui.copy[k] || k,
-    text: (obj, k, vars) => String(obj[k] || k).replace(/\{(\w+)\}/g, (_, n) => String(vars?.[n] ?? '')),
-    icon: (el, name, label) => { el.dataset.icon = name; el.setAttribute('aria-label', label || ''); return el; },
-    dialog: ({ className = '' } = {}) => {
-      const dialog = d.createElement('dialog');
-      dialog.className = className;
-      dialog.close = () => { dialog.open = false; };
-      const heading = d.createElement('h2');
-      const content = d.createElement('div');
-      dialog.append(heading, content);
-      return { dialog, heading, content };
-    },
+  installSelectionBridge(w, {
     request: async (pathUrl, body) => {
       requests.push({ pathUrl, body });
       return { marks: body ? [{ id: 'm1', anchor: body.anchor, color: body.color, note: body.note || '' }] : [] };
     },
-    selectionActions: [],
-  };
+  });
   globalThis.window = w;
   globalThis.document = d;
   globalThis.CustomEvent = w.CustomEvent;

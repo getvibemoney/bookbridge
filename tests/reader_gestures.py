@@ -1,6 +1,18 @@
 """Native text selection and edit cycle for the synthetic EPUB / FB2 fixtures."""
 
 
+def verify_throttled_start(browser, respond, url):
+    probe = browser.new_page()
+    probe.route('http://localhost/**', respond)
+    probe.add_init_script("window.requestAnimationFrame=()=>0")
+    try:
+        probe.goto(url)
+        probe.wait_for_function("document.querySelector('foliate-view')?.renderer?.getContents()[0]?.doc?.body?.innerText.includes('word0000')",
+                                polling=50, timeout=10000)
+    finally:
+        probe.close()
+
+
 def verify_selection(page, marks, colors):
     page.evaluate("reader.next()")
     page.wait_for_timeout(350)

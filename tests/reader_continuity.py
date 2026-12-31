@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import sync_playwright
-from reader_gestures import verify_selection
+from reader_gestures import verify_selection, verify_throttled_start
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'cloudflare/.assets'
@@ -114,7 +114,10 @@ def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, ancho
     page.route('http://localhost/**', respond)
     page.add_init_script("""window.readyCount=0;
         addEventListener('bookbridge:content-ready',()=>readyCount++)""")
-    page.goto(f'http://localhost/reader/index.html?engine=foliate&kind=source&id={BOOK}&format={fmt}')
+    url = f'http://localhost/reader/index.html?engine=foliate&kind=source&id={BOOK}&format={fmt}'
+    if mode_switch:
+        verify_throttled_start(browser, respond, url)
+    page.goto(url)
     try:
         page.wait_for_function(
             "document.querySelector('#next').onclick && document.querySelector('foliate-view')?.renderer?.getContents?.()[0]?.overlayer",
@@ -283,7 +286,6 @@ def inspect_book(browser, fmt, width, size, rich=False, mode_switch=False, ancho
         page.wait_for_function("reader.getContents()[0].overlayer.element.querySelector('rect')")
     assert not marks and not errors, errors
     page.close()
-
 
 if __name__ == '__main__':
     name = sys.argv[1] if len(sys.argv) > 1 else 'chromium'
