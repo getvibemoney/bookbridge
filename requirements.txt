@@ -13,6 +13,6 @@ py3langid==0.4.0
 pyphen==0.18.1
 paramiko>=5.1,<6
 fsrs>=6,<7
-fonttools==4.68.0
+fonttools==4.69.1
 brotli==1.2.1
 ./extensions/text-tools
